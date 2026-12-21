@@ -98,6 +98,14 @@ V2 设置保存说明：
 - 限流按 TCP 直连对端 IP 计算，不信任 `X-Forwarded-For`。若面板挂在反向代理后面，所有请求会共享代理 IP，需要按代理层限流或调整部署。
 - 面板 HTTP 服务设置读头/读/写/空闲超时，收到 SIGTERM/SIGINT 会优雅关闭；响应头包含 CSP、`Permissions-Policy`，HTTPS（含 `X-Forwarded-Proto: https`）时追加 HSTS。
 - `state.json` 写入会 `fsync` 临时文件并原子重命名；用户配置写入失败时会回滚内存和磁盘状态，避免“状态已改、配置未生效”。
+- 面板以 root 启动时会按 state 幂等重写受管守护进程配置（OpenVPN/L2TP/IPsec/WireGuard），用于把模板修复同步到已有安装；不会主动重启 VPN 守护进程。
+
+L2TP 兼容与清理说明：
+
+- 爱快等 L2TP 客户端不回复服务端 PPP LCP echo-request，原来的 `lcp-echo-failure 4` 会让每个会话约 2 分钟后被服务端断开并触发无限重拨。生成的 `/etc/ppp/options.xl2tpd` 现在显式写入 `lcp-echo-interval 0`、`lcp-echo-failure 0`。
+- `/etc/ppp/ip-up.d/router-vpn` 钩子在新 ppp 接口完成 IPCP 时，终止同一对端 IP 的旧 `pppd` 进程（只结束 ifindex 更小的旧接口），避免重拨瞬间两个 ppp 接口争抢同一用户地址造成回程路由错乱。
+- strongSwan 配置改为 `uniqueids=yes`，同一对端重新拨号时替换旧 IKE SA；失效客户端由面板每 30 秒检查一次 XFRM SA，连续 3 次（约 90 秒）确认对端已无 IPsec SA 后发送 SIGTERM 清理残留 pppd。
+- 如果调整了 strongSwan 配置模板（例如从旧版本升级到 `uniqueids=yes`），需要重启一次 `strongswan-starter.service` 和 `xl2tpd.service` 才会加载 `ipsec.conf`；ppp 选项和 ip-up 钩子在下次拨号时自动生效。
 
 本地构建（macOS 交叉编译 Linux；本机 Ubuntu 可直接用项目内的用户态 Go 工具链 `.toolchain/go/bin`，无需 sudo）：
 

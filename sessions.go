@@ -81,7 +81,11 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": a.collectSessions()})
+	sessions := a.collectSessions()
+	if sessions == nil {
+		sessions = []VPNSession{}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
 }
 
 func (a *App) collectSessions() []VPNSession {

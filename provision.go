@@ -21,6 +21,7 @@ const (
 	pppOptions     = "/etc/ppp/options.xl2tpd"
 	pppChapSecrets = "/etc/ppp/chap-secrets"
 	l2tpSecrets    = "/etc/xl2tpd/l2tp-secrets"
+	pppUpHook      = "/etc/ppp/ip-up.d/router-vpn"
 )
 
 func initInstall() error {
@@ -252,32 +253,7 @@ verb 3
 }
 
 func writeL2TPConfigs(st State) error {
-	ipsec := fmt.Sprintf(`# Managed by RouterVPN
-config setup
-    uniqueids=no
-    charondebug="ike 1, cfg 1, net 1"
-
-conn %%default
-    keyexchange=ikev1
-    authby=secret
-    type=transport
-    left=%s
-    leftprotoport=17/%d
-    right=%%any
-    rightprotoport=17/%%any
-    rekey=no
-    dpdaction=clear
-    dpddelay=300s
-    dpdtimeout=120s
-    fragmentation=yes
-    forceencaps=yes
-
-conn routervpn-l2tp
-    auto=add
-    ike=aes128-sha256-modp3072,aes256-sha256-modp3072,aes128-sha256-modp2048,aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha1-modp2048,3des-sha1-modp1024!
-    esp=aes256-sha256,aes128-sha256,aes256-sha1,aes128-sha1,3des-sha1!
-`, st.PublicHost, l2tpPort)
-	if err := os.WriteFile(ipsecConf, []byte(ipsec), 0644); err != nil {
+	if err := os.WriteFile(ipsecConf, []byte(l2tpIPSecConfigText(st)), 0644); err != nil {
 		return err
 	}
 	secrets := fmt.Sprintf("# Managed by RouterVPN\n: PSK \"%s\"\n", st.L2TPPSK)
@@ -307,11 +283,49 @@ length bit = yes
 	if err := os.WriteFile(xl2tpdConf, []byte(xl2tpd), 0644); err != nil {
 		return err
 	}
+	if err := os.WriteFile(pppOptions, []byte(l2tpPPPOptionsText(st)), 0644); err != nil {
+		return err
+	}
+	if err := writePPPUpHook(); err != nil {
+		return err
+	}
+	return os.WriteFile(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
+}
+
+func l2tpIPSecConfigText(st State) string {
+	return fmt.Sprintf(`# Managed by RouterVPN
+config setup
+    uniqueids=yes
+    charondebug="ike 1, cfg 1, net 1"
+
+conn %%default
+    keyexchange=ikev1
+    authby=secret
+    type=transport
+    left=%s
+    leftprotoport=17/%d
+    right=%%any
+    rightprotoport=17/%%any
+    rekey=no
+    dpdaction=clear
+    dpddelay=300s
+    dpdtimeout=120s
+    fragmentation=yes
+    forceencaps=yes
+
+conn routervpn-l2tp
+    auto=add
+    ike=aes128-sha256-modp3072,aes256-sha256-modp3072,aes128-sha256-modp2048,aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha1-modp2048,3des-sha1-modp1024!
+    esp=aes256-sha256,aes128-sha256,aes256-sha1,aes128-sha1,3des-sha1!
+`, st.PublicHost, l2tpPort)
+}
+
+func l2tpPPPOptionsText(st State) string {
 	var dnsLines strings.Builder
 	for _, dns := range st.DNS {
 		fmt.Fprintf(&dnsLines, "ms-dns %s\n", dns)
 	}
-	pppOpt := fmt.Sprintf(`name router-vpn
+	return fmt.Sprintf(`name router-vpn
 10.77.0.1:
 auth
 require-mschap-v2
@@ -325,14 +339,65 @@ noipdefault
 mtu 1400
 mru 1400
 %s
-lcp-echo-interval 30
-lcp-echo-failure 4
+# iKuai L2TP clients do not answer server LCP echo-requests; server-side
+# keepalive failure would drop every session after about two minutes and
+# trigger endless redials. The ppp-up hook below cleans up stale duplicates.
+lcp-echo-interval 0
+lcp-echo-failure 0
 connect-delay 5000
 `, dnsLines.String())
-	if err := os.WriteFile(pppOptions, []byte(pppOpt), 0644); err != nil {
+}
+
+// writePPPUpHook installs a pppd ip-up hook that closes older duplicate ppp
+// interfaces when a client redials before the previous session is gone.
+func writePPPUpHook() error {
+	if err := os.MkdirAll(filepath.Dir(pppUpHook), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
+	return os.WriteFile(pppUpHook, []byte(pppUpHookText()), 0755)
+}
+
+func pppUpHookText() string {
+	return `#!/bin/sh
+# Managed by RouterVPN. L2TP clients that redial (iKuai, etc.) can leave the
+# old ppp interface alive until its IKE/LCP timeout; two ppp interfaces with
+# the same peer IP break return routing. When a newer interface finishes
+# IPCP for the same peer address, terminate the older pppd process.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+IFACE="${PPP_IFACE:-$1}"
+PEER="${PPP_REMOTE:-$5}"
+case "$IFACE" in
+ppp*) ;;
+*) exit 0 ;;
+esac
+[ -n "$PEER" ] || exit 0
+MY_INDEX=$(cat "/sys/class/net/$IFACE/ifindex" 2>/dev/null) || exit 0
+[ -n "$MY_INDEX" ] || exit 0
+
+for dir in /sys/class/net/ppp*; do
+	[ -d "$dir" ] || continue
+	OTHER=${dir##*/}
+	[ "$OTHER" = "$IFACE" ] && continue
+	OTHER_INDEX=$(cat "$dir/ifindex" 2>/dev/null) || continue
+	# Only reap older interfaces so simultaneous dials cannot kill each other.
+	[ "$OTHER_INDEX" -lt "$MY_INDEX" ] 2>/dev/null || continue
+	ip -4 -o addr show dev "$OTHER" 2>/dev/null | grep -Fq " peer $PEER/32 " || continue
+	PID=""
+	for pf in "/run/${OTHER}.pid" "/run/ppp${OTHER#ppp}.pid" "/run/ppp-${OTHER}.pid"; do
+		if [ -r "$pf" ]; then
+			PID=$(cat "$pf" 2>/dev/null)
+			[ -n "$PID" ] && break
+		fi
+	done
+	case "$PID" in
+	'' | *[!0-9]*) continue ;;
+	esac
+	kill -TERM "$PID" 2>/dev/null || continue
+	logger -t router-vpn "closed duplicate L2TP session $OTHER for $PEER (new session $IFACE)" 2>/dev/null || true
+done
+exit 0
+`
 }
 
 func l2tpChapSecretsText(st State) string {

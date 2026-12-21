@@ -1,0 +1,154 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	l2tpReapInterval = 30 * time.Second
+	// Require three consecutive samples without an IPsec SA for the peer
+	// before terminating a ppp interface, to avoid racing SA renegotiation.
+	l2tpReapMisses = 3
+)
+
+var pppInterfaceRE = regexp.MustCompile(`^ppp[0-9]+$`)
+
+// xfrmPeerSet extracts the remote peer addresses that currently have an XFRM
+// state from `ip xfrm state` output. The boolean is false when non-empty
+// output does not contain any recognizable "dst <ip>" entry, so callers never
+// treat an unparseable command result as "no active SAs".
+func xfrmPeerSet(out string) (map[string]bool, bool) {
+	peers := make(map[string]bool)
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] != "dst" {
+				continue
+			}
+			ip := strings.TrimSuffix(strings.TrimSpace(fields[i+1]), "/32")
+			if ip == "" {
+				continue
+			}
+			peers[ip] = true
+			found = true
+		}
+	}
+	if strings.TrimSpace(out) != "" && !found {
+		return nil, false
+	}
+	return peers, true
+}
+
+// pickStaleL2TPInterfaces returns ppp interfaces whose mapped L2TP peer has no
+// active XFRM SA. Interfaces without a known peer are left alone.
+func pickStaleL2TPInterfaces(remoteByInterface map[string]string, xfrmPeers map[string]bool) []string {
+	var stale []string
+	for iface, peer := range remoteByInterface {
+		if !pppInterfaceRE.MatchString(iface) || peer == "" {
+			continue
+		}
+		if !xfrmPeers[peer] {
+			stale = append(stale, iface)
+		}
+	}
+	return stale
+}
+
+func pppPidFile(iface string) string {
+	candidates := []string{
+		"/run/" + iface + ".pid",
+		"/run/ppp-" + iface + ".pid",
+		"/var/run/" + iface + ".pid",
+	}
+	for _, path := range candidates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) == 0 {
+			continue
+		}
+		if pid, err := strconv.Atoi(fields[0]); err == nil && pid > 1 {
+			return path
+		}
+	}
+	return ""
+}
+
+// killPPPInterface terminates pppd for an orphaned ppp interface. The panel
+// runs as root in production; in an unprivileged preview this is a no-op.
+func killPPPInterface(iface string) bool {
+	if !pppInterfaceRE.MatchString(iface) {
+		return false
+	}
+	path := pppPidFile(iface)
+	if path == "" {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
+		return false
+	}
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil || pid <= 1 {
+		return false
+	}
+	return syscall.Kill(pid, syscall.SIGTERM) == nil
+}
+
+// runL2TPReaper periodically removes ppp interfaces whose IPsec SA is gone
+// (for example after DPD cleared a vanished client). Server-side LCP echo
+// failure is disabled for iKuai compatibility, so this is the dead-session
+// cleanup path for clients that never reconnect.
+func (a *App) runL2TPReaper() {
+	ticker := time.NewTicker(l2tpReapInterval)
+	defer ticker.Stop()
+	misses := make(map[string]int)
+	for range ticker.C {
+		remotes := l2tpRemoteEndpoints()
+		if len(remotes) == 0 {
+			misses = make(map[string]int)
+			continue
+		}
+		out, err := exec.Command("ip", "xfrm", "state").Output()
+		if err != nil {
+			continue
+		}
+		peers, ok := xfrmPeerSet(string(out))
+		if !ok {
+			continue
+		}
+		stale := pickStaleL2TPInterfaces(remotes, peers)
+		staleSet := make(map[string]bool, len(stale))
+		for _, iface := range stale {
+			staleSet[iface] = true
+			misses[iface]++
+			if misses[iface] < l2tpReapMisses {
+				continue
+			}
+			if killPPPInterface(iface) {
+				a.appendEvent("warn", fmt.Sprintf("清理失效 L2TP 会话：%s（对端 %s 无 IPsec SA）", iface, remotes[iface]))
+				delete(misses, iface)
+				delete(staleSet, iface)
+			}
+		}
+		for iface := range misses {
+			if _, present := remotes[iface]; !present || !staleSet[iface] {
+				delete(misses, iface)
+			}
+		}
+	}
+}

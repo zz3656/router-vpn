@@ -154,6 +154,50 @@ func TestOpenVPNClientConfigText(t *testing.T) {
 	}
 }
 
+func TestL2TPConfigTexts(t *testing.T) {
+	st := State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1", "8.8.8.8"}}
+	ppp := l2tpPPPOptionsText(st)
+	for _, want := range []string{
+		"name router-vpn",
+		"10.77.0.1:",
+		"ms-dns 1.1.1.1",
+		"ms-dns 8.8.8.8",
+		"mtu 1400",
+		"lcp-echo-interval 0",
+		"lcp-echo-failure 0",
+	} {
+		if !strings.Contains(ppp, want) {
+			t.Errorf("ppp options missing %q", want)
+		}
+	}
+	if strings.Contains(ppp, "lcp-echo-interval 30") || strings.Contains(ppp, "lcp-echo-failure 4") {
+		t.Error("ppp options still enable LCP echo failure that iKuai clients fail")
+	}
+	ipsec := l2tpIPSecConfigText(st)
+	for _, want := range []string{"uniqueids=yes", "left=vpn.example.com", "leftprotoport=17/1701", "dpdaction=clear"} {
+		if !strings.Contains(ipsec, want) {
+			t.Errorf("ipsec config missing %q", want)
+		}
+	}
+	if strings.Contains(ipsec, "uniqueids=no") {
+		t.Error("ipsec config must replace old SAs from the same peer (uniqueids=yes)")
+	}
+	hook := pppUpHookText()
+	for _, want := range []string{
+		"#!/bin/sh",
+		"PPP_IFACE",
+		"PPP_REMOTE",
+		"ip -4 -o addr show dev \"$OTHER\"",
+		"peer $PEER/32",
+		"/run/ppp${OTHER#ppp}.pid",
+		"kill -TERM \"$PID\"",
+	} {
+		if !strings.Contains(hook, want) {
+			t.Errorf("ppp-up hook missing %q", want)
+		}
+	}
+}
+
 func TestWireGuardConfigTextOnlyEnabledUsers(t *testing.T) {
 	st := State{
 		WGServerPrivateKey: "SERVERPRIVATE",
