@@ -15,18 +15,23 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SOURCE="$ROOT/dev/router-vpn-admin"
 TARGET=/usr/local/sbin/router-vpn-admin
 SUDOERS=/etc/sudoers.d/router-vpn-admin
-RUN_USER=${SUDO_USER:-ceasar}
+RUN_USER=${SUDO_USER:-}
+# When invoked from a root login (or pkexec) SUDO_USER is empty; the machine's
+# interactive administrator account is ceasar.
+case "$RUN_USER" in
+'' | root)
+	RUN_USER=ceasar
+	;;
+esac
 
 if [ ! -f "$SOURCE" ]; then
 	echo "missing helper source: $SOURCE" >&2
 	exit 1
 fi
-case "$RUN_USER" in
-'' | root)
-	echo "cannot determine the non-root user; run with sudo from that user" >&2
+if ! id "$RUN_USER" >/dev/null 2>&1; then
+	echo "user does not exist: $RUN_USER (set SUDO_USER to the desktop user)" >&2
 	exit 1
-	;;
-esac
+fi
 
 install -d -m 0755 /usr/local/sbin
 install -o root -g root -m 0755 "$SOURCE" "$TARGET"
