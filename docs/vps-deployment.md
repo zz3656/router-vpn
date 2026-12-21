@@ -1,14 +1,14 @@
-# VPS 部署记录（23.106.136.88）
+# VPS 部署与实测记录（66.245.217.150）
 
-部署日期：2026-12-21（CST），部署源码为本地 `~/projects/router-vpn` 当前版本。
+部署日期：2026-12-21～22（CST），源码为本地 `~/projects/router-vpn` 最新版本；旧 VPS `23.106.136.88` 之后已不可访问，由这台替代。
 
 ## 主机环境
 
-- 公网地址：`23.106.136.88`（eth0 直绑公网 IPv4）
-- 系统：Ubuntu 26.04.1 LTS，内核 `7.0.0-15-generic`，x86_64
-- 资源：2 vCPU / 2 GB RAM / 38 GB 磁盘（可用约 34 GB）
-- 管理系统：systemd；SSH 由 sshd 提供
-- 预存问题：`networking.service` 在开机时因镜像中的 `eth1` 配置失败，但 `eth0` 由 dhclient 正常配置并联网，与本项目无关
+- 公网地址：`66.245.217.150`（enp1s0，`66.245.217.150/23`，默认网关 `66.245.216.1`）
+- 系统：Ubuntu 26.04.1 LTS，内核 `7.0.0-48-generic`，x86_64
+- 资源：1 vCPU、950 MB 内存、约 2.4 GB Swap、23 GB 磁盘（可用约 16 GB）
+- 镜像默认启用 UFW，只放行 22/tcp；`router-vpn-nat.service` 会检测 UFW 处于 active 时自动放行 8080/tcp、1194/udp、1701/udp、500/udp、4500/udp、51820/udp（面板启动时也会重写并重启 NAT 单元）。
+- Ubuntu 26.04 自带 AppArmor 的 `wg` 配置档默认只允许读取 `/etc/wireguard/` 等路径；不要把 WireGuard 配置文件放在 `/tmp` 后再执行 `wg setconf`（服务端配置在 `/etc/wireguard/wg0.conf`，不受影响）。
 
 ## 安装步骤
 
@@ -18,7 +18,7 @@ apt-get install -y openvpn strongswan-charon strongswan-starter strongswan-swanc
   xl2tpd ppp wireguard-tools iptables openssl ca-certificates
 
 install -m 0755 dist/router-vpn /opt/router-vpn/router-vpn
-ROUTER_VPN_PUBLIC_HOST=23.106.136.88 /opt/router-vpn/router-vpn init
+ROUTER_VPN_PUBLIC_HOST=66.245.217.150 /opt/router-vpn/router-vpn init
 
 systemctl enable --now router-vpn-nat.service router-vpn.service \
   router-vpn-openvpn.service wg-quick@wg0.service strongswan-starter.service xl2tpd.service
@@ -28,7 +28,7 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
 
 ## 运行状态
 
-- 面板：`http://23.106.136.88:8080/`（管理员 `admin`，初始化随机密码仅在部署输出中提供，不写入仓库）
+- 面板：`http://66.245.217.150:8080/`（管理员 `admin`，初始化随机密码只在部署输出中提供，不写入仓库）
 - 监听端口：
   - TCP 8080：面板
   - UDP 1194：OpenVPN
@@ -36,29 +36,33 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
   - UDP 1701：xl2tpd
   - UDP 51820：WireGuard
 - systemd：`router-vpn-nat`、`router-vpn`、`router-vpn-openvpn`、`wg-quick@wg0`、`strongswan-starter`、`xl2tpd` 全部 active + enabled
-- `router-vpn init` 生成的受管配置位于 `/etc/router-vpn/openvpn/`、`/etc/wireguard/wg0.conf`、`/etc/ipsec.conf`、`/etc/xl2tpd/xl2tpd.conf`、`/etc/ppp/options.xl2tpd`、`/etc/ppp/ip-up.d/router-vpn`；状态文件 `/var/lib/router-vpn/state.json` 权限 0600。
-- 已启用 IPv4 转发与三条 MASQUERADE 规则（10.8.0.0/24、10.66.0.0/24、10.77.0.0/24 → eth0）。
+- 受管配置：`/etc/router-vpn/openvpn/server.conf`（`compress migrate`、`management /var/run/router-vpn-openvpn.sock unix`、`status ... 5`）、`/etc/wireguard/wg0.conf`、`/etc/ipsec.conf`（`uniqueids=yes`）、`/etc/xl2tpd/xl2tpd.conf`、`/etc/ppp/options.xl2tpd`（`lcp-echo-interval 0`/`lcp-echo-failure 0`）、`/etc/ppp/ip-up.d/router-vpn`；state 权限 0600。
+- IPv4 转发已开启，`10.8.0.0/24`、`10.66.0.0/24`、`10.77.0.0/24` 的 MASQUERADE 规则出接口为 `enp1s0`。
+- UFW 规则已验证包含 8080/tcp、1194/udp、1701/udp、500/udp、4500/udp、51820/udp。
 
-## 已完成的验证
+## 实测结果（2026-12-21/22）
 
-- 从外部直连访问 `http://23.106.136.88:8080/` 返回 200，登录 API 返回 200。
-- 面板 `public_host=23.106.136.88`，`/api/problems` 为空，`/api/users` 为空数组，`/api/sessions` 为空数组。
-- 创建临时用户 `test` 后，OpenVPN 配置下载包含 `remote 23.106.136.88 1194`，WireGuard 配置包含 `Endpoint = 23.106.136.88:51820` 与 `10.66.0.2/24`；服务端 `wg show wg0` 出现对应对端，`chap-secrets` 与 ppp 钩子生效。
-- 用 OpenVPN 2.7 客户端以 `--dev null` 方式从本机通过公网 UDP 1194 连接：TLS 握手成功、用户认证成功、获得 `10.8.0.2`，`PUSH_REPLY` 含 DNS 与 `10.8.0.2/24`、`Initialization Sequence Completed`；会话在面板 `/api/sessions` 中可见（状态文件每 5 秒刷新）。
-- 测试完成后已通过面板 API 删除 `test` 用户并重启 OpenVPN，确认 `wg0` 无残留 peer、`chap-secrets` 无 test 条目、`/api/sessions` 与 `/api/problems` 均为空。
-- `/etc/ppp/options.xl2tpd` 已包含 `lcp-echo-interval 0`/`lcp-echo-failure 0`，`/etc/ipsec.conf` 含 `uniqueids=yes`，`/etc/ppp/ip-up.d/router-vpn` 已安装。
-- OpenVPN 服务端证书 SAN：`172.16.0.2`、`23.106.136.88`。
+1. **面板公网可达性**：从本机经真实出口访问 `http://66.245.217.150:8080/` 返回 200，管理员 API 登录成功；`/api/status` 返回 `public_host=66.245.217.150`、CA 长度 1143、三个协议服务 running；`/api/problems` 为空。
+2. **OpenVPN 公网握手/认证**：临时用户 `e2etest` 下载的 `.ovpn` 指向 `66.245.217.150:1194`；本机 OpenVPN 2.7 客户端通过公网 UDP 1194 完成 TLS + 用户名密码认证，获得 `10.8.0.2`，`PUSH_REPLY` 含 DNS/route-gateway/ifconfig AES-256-GCM；面板 `/api/sessions` 可见该会话。
+3. **OpenVPN 数据面 + iKuai 压缩兼容**：在 VPS 本机创建独立 network namespace，以其作为客户端（`comp-lzo adaptive` 模拟 iKuai 压缩帧）经 `10.200.0.1:1194` 连接服务端：
+   - 客户端日志收到 `PUSH_REPLY,...,compress stub-v2,...`，`compression: 'stubv2'`，无 `IP packet with unknown IP version=15`。
+   - 隧道内 ping `10.8.0.1`：2/2 成功；经 OpenVPN 访问外网 `223.5.5.5`：3/3 成功；`10.8.0.0/24` MASQUERADE 计数增加。
+   - 验证后 network namespace、veth、临时配置已全部清理。
+4. **WireGuard 实际握手与数据面**：在 VPS 本机独立 network namespace 中按面板下载的配置建立临时 `wg0` 客户端（Endpoint 指向本机 veth `10.201.0.1:51820`）：
+   - 服务端 `wg show wg0` 出现 `latest handshake` 与收发流量。
+   - ping `10.66.0.1`：2/2 成功；经 WireGuard 访问 `223.5.5.5`：3/3 成功；`10.66.0.0/24` MASQUERADE 计数增加。
+5. **会话管理**：删除临时用户 `e2etest` 后面板日志出现 `MANAGEMENT: CMD 'kill e2etest'`，OpenVPN 会话被清理；最终 `/api/users`、`/api/sessions`、`/api/problems` 均为空，`wg0` 无 peer、`/etc/ppp/chap-secrets` 无测试用户条目。
+6. **L2TP/IPsec**：strongSwan 已加载 `routervpn-l2tp`（IKEv1、PSK、MODP3072 等提议），`xl2tpd` 监听 1701，500/4500/1701 UDP 已放行；本轮尚未用独立 L2TP 客户端完成实际拨号数据面测试（需要 iKuai 或第二台客户端对接）。
 
-## 部署中顺手修复的问题
+## 本轮修复
 
-- OpenVPN 状态文件增加 5 秒刷新间隔（`status /var/lib/router-vpn/openvpn-status.txt 5`），否则面板在线会话要等默认 60 秒才更新；需重启 OpenVPN 才加载，已在 VPS 重启并验证。
-- `/api/users` 空列表由 `null` 改为 `[]`。
-- 服务端 OpenVPN 增加 `compress migrate`：爱快 OpenVPN 2.4.7 连接后默认带 LZO 压缩帧，服务端日志出现 `IP packet with unknown IP version=15 seen`，隧道能建立但数据不通（`tun0` RX 为 0）。`migrate` 会按客户端能力推送 `compress stub-v2` 兼容；修改后需重启 `router-vpn-openvpn.service`。
-- 增加 OpenVPN management UNIX socket（`/var/run/router-vpn-openvpn.sock`），面板“连接”页的 OpenVPN 会话支持逐条点击“断开”；用户停用/删除/改密会同时踢掉其 OpenVPN 会话。`/api/status` 返回 `openvpn_ca`，设置页和用户详情提供“一键复制 CA”（同时保留下载 CA）。
+- 新增 UFW 自动放行逻辑（`nat.sh`）：检测 UFW active 时放行面板与全部 VPN 端口；面板启动时同步重写 `nat.sh` 并重启 `router-vpn-nat.service`。
+- 增加对应单元测试 `TestNATScriptOpensUFWPorts`。
+- 更新本文档，记录新 VPS 环境、实测与已知限制。
 
 ## 已知限制 / 后续
 
-- 面板当前是明文 HTTP，建议后续绑定域名并加 Caddy/Nginx HTTPS 后再长期公网使用。
-- OpenVPN 服务端为兼容爱快保持 `ping 10`（不设 `ping-restart`），客户端异常断线（不是正常收到退出通知）后会话可能暂时残留在状态文件/地址池中；在面板“连接”列表点击 OpenVPN 行的“断开”可立即清理（通过 OpenVPN 管理接口 `client-kill`），停用/删除/改密用户也会触发 OpenVPN 会话清理。`router-vpn-openvpn.service` 重启同样会清空全部会话。
-- 本轮只实测了 OpenVPN 公网链路；WireGuard/L2TP 仅验证了服务监听、配置生成与面板状态，实际客户端握手需用路由器/客户端侧再测。
-- 本机网络经过 Clash TUN，外部直连验证需绑定源地址（如 `curl --interface 172.16.0.2`），否则端口探测结果不可信。
+- 面板当前为明文 HTTP，公网长期使用建议加域名和 HTTPS 反向代理。
+- OpenVPN 为兼容 iKuai 保留 `ping 10`（不设 `ping-restart`），异常断线会话可能暂留在状态文件/地址池；可用面板连接页逐条“断开”（management `client-kill`），停用/删除/改密用户也会触发清理，重启 `router-vpn-openvpn.service` 可清空全部会话。
+- 真实 L2TP 客户端的端到端拨号数据面测试待补（当前仅验证服务配置、监听和端口放行）。
+- 本机默认经过 Clash TUN，外部探测需绑定源地址（如 `curl --interface 172.16.0.2`）；VPS 镜像自带的 UFW 若不打开 8080 会表现为面板公网超时。

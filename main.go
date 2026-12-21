@@ -135,6 +135,9 @@ func serve() {
 		if err := writeWireGuardConfig(a.State); err != nil {
 			log.Printf("sync WireGuard config warning: %v", err)
 		}
+		if err := writeNATScript(); err != nil {
+			log.Printf("sync NAT script warning: %v", err)
+		}
 	}
 	a.system = newSystemSampler()
 	go a.system.run()

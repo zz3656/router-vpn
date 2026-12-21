@@ -506,7 +506,11 @@ func wgGenPSK() (string, error) {
 }
 
 func writeNATScript() error {
-	script := `#!/bin/sh
+	return os.WriteFile(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText()), 0755)
+}
+
+func natScriptText() string {
+	return `#!/bin/sh
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 WAN=$(ip -4 route show default | awk '{print $5}' | head -n1)
@@ -523,8 +527,15 @@ for net in 10.8.0.0/24 10.66.0.0/24 10.77.0.0/24; do
     iptables -w -t nat -C POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE 2>/dev/null || \
         iptables -w -t nat -A POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE
 done
+# Hosts with UFW enabled (common on fresh cloud images) default to dropping
+# inbound traffic. Open the panel and protocol ports so a fresh deployment is
+# reachable without manual firewall edits.
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    for rule in 8080/tcp 1194/udp 1701/udp 500/udp 4500/udp 51820/udp; do
+        ufw allow "$rule" >/dev/null 2>&1 || true
+    done
+fi
 `
-	return os.WriteFile(filepath.Join(baseDir, "nat.sh"), []byte(script), 0755)
 }
 
 func writeSystemdUnits() error {

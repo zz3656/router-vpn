@@ -15,7 +15,7 @@
 ## 当前部署
 
 - 局域网实验环境：服务端 `172.16.0.2`，面板 `http://172.16.0.2:8080/`
-- 公网 VPS：服务端 `23.106.136.88`，面板 `http://23.106.136.88:8080/`（部署记录见 `docs/vps-deployment.md`）
+- 当前公网测试 VPS：服务端 `66.245.217.150`，面板 `http://66.245.217.150:8080/`（部署与实测记录见 `docs/vps-deployment.md`）
 - 面板认证：管理员账号 `admin` + 密码登录，Cookie 会话（12 小时），状态变更带 CSRF 校验
 - 运行方式：systemd 管理
 
@@ -100,7 +100,7 @@ V2 设置保存说明：
 - `state.json` 写入会 `fsync` 临时文件并原子重命名；用户配置写入失败时会回滚内存和磁盘状态，避免“状态已改、配置未生效”。
 - 面板以 root 启动时会按 state 幂等重写受管守护进程配置（OpenVPN/L2TP/IPsec/WireGuard），用于把模板修复同步到已有安装；不会主动重启 VPN 守护进程。启动时还会重启一次 `router-vpn-nat.service` 以重新确保 NAT 规则存在。
 - OpenVPN 服务端配置保留 `ping 10`（不设 `keepalive`/`ping-restart`）：实测爱快 OpenVPN 2.4.7 客户端空闲时不回复服务端 ping，`keepalive 10 60` 会在约 2 分钟后触发 `Inactivity timeout (--ping-restart)` 把正常会话踢掉；仅保留 `ping 10` 时旧日志显示会话可持续约 2 小时。服务端仍会输出 `--keepalive option is missing` 警告，属兼容性取舍。`data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC` 已显式配置。服务端同时启用 `compress migrate`：爱快 OpenVPN 2.4.7 默认带 LZO 压缩帧（`IV_LZO=1`、`IV_COMP_STUBv2=1`），不开这项时服务端会把它发来的数据包判为 `IP packet with unknown IP version=15 seen` 并丢弃，表现为隧道能连上但无法传数据；`migrate` 会自动向客户端推送 `compress stub-v2` 帧兼容，不做实际压缩。
-- 问题检测会读取 `iptables -t nat -S POSTROUTING` 与 `iptables -S FORWARD`，NAT/转发规则被清掉时给出 `nat.missing` 错误；重新部署/重启面板会重跑 NAT 服务。
+- 问题检测会读取 `iptables -t nat -S POSTROUTING` 与 `iptables -S FORWARD`，NAT/转发规则被清掉时给出 `nat.missing` 错误；重新部署/重启面板会重跑 NAT 服务。`/opt/router-vpn/nat.sh` 在检测到 UFW 处于 active 时会自动放行面板 8080/tcp 与 OpenVPN 1194/udp、L2TP 1701/udp、IKE 500/udp 与 4500/udp、WireGuard 51820/udp；面板以 root 启动时会同步重写该脚本并重启 `router-vpn-nat.service`。
 
 L2TP 兼容与清理说明：
 
