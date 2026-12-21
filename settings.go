@@ -16,6 +16,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"dns":                  append([]string(nil), a.State.DNS...),
 			"l2tp_psk":             a.State.L2TPPSK,
 			"wg_server_public_key": a.State.WGServerPublicKey,
+			"openvpn_ca":           openVPNCA(),
 		}
 		a.mu.Unlock()
 		writeJSON(w, http.StatusOK, result)

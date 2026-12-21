@@ -54,10 +54,11 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
 - OpenVPN 状态文件增加 5 秒刷新间隔（`status /var/lib/router-vpn/openvpn-status.txt 5`），否则面板在线会话要等默认 60 秒才更新；需重启 OpenVPN 才加载，已在 VPS 重启并验证。
 - `/api/users` 空列表由 `null` 改为 `[]`。
 - 服务端 OpenVPN 增加 `compress migrate`：爱快 OpenVPN 2.4.7 连接后默认带 LZO 压缩帧，服务端日志出现 `IP packet with unknown IP version=15 seen`，隧道能建立但数据不通（`tun0` RX 为 0）。`migrate` 会按客户端能力推送 `compress stub-v2` 兼容；修改后需重启 `router-vpn-openvpn.service`。
+- 增加 OpenVPN management UNIX socket（`/var/run/router-vpn-openvpn.sock`），面板“连接”页的 OpenVPN 会话支持逐条点击“断开”；用户停用/删除/改密会同时踢掉其 OpenVPN 会话。`/api/status` 返回 `openvpn_ca`，设置页和用户详情提供“一键复制 CA”（同时保留下载 CA）。
 
 ## 已知限制 / 后续
 
 - 面板当前是明文 HTTP，建议后续绑定域名并加 Caddy/Nginx HTTPS 后再长期公网使用。
-- OpenVPN 服务端为兼容爱快保持 `ping 10`（不设 `ping-restart`），客户端异常断线（不是正常收到退出通知）后会话可能暂时残留在状态文件/地址池中；当前可在面板重启或重启 `router-vpn-openvpn.service` 清理。后续如需在线清理需引入 OpenVPN management 接口并处理同用户旧会话。
+- OpenVPN 服务端为兼容爱快保持 `ping 10`（不设 `ping-restart`），客户端异常断线（不是正常收到退出通知）后会话可能暂时残留在状态文件/地址池中；在面板“连接”列表点击 OpenVPN 行的“断开”可立即清理（通过 OpenVPN 管理接口 `client-kill`），停用/删除/改密用户也会触发 OpenVPN 会话清理。`router-vpn-openvpn.service` 重启同样会清空全部会话。
 - 本轮只实测了 OpenVPN 公网链路；WireGuard/L2TP 仅验证了服务监听、配置生成与面板状态，实际客户端握手需用路由器/客户端侧再测。
 - 本机网络经过 Clash TUN，外部直连验证需绑定源地址（如 `curl --interface 172.16.0.2`），否则端口探测结果不可信。

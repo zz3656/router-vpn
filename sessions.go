@@ -19,6 +19,7 @@ var openVPNStatusPath = envOrDefault("ROUTER_VPN_OPENVPN_STATUS", "/var/lib/rout
 type VPNSession struct {
 	Protocol      string `json:"protocol"`
 	Interface     string `json:"interface,omitempty"`
+	ClientID      string `json:"client_id,omitempty"`
 	Username      string `json:"username"`
 	TunnelIP      string `json:"tunnel_ip"`
 	Remote        string `json:"remote"`
@@ -95,23 +96,60 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Protocol  string `json:"protocol"`
 		Interface string `json:"interface"`
+		ClientID  string `json:"client_id"`
+		Username  string `json:"username"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 		return
 	}
-	iface := strings.TrimSpace(req.Interface)
-	if !pppInterfaceRE.MatchString(iface) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "只能关闭 ppp 接口的 L2TP 会话"})
-		return
+	protocol := strings.ToLower(strings.TrimSpace(req.Protocol))
+	if protocol == "" {
+		if strings.TrimSpace(req.ClientID) != "" {
+			protocol = "openvpn"
+		} else {
+			protocol = "l2tp"
+		}
 	}
-	if !terminateL2TPSession(iface) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "无法断开会话：接口不存在或会话已结束"})
-		return
+	switch protocol {
+	case "l2tp":
+		iface := strings.TrimSpace(req.Interface)
+		if !pppInterfaceRE.MatchString(iface) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "只能关闭 ppp 接口的 L2TP 会话"})
+			return
+		}
+		if !terminateL2TPSession(iface) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "无法断开会话：接口不存在或会话已结束"})
+			return
+		}
+		a.appendEvent("info", "手动断开 L2TP 会话："+iface)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "openvpn":
+		clientID := strings.TrimSpace(req.ClientID)
+		username := strings.TrimSpace(req.Username)
+		if clientID == "" && username == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 OpenVPN 会话标识"})
+			return
+		}
+		if clientID != "" && !openVPNClientIDRE.MatchString(clientID) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "OpenVPN 会话 ID 格式错误"})
+			return
+		}
+		if err := terminateOpenVPNSession(clientID, username); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "无法断开 OpenVPN 会话：" + err.Error()})
+			return
+		}
+		label := username
+		if label == "" {
+			label = "client " + clientID
+		}
+		a.appendEvent("info", "手动断开 OpenVPN 会话："+label)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不支持的会话协议"})
 	}
-	a.appendEvent("info", "手动断开 L2TP 会话："+iface)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (a *App) collectSessions() []VPNSession {
@@ -218,6 +256,7 @@ func openVPNSessionFromRow(columns, fields []string) (VPNSession, bool) {
 	}
 	return VPNSession{
 		Protocol: "openvpn",
+		ClientID: col("Client ID"),
 		Username: username,
 		Remote:   col("Real Address"),
 		TunnelIP: col("Virtual Address"),

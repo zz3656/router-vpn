@@ -68,6 +68,9 @@ END
 	if s.BytesRx != 111 || s.BytesTx != 222 {
 		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
 	}
+	if s.ClientID != "0" {
+		t.Errorf("client id = %q, want 0", s.ClientID)
+	}
 	want := time.Unix(1766210400, 0).Format(time.RFC3339)
 	if s.Since != want {
 		t.Errorf("since = %q, want %q", s.Since, want)
@@ -120,6 +123,9 @@ func TestParseOpenVPNSessionsVersion3RealHeaderPrefix(t *testing.T) {
 	}
 	if s.BytesRx != 55 || s.BytesTx != 66 {
 		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
+	}
+	if s.ClientID != "3" {
+		t.Errorf("client id = %q, want 3", s.ClientID)
 	}
 }
 

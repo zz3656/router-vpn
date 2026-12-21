@@ -219,6 +219,7 @@ compress migrate
 ping 10
 persist-key
 persist-tun
+management /var/run/router-vpn-openvpn.sock unix
 status /var/lib/router-vpn/openvpn-status.txt 5
 status-version 3
 verb 3

@@ -1253,15 +1253,23 @@
       if (!sessions.length) return '<div class="empty"><strong>当前没有在线会话</strong>路由器或客户端连接后会显示在这里。</div>';
       return `<div class="panel table-wrap"><table>
         <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源</th><th>连接时间</th><th>流量</th><th>操作</th></tr></thead>
-        <tbody>${sessions.map((s) => `<tr>
+        <tbody>${sessions.map((s) => {
+          let action = '<span class="muted">—</span>';
+          if (s.protocol === 'l2tp' && s.interface) {
+            action = `<button type="button" class="link-btn danger" data-close-protocol="l2tp" data-close-session="${esc(s.interface)}" data-close-user="${esc(s.username || '')}">断开</button>`;
+          } else if (s.protocol === 'openvpn') {
+            action = `<button type="button" class="link-btn danger" data-close-protocol="openvpn" data-close-client-id="${esc(s.client_id || '')}" data-close-user="${esc(s.username || '')}">断开</button>`;
+          }
+          return `<tr>
           <td><span class="badge accent">${esc(protocolName[s.protocol] || s.protocol)}</span></td>
           <td>${s.username ? esc(s.username) : '<span class="muted">—</span>'}</td>
           <td><code>${esc(s.tunnel_ip || '—')}</code>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</td>
           <td><code>${esc(s.remote || '—')}</code></td>
           <td class="muted">${esc(fmtTime(s.since))}</td>
           <td class="subtle">↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</td>
-          <td>${s.protocol === 'l2tp' && s.interface ? `<button type="button" class="link-btn danger" data-close-session="${esc(s.interface)}" data-close-user="${esc(s.username || '')}">断开</button>` : '<span class="muted">—</span>'}</td>
-        </tr>`).join('')}</tbody></table></div>`;
+          <td>${action}</td>
+        </tr>`;
+        }).join('')}</tbody></table></div>`;
     }
 
     function eventList(events, limit = 8, emptyTitle = '暂无事件', emptyBody = '登录、配置变更和服务操作会记录在这里。') {
@@ -2037,6 +2045,7 @@
       const dns = (status.dns || []).join(', ');
       const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
+      const ca = status.openvpn_ca || '';
       return `<section class="section">
           <div class="section-head"><h2>服务器设置</h2><span class="subtle">修改后保存会重写配置</span></div>
           <form id="settings-form" class="panel settings-form">
@@ -2065,7 +2074,7 @@
           <div class="panel info-list">
             <div class="info-row"><span class="info-label">L2TP/IPsec PSK</span><code>${esc(psk || '—')}</code><button type="button" data-copy="${esc(psk)}">复制</button></div>
             <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
-            <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">客户端配置内已包含 CA</span><a class="btn" href="/api/ca">下载 CA</a></div>
+            <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">客户端配置内已包含；路由器手动配置时可直接粘贴</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
             <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
           </div>
         </section>
@@ -2188,6 +2197,7 @@
             <dt>WireGuard</dt><dd><code>${esc(user.wg_address || '—')}</code></dd>
             <dt>OpenVPN</dt><dd><code>${esc(user.username)}@${esc(S.status.public_host)}</code></dd>
             <dt>L2TP PSK</dt><dd><code>${esc(S.status.l2tp_psk || '—')}</code></dd>
+            <dt>OpenVPN CA</dt><dd><button type="button" class="link-btn" data-copy="${esc(S.status.openvpn_ca || '')}">一键复制 CA</button></dd>
           </dl>
         </div>
         <div class="drawer-section">
@@ -2330,19 +2340,28 @@
     }
 
     async function closeSession(btn) {
-      const iface = btn.dataset.closeSession;
+      const protocol = btn.dataset.closeProtocol || 'l2tp';
+      const iface = btn.dataset.closeSession || '';
+      const clientId = btn.dataset.closeClientId || '';
       const username = btn.dataset.closeUser || '';
+      const isOpenVPN = protocol === 'openvpn';
       const ok = await confirmDialog(
-        `断开 L2TP 会话 ${iface}？`,
-        username ? `用户 ${username} 的该会话会被立即终止，路由器需要重新拨号。` : '该会话会被立即终止，路由器需要重新拨号。',
+        isOpenVPN ? '断开 OpenVPN 会话？' : `断开 L2TP 会话 ${iface}？`,
+        username
+          ? (isOpenVPN ? `用户 ${username} 的该 OpenVPN 会话会被立即终止，客户端需要重新连接。` : `用户 ${username} 的该会话会被立即终止，路由器需要重新拨号。`)
+          : '该会话会被立即终止。',
         '断开会话'
       );
       if (!ok) return;
       btn.disabled = true;
       try {
-        await api('/api/sessions/close', { method: 'POST', body: JSON.stringify({ interface: iface }) });
-        showToast('L2TP 会话已断开', 'success');
+        const body = isOpenVPN
+          ? { protocol: 'openvpn', client_id: clientId, username }
+          : { protocol: 'l2tp', interface: iface };
+        await api('/api/sessions/close', { method: 'POST', body: JSON.stringify(body) });
+        showToast(isOpenVPN ? 'OpenVPN 会话已断开' : 'L2TP 会话已断开', 'success');
         await loadData();
+        setTimeout(() => { if (S.user) loadData(); }, 6000);
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
@@ -2497,7 +2516,7 @@
         if (ev.target.closest('#open-history-btn')) { openHistoryDialog(); return; }
         const svcBtn = ev.target.closest('[data-service-action]');
         if (svcBtn) { handleServiceAction(svcBtn); return; }
-        const closeSessionBtn = ev.target.closest('[data-close-session]');
+        const closeSessionBtn = ev.target.closest('[data-close-protocol]');
         if (closeSessionBtn) { closeSession(closeSessionBtn); return; }
         const copyBtn = ev.target.closest('[data-copy]');
         if (copyBtn) {

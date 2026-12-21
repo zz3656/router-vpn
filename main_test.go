@@ -124,6 +124,7 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
 		"compress migrate",
+		"management /var/run/router-vpn-openvpn.sock unix",
 		"ping 10",
 		`push "dhcp-option DNS 223.5.5.5"`,
 		`push "dhcp-option DNS 119.29.29.29"`,
@@ -354,6 +355,15 @@ func TestHandleSessionCloseValidation(t *testing.T) {
 	}
 	if code := call(http.MethodPost, `{}`); code != http.StatusBadRequest {
 		t.Errorf("empty interface status = %d, want 400", code)
+	}
+	for _, body := range []string{
+		`{"protocol":"openvpn"}`,
+		`{"protocol":"openvpn","client_id":"../../x"}`,
+		`{"protocol":"sstp"}`,
+	} {
+		if code := call(http.MethodPost, body); code != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400", body, code)
+		}
 	}
 	for _, iface := range []string{"eth0", "ppp0;id", "../ppp0", "ppp"} {
 		rec := httptest.NewRecorder()
