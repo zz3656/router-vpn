@@ -2,15 +2,18 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -196,9 +199,31 @@ func openVPNSessions() []VPNSession {
 // fields added by newer OpenVPN releases do not break parsing.
 func parseOpenVPNSessions(r io.Reader) []VPNSession {
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var out []VPNSession
-	var columns []string
-	var sep string
+	var routes []openVPNRoute
+	var clientCols, routeCols []string
+	clientSep, routeSep := "", ""
+	inRouting := false
+	parseClient := func(fields []string, delim string) {
+		if clientCols == nil || delim != clientSep || len(fields) != len(clientCols) {
+			return
+		}
+		if s, ok := openVPNSessionFromRow(clientCols, fields); ok {
+			out = append(out, s)
+		}
+	}
+	parseRoute := func(fields []string, delim string) {
+		if routeCols == nil || delim != routeSep || len(fields) != len(routeCols) {
+			return
+		}
+		if rt, ok := openVPNRouteFromRow(routeCols, fields); ok {
+			routes = append(routes, rt)
+		}
+	}
+	isHeader := func(fields []string, name string) bool {
+		return len(fields) > 0 && strings.EqualFold(strings.TrimSpace(fields[0]), name)
+	}
 	for scanner.Scan() {
 		line := strings.TrimSpace(strings.TrimRight(scanner.Text(), "\r"))
 		if line == "" {
@@ -208,37 +233,144 @@ func parseOpenVPNSessions(r io.Reader) []VPNSession {
 		if strings.Contains(line, "	") {
 			delim = "	"
 		}
-		body := line
-		// status-version 2/3 uses typed rows: HEADER<delim>CLIENT_LIST<delim>...
-		// and CLIENT_LIST<delim>...; TITLE and TIME are metadata rows.
-		if rest, ok := strings.CutPrefix(body, "HEADER"+delim); ok {
-			body = rest
-		}
-		if strings.HasPrefix(body, "TITLE"+delim) || strings.HasPrefix(body, "TIME"+delim) {
+		if line == "OpenVPN CLIENT LIST" {
+			inRouting = false
 			continue
 		}
-		if strings.HasPrefix(body, "ROUTING TABLE") || strings.HasPrefix(body, "ROUTING_TABLE") ||
-			strings.HasPrefix(body, "GLOBAL STATS") || strings.HasPrefix(body, "GLOBAL_STATS") ||
-			body == "END" {
+		if strings.HasPrefix(line, "Updated"+delim) {
+			continue
+		}
+		if line == "ROUTING TABLE" {
+			inRouting = true
+			continue
+		}
+		if line == "GLOBAL STATS" || line == "END" ||
+			strings.HasPrefix(line, "GLOBAL_STATS"+delim) || strings.HasPrefix(line, "GLOBAL STATS"+delim) {
 			break
 		}
-		if rest, ok := strings.CutPrefix(body, "CLIENT_LIST"+delim); ok {
-			body = rest
-		}
-		fields := strings.Split(body, delim)
-		if strings.EqualFold(strings.TrimSpace(fields[0]), "Common Name") {
-			columns = fields
-			sep = delim
+		if rest, ok := strings.CutPrefix(line, "HEADER"+delim); ok {
+			switch {
+			case strings.HasPrefix(rest, "CLIENT_LIST"+delim):
+				clientCols = strings.Split(strings.TrimPrefix(rest, "CLIENT_LIST"+delim), delim)
+				clientSep = delim
+				inRouting = false
+			case strings.HasPrefix(rest, "ROUTING_TABLE"+delim):
+				routeCols = strings.Split(strings.TrimPrefix(rest, "ROUTING_TABLE"+delim), delim)
+				routeSep = delim
+				inRouting = true
+			}
 			continue
 		}
-		if columns == nil || delim != sep || len(fields) != len(columns) {
+		if strings.HasPrefix(line, "TITLE"+delim) || strings.HasPrefix(line, "TIME"+delim) {
 			continue
 		}
-		if s, ok := openVPNSessionFromRow(columns, fields); ok {
-			out = append(out, s)
+		if rest, ok := strings.CutPrefix(line, "CLIENT_LIST"+delim); ok {
+			fields := strings.Split(rest, delim)
+			if isHeader(fields, "Common Name") {
+				clientCols, clientSep = fields, delim
+				inRouting = false
+			} else {
+				parseClient(fields, delim)
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "ROUTING_TABLE"+delim); ok {
+			fields := strings.Split(rest, delim)
+			if isHeader(fields, "Virtual Address") {
+				routeCols, routeSep = fields, delim
+				inRouting = true
+			} else {
+				parseRoute(fields, delim)
+			}
+			continue
+		}
+		fields := strings.Split(line, delim)
+		if isHeader(fields, "Common Name") {
+			clientCols, clientSep = fields, delim
+			inRouting = false
+			continue
+		}
+		if isHeader(fields, "Virtual Address") {
+			routeCols, routeSep = fields, delim
+			inRouting = true
+			continue
+		}
+		if inRouting {
+			parseRoute(fields, delim)
+		} else {
+			parseClient(fields, delim)
 		}
 	}
+	fillOpenVPNTunnelIPs(out, routes)
 	return out
+}
+
+type openVPNRoute struct {
+	VirtualAddress string
+	CommonName     string
+	RealAddress    string
+}
+
+func openVPNRouteFromRow(columns, fields []string) (openVPNRoute, bool) {
+	col := func(name string) string {
+		for i, c := range columns {
+			if i < len(fields) && strings.EqualFold(strings.TrimSpace(c), name) {
+				return strings.TrimSpace(fields[i])
+			}
+		}
+		return ""
+	}
+	rt := openVPNRoute{
+		VirtualAddress: col("Virtual Address"),
+		CommonName:     col("Common Name"),
+		RealAddress:    col("Real Address"),
+	}
+	return rt, rt.VirtualAddress != "" && (rt.CommonName != "" || rt.RealAddress != "")
+}
+
+// fillOpenVPNTunnelIPs backfills Virtual Address from the ROUTING TABLE for
+// legacy status-version 1 files (whose CLIENT LIST has no virtual IP column),
+// and repairs status files that temporarily omit the virtual address field.
+func fillOpenVPNTunnelIPs(sessions []VPNSession, routes []openVPNRoute) {
+	if len(sessions) == 0 || len(routes) == 0 {
+		return
+	}
+	byName := make(map[string]string, len(routes))
+	byPair := make(map[string]string, len(routes))
+	byReal := make(map[string]string, len(routes))
+	for _, rt := range routes {
+		if rt.VirtualAddress == "" {
+			continue
+		}
+		if rt.CommonName != "" {
+			if byName[rt.CommonName] == "" {
+				byName[rt.CommonName] = rt.VirtualAddress
+			}
+			if rt.RealAddress != "" {
+				byPair[rt.CommonName+"|"+rt.RealAddress] = rt.VirtualAddress
+			}
+		}
+		if rt.RealAddress != "" && byReal[rt.RealAddress] == "" {
+			byReal[rt.RealAddress] = rt.VirtualAddress
+		}
+	}
+	for i := range sessions {
+		if sessions[i].TunnelIP != "" {
+			continue
+		}
+		name := sessions[i].Username
+		if ip := byPair[name+"|"+sessions[i].Remote]; ip != "" {
+			sessions[i].TunnelIP = ip
+			continue
+		}
+		if ip := byName[name]; ip != "" {
+			sessions[i].TunnelIP = ip
+			continue
+		}
+		if ip := byReal[sessions[i].Remote]; ip != "" {
+			sessions[i].TunnelIP = ip
+		}
+	}
 }
 
 func openVPNSessionFromRow(columns, fields []string) (VPNSession, bool) {
@@ -411,23 +543,126 @@ func parseL2TPSessions(out string, users []User, remoteByInterface map[string]st
 }
 
 // l2tpRemoteEndpoints maps ppp interface names to the public IP of the L2TP
-// peer by combining `ip l2tp show session` and `ip l2tp show tunnel`. Both
-// commands need root (the panel runs as root) and the mapping is best-effort:
-// when unavailable, the session is still reported without a remote address.
+// peer. It first tries the kernel `ip l2tp` session/tunnel tables; when
+// xl2tpd runs with `force userspace = yes` those tables are empty, so it maps
+// /run/pppN.pid to the most recent xl2tpd "Call established with IP, PID: N"
+// journal line for the same boot. The mapping is best-effort: when neither
+// source is readable, the session is still reported without a remote address.
 func l2tpRemoteEndpoints() map[string]string {
 	result := make(map[string]string)
 	sessionOut, err := exec.Command("ip", "l2tp", "show", "session").Output()
-	if err != nil || len(sessionOut) == 0 {
-		return result
+	if err == nil && len(sessionOut) > 0 {
+		tunnelOut, tunnelErr := exec.Command("ip", "l2tp", "show", "tunnel").Output()
+		if tunnelErr == nil && len(tunnelOut) > 0 {
+			remotes := parseL2TPTunnelRemotes(string(tunnelOut))
+			for iface, tunnelID := range parseL2TPSessionIfaces(string(sessionOut)) {
+				if remote := remotes[tunnelID]; remote != "" {
+					result[iface] = remote
+				}
+			}
+		}
 	}
-	tunnelOut, err := exec.Command("ip", "l2tp", "show", "tunnel").Output()
-	if err != nil || len(tunnelOut) == 0 {
-		return result
-	}
-	remotes := parseL2TPTunnelRemotes(string(tunnelOut))
-	for iface, tunnelID := range parseL2TPSessionIfaces(string(sessionOut)) {
-		if remote := remotes[tunnelID]; remote != "" {
+	for iface, remote := range l2tpUserspaceRemotes() {
+		if result[iface] == "" {
 			result[iface] = remote
+		}
+	}
+	return result
+}
+
+var (
+	l2tpCallEstablishedRE = regexp.MustCompile(`Call established with ([0-9A-Fa-f:.]+), PID: ([0-9]+)`)
+	l2tpCallCache         = struct {
+		sync.Mutex
+		byPID     map[string]string
+		lastQuery time.Time
+	}{byPID: make(map[string]string)}
+)
+
+// parseL2TPCallPIDs extracts PID -> client public IP from xl2tpd log lines.
+func parseL2TPCallPIDs(logText string) map[string]string {
+	result := make(map[string]string)
+	for _, line := range strings.Split(logText, "\n") {
+		if m := l2tpCallEstablishedRE.FindStringSubmatch(line); m != nil {
+			// Later lines win if a PID appears more than once in the boot log.
+			result[m[2]] = m[1]
+		}
+	}
+	return result
+}
+
+// pppPidInterfaces returns active ppp interface names mapped to their pppd
+// PID using the pid files pppd writes under /run or /var/run.
+func pppPidInterfaces() map[string]string {
+	result := make(map[string]string)
+	var paths []string
+	for _, pattern := range []string{"/run/ppp*.pid", "/run/ppp-*.pid"} {
+		if matches, err := filepath.Glob(pattern); err == nil {
+			paths = append(paths, matches...)
+		}
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		base := filepath.Base(path)
+		if !strings.HasSuffix(base, ".pid") {
+			continue
+		}
+		iface := strings.TrimSuffix(base, ".pid")
+		iface = strings.TrimPrefix(iface, "ppp-")
+		if !pppInterfaceRE.MatchString(iface) {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) == 0 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 1 {
+			continue
+		}
+		if _, err := os.Stat("/proc/" + strconv.Itoa(pid) + "/cmdline"); err != nil {
+			continue // stale pid file from a dead pppd
+		}
+		result[iface] = strconv.Itoa(pid)
+	}
+	return result
+}
+
+// l2tpUserspaceRemotes resolves ppp interfaces created by xl2tpd's userspace
+// pty mode. A short cache avoids running journalctl on every 2-second poll.
+func l2tpUserspaceRemotes() map[string]string {
+	interfaces := pppPidInterfaces()
+	if len(interfaces) == 0 {
+		return nil
+	}
+	l2tpCallCache.Lock()
+	defer l2tpCallCache.Unlock()
+	needQuery := false
+	for _, pid := range interfaces {
+		if l2tpCallCache.byPID[pid] == "" {
+			needQuery = true
+			break
+		}
+	}
+	if needQuery && (l2tpCallCache.lastQuery.IsZero() || time.Since(l2tpCallCache.lastQuery) >= 2*time.Second) {
+		l2tpCallCache.lastQuery = time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		out, err := exec.CommandContext(ctx, "journalctl", "-u", "xl2tpd", "-b", "--no-pager", "-o", "cat").Output()
+		cancel()
+		if err == nil && len(out) > 0 {
+			for pid, ip := range parseL2TPCallPIDs(string(out)) {
+				l2tpCallCache.byPID[pid] = ip
+			}
+		}
+	}
+	result := make(map[string]string, len(interfaces))
+	for iface, pid := range interfaces {
+		if ip := l2tpCallCache.byPID[pid]; ip != "" {
+			result[iface] = ip
 		}
 	}
 	return result

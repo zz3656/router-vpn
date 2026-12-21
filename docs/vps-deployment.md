@@ -100,3 +100,11 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - VPS 上 `tc` 已有（`/usr/sbin/tc`），在临时 veth 验证 HTB/ingress police 命令语法通过；VPS `/api/usage` 显示 `xunmeng` 当前周期累计并持续增长，`usage.json` 权限 0600；临时 `billtest` 创建/字段 PATCH/充值/删除全流程通过。未修改 VPS 现有用户的计费限额，未重启任何协议守护进程。
 - `go test ./...` 新增计费与带宽测试全部通过；前端脚本 `node --check` 通过，并在 1440px 桌面浅色、390px 移动深色验证用户列表、抽屉与自定义周期切换布局。
 - 计费设计/实现记录见 `docs/billing-implementation.md`。
+
+## 2026-12-22 02:13 修复在线会话的 L2TP 来源与 OpenVPN 隧道 IP
+
+部署二进制 SHA256：`7e91e675c2d6b1f582a946e7cf8d9dc761b4482c44b4c1a5c6120de65bfadf54`（本机与 VPS 均已替换 `/opt/router-vpn/router-vpn` 并重启 `router-vpn.service`；协议服务保持 active）。
+
+- OpenVPN：状态解析支持 `ROUTING TABLE`，v1 状态文件或临时缺少 `Virtual Address` 的会话从路由表按 Common Name / Real Address 回填隧道 IP；v2/v3 原有行为不变。预览 `alice` 现在显示隧道 IP `10.8.0.2`（原为 —）。
+- L2TP：保留内核 `ip l2tp` 查询；在 `force userspace = yes` 下内核表为空时，新增 `/run/pppN.pid` → xl2tpd journal `Call established with IP, PID: N` 的 PID 映射（2 秒节流缓存，启动/选项卡读取当前 boot 日志），来源地址现在显示在 `/api/sessions` 和新的上下线日志中。本机生产 `test` 显示 `172.16.254.252`；VPS `xunmeng` 显示 `112.20.102.146`，OpenVPN 同时显示 `10.8.0.2`；预览 `alice` L2TP 显示 `172.16.254.252`。
+- 新增/更新单元测试：v1 路由表回填隧道 IP、v3 缺失虚拟地址回填、xl2tpd PID/IP 解析；`go test ./...` 通过，`gofmt`/`go vet` 通过，前端无改动、`node --check` 通过。

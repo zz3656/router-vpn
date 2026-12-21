@@ -29,8 +29,8 @@ END
 	if s.Remote != "203.0.113.10:51622" {
 		t.Errorf("remote = %q", s.Remote)
 	}
-	if s.TunnelIP != "" {
-		t.Errorf("v1 has no virtual address, got %q", s.TunnelIP)
+	if s.TunnelIP != "10.8.0.2" {
+		t.Errorf("v1 routing table should supply virtual address 10.8.0.2, got %q", s.TunnelIP)
 	}
 	if s.BytesRx != 123456 || s.BytesTx != 654321 {
 		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
@@ -152,6 +152,32 @@ func TestParseOpenVPNSessionsVersion3Tabs(t *testing.T) {
 		if strings.Contains(s.TunnelIP, "\t") || strings.Contains(s.Username, "\t") {
 			t.Errorf("tab leaked into parsed values: %+v", s)
 		}
+	}
+}
+
+func TestParseOpenVPNSessionsRoutingTableFillsMissingVirtualAddress(t *testing.T) {
+	status := "TITLE\tOpenVPN 2.7.0\n" +
+		"HEADER\tCLIENT_LIST\tCommon Name\tReal Address\tVirtual Address\tBytes Received\tBytes Sent\tConnected Since\tConnected Since (time_t)\tUsername\tClient ID\n" +
+		"CLIENT_LIST\tgina\t198.51.100.30:41000\t\t10\t20\t2026-12-22 01:00:00\t1797872400\tgina\t0\n" +
+		"HEADER\tROUTING_TABLE\tVirtual Address\tCommon Name\tReal Address\tLast Ref\n" +
+		"ROUTING_TABLE\t10.8.0.7\tgina\t198.51.100.30:41000\t2026-12-22 01:00:00\n" +
+		"GLOBAL_STATS\tMax bcast/mcast queue length\t0\nEND\n"
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %+v", sessions)
+	}
+	if sessions[0].TunnelIP != "10.8.0.7" {
+		t.Fatalf("TunnelIP = %q, want 10.8.0.7 from routing table", sessions[0].TunnelIP)
+	}
+}
+
+func TestParseL2TPCallPIDs(t *testing.T) {
+	logText := "Dec 21 17:45:14 host xl2tpd[1]: xl2tpd[1]: Call established with 112.20.102.146, PID: 25043, Local: 40730, Remote: 15134\n" +
+		"Dec 21 17:50:00 host xl2tpd[1]: xl2tpd[1]: Call established with 203.0.113.9, PID: 25200, Local: 1, Remote: 2\n" +
+		"Dec 22 01:00:00 host xl2tpd[1]: xl2tpd[1]: Call established with 2001:db8::5, PID: 25555, Local: 1, Remote: 2\n"
+	got := parseL2TPCallPIDs(logText)
+	if got["25043"] != "112.20.102.146" || got["25200"] != "203.0.113.9" || got["25555"] != "2001:db8::5" {
+		t.Fatalf("parsed PIDs = %+v", got)
 	}
 }
 
