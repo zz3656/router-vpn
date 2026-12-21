@@ -17,17 +17,19 @@ import (
 var openVPNStatusPath = envOrDefault("ROUTER_VPN_OPENVPN_STATUS", "/var/lib/router-vpn/openvpn-status.txt")
 
 type VPNSession struct {
-	Protocol      string `json:"protocol"`
-	Interface     string `json:"interface,omitempty"`
-	ClientID      string `json:"client_id,omitempty"`
-	Username      string `json:"username"`
-	TunnelIP      string `json:"tunnel_ip"`
-	Remote        string `json:"remote"`
-	Since         string `json:"since"`
-	BytesRx       int64  `json:"bytes_rx"`
-	BytesTx       int64  `json:"bytes_tx"`
-	Online        bool   `json:"online"`
-	LastHandshake int64  `json:"last_handshake,omitempty"`
+	Protocol      string  `json:"protocol"`
+	Interface     string  `json:"interface,omitempty"`
+	ClientID      string  `json:"client_id,omitempty"`
+	Username      string  `json:"username"`
+	TunnelIP      string  `json:"tunnel_ip"`
+	Remote        string  `json:"remote"`
+	Since         string  `json:"since"`
+	BytesRx       int64   `json:"bytes_rx"`
+	BytesTx       int64   `json:"bytes_tx"`
+	RxRate        float64 `json:"rx_rate"`
+	TxRate        float64 `json:"tx_rate"`
+	Online        bool    `json:"online"`
+	LastHandshake int64   `json:"last_handshake,omitempty"`
 }
 
 func serviceHealth(units ...string) (active, enabled, failed bool) {
@@ -164,6 +166,7 @@ func (a *App) collectSessions() []VPNSession {
 		}
 		return sessions[i].Username < sessions[j].Username
 	})
+	a.applySessionRates(sessions, time.Now())
 	return sessions
 }
 

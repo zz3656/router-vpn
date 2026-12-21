@@ -220,7 +220,7 @@ keepalive 10 60
 persist-key
 persist-tun
 management /var/run/router-vpn-openvpn.sock unix
-status /var/lib/router-vpn/openvpn-status.txt 5
+status /var/lib/router-vpn/openvpn-status.txt 2
 status-version 3
 verb 3
 `, openVPNPort, openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, dnsPushes.String())
@@ -267,11 +267,25 @@ func writeL2TPConfigs(st State) error {
 	if err := os.WriteFile(l2tpSecrets, []byte(l2tpAuth), 0600); err != nil {
 		return err
 	}
-	xl2tpd := fmt.Sprintf(`[global]
+	if err := os.WriteFile(xl2tpdConf, []byte(xl2tpdConfText(st)), 0644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(pppOptions, []byte(l2tpPPPOptionsText(st)), 0644); err != nil {
+		return err
+	}
+	if err := writePPPUpHook(); err != nil {
+		return err
+	}
+	return os.WriteFile(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
+}
+
+func xl2tpdConfText(st State) string {
+	return fmt.Sprintf(`[global]
 port = %d
 access control = no
 auth file = %s
 max retries = 100
+force userspace = yes
 
 [lns default]
 challenge = no
@@ -283,16 +297,6 @@ name = router-vpn
 pppoptfile = %s
 length bit = yes
 `, l2tpPort, l2tpSecrets, pppOptions)
-	if err := os.WriteFile(xl2tpdConf, []byte(xl2tpd), 0644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(pppOptions, []byte(l2tpPPPOptionsText(st)), 0644); err != nil {
-		return err
-	}
-	if err := writePPPUpHook(); err != nil {
-		return err
-	}
-	return os.WriteFile(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
 }
 
 func l2tpIPSecConfigText(st State) string {

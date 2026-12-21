@@ -68,13 +68,15 @@ systemd 单元：
 - 历史趋势弹窗：`/api/system/history?range=5m|30m|1h|6h|24h`，展示 CPU、内存/Swap、网络吞吐、TCP/UDP 连接、存储、系统负载、面板内存 7 张图；2 秒原始序列保留 1 小时，1 分钟平均序列保留 24 小时（内存内，进程重启后重新开始）
 - 用户：搜索/筛选、新增、停用、重置密码、重新生成 WG 密钥、删除、配置下载；停用、删除或改密会立即断开该用户的活动 L2TP 会话和 OpenVPN 会话
 - 服务：OpenVPN / L2TP/IPsec / WireGuard 的启停、重启与故障提示
-- 连接：在线隧道协议筛选、接口与流量；L2TP 会话和 OpenVPN 会话都可手动断开（L2TP 断开 ppp 接口；OpenVPN 通过 `/var/run/router-vpn-openvpn.sock` 管理接口 `client-kill`，路由器随后会自动重拨）
-- 日志：按级别和关键词筛选事件；事件持久化到 `/var/lib/router-vpn/events.json`（0600，最多保留 200 条，面板重启后仍在）
+- 连接：在线隧道协议筛选、接口与流量（实时流量每 2 秒刷新，附累计流量）；L2TP 会话和 OpenVPN 会话都可手动断开（L2TP 断开 ppp 接口；OpenVPN 通过 `/var/run/router-vpn-openvpn.sock` 管理接口 `client-kill`，路由器随后会自动重拨）
+- 日志：按级别和关键词筛选事件，包含客户端上下线记录（OpenVPN/L2TP/WireGuard 上线、下线及自动断开重复 OpenVPN 会话）；事件同时写入服务端 journal（`journalctl -u router-vpn`，`event[info]: ...`），并持久化到 `/var/lib/router-vpn/events.json`（0600，最多保留 200 条，面板重启后仍在）。面板启动时已连接的会话也会补记一条上线记录。
 - 设置：公网访问地址、DNS、L2TP PSK、WireGuard 公钥、CA（支持一键复制 PEM 或下载文件）、管理员密码和路由器接入指南
 
-概览的 `/api/system` 每 2 秒采样一次，保留最近 90 个采样点（约 3 分钟）；资源卡、吞吐/连接图、实时速率、主机摘要和接口表随页面停留在线刷新。服务状态、用户、会话和事件列表每 10 秒静默刷新一次；吞吐和连接图支持悬停查看采样点时间与数值。接口流量监控只展示 WAN 与在线接口，不展示 Linux 残留的 down VPN 接口；采样来自 `/proc/stat`、`/proc/meminfo`、`/proc/net/sockstat`、`/proc/net/dev`、`/sys/class/net`，磁盘占用通过 Linux `statfs` 获取，面板内存/协程来自 Go runtime。
+概览的 `/api/system` 每 2 秒采样一次，保留最近 90 个采样点（约 3 分钟）；资源卡、吞吐/连接图、实时速率、主机摘要和接口表随页面停留在线刷新。在线会话与每会话实时流量（`rx_rate`/`tx_rate`，字节/秒）同样每 2 秒刷新；服务状态、用户和事件列表每 10 秒静默刷新一次；吞吐和连接图支持悬停查看采样点时间与数值。接口流量监控只展示 WAN 与在线接口，不展示 Linux 残留的 down VPN 接口；采样来自 `/proc/stat`、`/proc/meminfo`、`/proc/net/sockstat`、`/proc/net/dev`、`/sys/class/net`，磁盘占用通过 Linux `statfs` 获取，面板内存/协程来自 Go runtime。
 
-在线会话的采集方式：OpenVPN 读取状态文件并兼容 status-version 1/2/3（新生成的 `server.conf` 写入 `status ... 5` 与 `status-version 3`，需 OpenVPN 重启后生效，状态文件每 5 秒刷新一次；v1 只有用户名、来源地址和流量，没有虚拟 IP；v2/v3 的 `HEADER`/`CLIENT_LIST` 前缀行会按表头列名解析，并支持制表符和逗号两种分隔）；WireGuard 取 `wg show wg0 dump` 中 180 秒内握手的对端；L2TP 取 `ip -4 -o addr show` 的 `ppp*` 接口，隧道 IP 用对端分配的地址，来源地址来自 `ip l2tp show session/tunnel`（面板以 root 运行时可取到，否则显示 —）。
+在线会话的采集方式：OpenVPN 读取状态文件并兼容 status-version 1/2/3（新生成的 `server.conf` 写入 `status ... 2` 与 `status-version 3`，需 OpenVPN 重启后生效，状态文件每 2 秒刷新一次，匹配面板实时流量刷新节拍；v1 只有用户名、来源地址和流量，没有虚拟 IP；v2/v3 的 `HEADER`/`CLIENT_LIST` 前缀行会按表头列名解析，并支持制表符和逗号两种分隔）；WireGuard 取 `wg show wg0 dump` 中 180 秒内握手的对端；L2TP 取 `ip -4 -o addr show` 的 `ppp*` 接口，隧道 IP 用对端分配的地址，来源地址来自 `ip l2tp show session/tunnel`（面板以 root 运行时可取到，否则显示 —）。
+
+后台会话监控（`session_watch.go`，每 2 秒）做三件事：① 对比前后两次在线会话，向事件日志和服务端 journal 写入「客户端上线/下线」记录（含用户名、隧道 IP、来源地址或接口名）；面板启动时已在线会话会立即补记上线，L2TP 会话键包含建立时间（`Since`），同一 `ppp` 接口重拨也会记录上下线；② 用上次采样的字节计数差计算每会话实时速率（`/api/sessions` 的 `rx_rate`/`tx_rate`，字节/秒）；计数器未刷新时沿用上次速率最多 6 秒避免 0 B/s 闪烁，空闲超时后归零并在下次突发流量时重新起算；采样间隔小于 0.5 秒时沿用上次速率，避免抖动；③ 同一用户名出现多个 OpenVPN 会话时，通过管理接口 `client-kill` 断开较旧的会话，日志记为「自动断开重复会话」，面板恢复为单一 OpenVPN 会话（不同用户名不受影响）。
 
 首页信息架构参考并整合了 W-UI 的概览优点（资源卡 + 迷你趋势、跨接口吞吐与累计/峰值、TCP/UDP 连接曲线、主机/面板摘要、接口表），保留 RouterVPN 的浅色蓝色运维风格。详细调研与取舍见 `docs/w-ui-research/RESEARCH.md`。
 
@@ -105,6 +107,7 @@ V2 设置保存说明：
 L2TP 兼容与清理说明：
 
 - 爱快等 L2TP 客户端不回复服务端 PPP LCP echo-request，原来的 `lcp-echo-failure 4` 会让每个会话约 2 分钟后被服务端断开并触发无限重拨。生成的 `/etc/ppp/options.xl2tpd` 现在显式写入 `lcp-echo-interval 0`、`lcp-echo-failure 0`。
+- xl2tpd 全局配置写入 `force userspace = yes`，让 pppd 走用户态 pty 模式（`pppX <--> /dev/pts/N`），避开 Ubuntu 26.04 内核 `pppol2tp` LNS 模式下数据面不通/断流的问题。
 - `/etc/ppp/ip-up.d/router-vpn` 钩子在新 ppp 接口完成 IPCP 时，终止同一对端 IP 的旧 `pppd` 进程（只结束 ifindex 更小的旧接口），避免重拨瞬间两个 ppp 接口争抢同一用户地址造成回程路由错乱。
 - strongSwan 配置改为 `uniqueids=yes`，同一对端重新拨号时替换旧 IKE SA；失效客户端由面板每 30 秒检查一次 XFRM SA，连续 3 次（约 90 秒）确认对端已无 IPsec SA 后发送 SIGTERM 清理残留 pppd。
 - 如果调整了 strongSwan 配置模板（例如从旧版本升级到 `uniqueids=yes`），需要重启一次 `strongswan-starter.service` 和 `xl2tpd.service` 才会加载 `ipsec.conf`；ppp 选项和 ip-up 钩子在下次拨号时自动生效。

@@ -120,7 +120,7 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 	for _, want := range []string{
 		"port 1194",
 		"server 10.8.0.0 255.255.255.0",
-		"status /var/lib/router-vpn/openvpn-status.txt 5",
+		"status /var/lib/router-vpn/openvpn-status.txt 2",
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
 		"compress migrate",
@@ -179,6 +179,12 @@ func TestL2TPConfigTexts(t *testing.T) {
 	}
 	if strings.Contains(ppp, "lcp-echo-interval 30") || strings.Contains(ppp, "lcp-echo-failure 4") {
 		t.Error("ppp options still enable LCP echo failure that iKuai clients fail")
+	}
+	xl2tpd := xl2tpdConfText(st)
+	for _, want := range []string{"force userspace = yes", "require chap = yes", "pppoptfile = /etc/ppp/options.xl2tpd"} {
+		if !strings.Contains(xl2tpd, want) {
+			t.Errorf("xl2tpd config missing %q", want)
+		}
 	}
 	ipsec := l2tpIPSecConfigText(st)
 	for _, want := range []string{"uniqueids=yes", "left=vpn.example.com", "leftprotoport=17/1701", "dpdaction=clear"} {

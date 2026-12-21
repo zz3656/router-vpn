@@ -1,0 +1,316 @@
+package main
+
+import (
+	"math"
+	"net"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// sessionWatchInterval is how often live sessions are re-collected to emit
+// connect/disconnect events and to compute per-session realtime throughput.
+// It can be overridden with ROUTER_VPN_SESSION_WATCH_INTERVAL (for tests).
+var sessionWatchInterval = 2 * time.Second
+
+// sessionRateMinInterval avoids dividing by a tiny elapsed time when the
+// handler and the watcher sample the same session almost simultaneously; in
+// that case the last computed rate is reused until enough time has passed.
+const sessionRateMinInterval = 500 * time.Millisecond
+
+// sessionRateHold keeps the last measured throughput for a few seconds when
+// the daemon status file has not refreshed its byte counters yet. OpenVPN
+// writes its status every 2 seconds while handlers sample more often; without
+// this hold, current throughput would visibly flicker to 0 B/s between writes.
+const sessionRateHold = 6 * time.Second
+
+// sessionKey identifies one live session across polls. OpenVPN includes the
+// start time so a reconnect (new client id / new virtual address) is seen as
+// a new session instead of looking like a counter reset.
+func sessionKey(s VPNSession) string {
+	switch s.Protocol {
+	case "openvpn":
+		return strings.Join([]string{"openvpn", s.ClientID, s.Username, s.TunnelIP, s.Remote, s.Since}, "|")
+	case "l2tp":
+		return strings.Join([]string{"l2tp", s.Interface, s.Username, s.TunnelIP, s.Since}, "|")
+	default:
+		return strings.Join([]string{s.Protocol, s.Username, s.TunnelIP, s.Remote}, "|")
+	}
+}
+
+type sessionRateSample struct {
+	at     time.Time
+	rx, tx int64
+	rxRate float64
+	txRate float64
+}
+
+// sessionRateCache keeps the previous byte counters per live session so the
+// next collection can turn cumulative counters into bytes/second values.
+type sessionRateCache struct {
+	mu      sync.Mutex
+	samples map[string]sessionRateSample
+}
+
+func (c *sessionRateCache) apply(sessions []VPNSession, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.samples == nil {
+		c.samples = make(map[string]sessionRateSample)
+	}
+	seen := make(map[string]bool, len(sessions))
+	for i := range sessions {
+		if !sessions[i].Online {
+			continue
+		}
+		key := sessionKey(sessions[i])
+		seen[key] = true
+		prev, ok := c.samples[key]
+		if !ok {
+			c.samples[key] = sessionRateSample{at: now, rx: sessions[i].BytesRx, tx: sessions[i].BytesTx}
+			continue
+		}
+		if sessions[i].BytesRx == prev.rx && sessions[i].BytesTx == prev.tx {
+			if now.Sub(prev.at) <= sessionRateHold {
+				sessions[i].RxRate, sessions[i].TxRate = prev.rxRate, prev.txRate
+			} else {
+				// Idle: expire the held rate and rebase the sample so a later
+				// burst is not averaged over the whole idle period.
+				prev.at, prev.rxRate, prev.txRate = now, 0, 0
+				c.samples[key] = prev
+				sessions[i].RxRate, sessions[i].TxRate = 0, 0
+			}
+			continue
+		}
+		dt := now.Sub(prev.at).Seconds()
+		if dt < sessionRateMinInterval.Seconds() {
+			sessions[i].RxRate, sessions[i].TxRate = prev.rxRate, prev.txRate
+			continue
+		}
+		if sessions[i].BytesRx < prev.rx || sessions[i].BytesTx < prev.tx {
+			// Counter reset / reconnected session with a reused key: never
+			// emit a negative or wildly wrong rate.
+			prev.at, prev.rx, prev.tx, prev.rxRate, prev.txRate = now, sessions[i].BytesRx, sessions[i].BytesTx, 0, 0
+			c.samples[key] = prev
+			sessions[i].RxRate, sessions[i].TxRate = 0, 0
+			continue
+		}
+		rxRate := roundRate(float64(sessions[i].BytesRx-prev.rx) / dt)
+		txRate := roundRate(float64(sessions[i].BytesTx-prev.tx) / dt)
+		c.samples[key] = sessionRateSample{
+			at: now, rx: sessions[i].BytesRx, tx: sessions[i].BytesTx,
+			rxRate: rxRate, txRate: txRate,
+		}
+		sessions[i].RxRate, sessions[i].TxRate = rxRate, txRate
+	}
+	for key := range c.samples {
+		if !seen[key] {
+			delete(c.samples, key)
+		}
+	}
+}
+
+func roundRate(v float64) float64 {
+	return math.Round(v*10) / 10
+}
+
+func (a *App) applySessionRates(sessions []VPNSession, now time.Time) {
+	a.ratesOnce.Do(func() {
+		a.rates = &sessionRateCache{}
+	})
+	a.rates.apply(sessions, now)
+}
+
+type sessionChange struct {
+	Level   string
+	Message string
+}
+
+func protocolEventName(protocol string) string {
+	switch protocol {
+	case "openvpn":
+		return "OpenVPN"
+	case "l2tp":
+		return "L2TP"
+	case "wireguard":
+		return "WireGuard"
+	default:
+		return protocol
+	}
+}
+
+// sessionEventMessage renders e.g. "OpenVPN 客户端上线：xunmeng（10.8.0.2，112.20.102.146:18719）".
+func sessionEventMessage(action string, s VPNSession) string {
+	ident := s.Username
+	if ident == "" {
+		ident = s.TunnelIP
+	}
+	if ident == "" {
+		ident = s.Interface
+	}
+	var details []string
+	if s.TunnelIP != "" && s.TunnelIP != ident {
+		details = append(details, s.TunnelIP)
+	}
+	if s.Interface != "" {
+		details = append(details, s.Interface)
+	}
+	if s.Remote != "" {
+		details = append(details, s.Remote)
+	}
+	msg := protocolEventName(s.Protocol) + " 客户端" + action + "：" + ident
+	if len(details) > 0 {
+		msg += "（" + strings.Join(details, "，") + "）"
+	}
+	return msg
+}
+
+// diffSessions reports which sessions appeared or disappeared between two
+// snapshots, ordered deterministically by session key.
+func diffSessions(prev, cur map[string]VPNSession) []sessionChange {
+	var keys []string
+	for k := range prev {
+		if _, ok := cur[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	for k := range cur {
+		if _, ok := prev[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var out []sessionChange
+	for _, k := range keys {
+		if s, ok := cur[k]; ok {
+			out = append(out, sessionChange{Level: "info", Message: sessionEventMessage("上线", s)})
+		} else {
+			out = append(out, sessionChange{Level: "info", Message: sessionEventMessage("下线", prev[k])})
+		}
+	}
+	return out
+}
+
+// remoteHost extracts the bare IP/host from values like
+// "udp4:112.20.102.146:18019", "udp6:[2001:db8::1]:51820" or
+// "203.0.113.10:51622".
+func remoteHost(remote string) string {
+	remote = strings.TrimSpace(remote)
+	for _, prefix := range []string{"udp4:", "udp6:", "tcp4:", "tcp6:", "udp:", "tcp:"} {
+		if strings.HasPrefix(remote, prefix) {
+			remote = strings.TrimPrefix(remote, prefix)
+			break
+		}
+	}
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return remote
+}
+
+func openVPNSessionNewer(a, b VPNSession) bool {
+	ta, ea := time.Parse(time.RFC3339, a.Since)
+	tb, eb := time.Parse(time.RFC3339, b.Since)
+	if ea == nil && eb == nil && !ta.Equal(tb) {
+		return ta.After(tb)
+	}
+	ia, _ := strconv.Atoi(a.ClientID)
+	ib, _ := strconv.Atoi(b.ClientID)
+	if ia != ib {
+		return ia > ib
+	}
+	return sessionKey(a) > sessionKey(b)
+}
+
+// pickDuplicateOpenVPNSessions returns older OpenVPN sessions that share a
+// username and real-address host with a newer session. That happens when a
+// router redials (for example after a link check failure) while the old
+// session is still waiting for ping-restart to clean it up; client-killing
+// the older session removes the duplicate immediately.
+func pickDuplicateOpenVPNSessions(sessions []VPNSession) []VPNSession {
+	groups := make(map[string][]VPNSession)
+	for _, s := range sessions {
+		if s.Protocol != "openvpn" || !s.Online || s.Username == "" {
+			continue
+		}
+		key := s.Username
+		groups[key] = append(groups[key], s)
+	}
+	var out []VPNSession
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		sort.SliceStable(group, func(i, j int) bool { return openVPNSessionNewer(group[i], group[j]) })
+		out = append(out, group[1:]...)
+	}
+	sort.Slice(out, func(i, j int) bool { return sessionKey(out[i]) < sessionKey(out[j]) })
+	return out
+}
+
+// runSessionWatcher polls live sessions to record connect/disconnect events,
+// maintain realtime throughput rates, and clean up duplicate OpenVPN sessions.
+func (a *App) runSessionWatcher() {
+	interval := sessionWatchInterval
+	if raw := strings.TrimSpace(os.Getenv("ROUTER_VPN_SESSION_WATCH_INTERVAL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 200*time.Millisecond {
+			interval = d
+		}
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var known map[string]VPNSession
+	lastKill := make(map[string]time.Time)
+	killed := make(map[string]time.Time)
+	for range ticker.C {
+		sessions := a.collectSessions()
+		cur := make(map[string]VPNSession, len(sessions))
+		for _, s := range sessions {
+			if s.Online {
+				cur[sessionKey(s)] = s
+			}
+		}
+		if known == nil {
+			// Treat sessions already connected when the panel starts as
+			// online so the event log and server journal contain a visible
+			// baseline and duplicate sessions are cleaned immediately.
+			known = make(map[string]VPNSession)
+		}
+		// A client-killed session may linger in the status file until the next
+		// status write. Suppress its regular offline event once it disappears
+		// (the kill itself was already logged) and never announce it again.
+		for key, at := range killed {
+			if _, present := cur[key]; !present {
+				delete(known, key)
+				delete(killed, key)
+				continue
+			}
+			if time.Since(at) > time.Minute {
+				delete(killed, key)
+			}
+		}
+		for _, ev := range diffSessions(known, cur) {
+			a.appendEvent(ev.Level, ev.Message)
+		}
+		for _, dup := range pickDuplicateOpenVPNSessions(sessions) {
+			key := sessionKey(dup)
+			if _, isKilled := killed[key]; isKilled {
+				continue
+			}
+			if time.Since(lastKill[key]) < 10*time.Second {
+				continue
+			}
+			lastKill[key] = time.Now()
+			if err := terminateOpenVPNSession(dup.ClientID, dup.Username); err != nil {
+				a.appendEvent("warn", "自动断开重复 OpenVPN 会话失败："+sessionEventMessage("下线", dup)+"："+err.Error())
+				continue
+			}
+			killed[key] = time.Now()
+			a.appendEvent("info", "自动断开重复会话："+sessionEventMessage("下线", dup))
+		}
+		known = cur
+	}
+}
