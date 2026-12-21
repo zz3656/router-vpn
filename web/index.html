@@ -2055,11 +2055,21 @@
       return (S.billingRules || []).find((r) => r.id === id) || null;
     }
 
+    function billingCycleText(mode, days) {
+      if (mode === 'none') return '流量包（不限时间）';
+      if (mode === 'custom') return `自定义 ${Number(days || 0)} 天`;
+      return '自然月';
+    }
+
     function billingRuleSummary(rule) {
       if (!rule) return '不套用规则：不限量、不限速、不按金额扣费（可在用户详情中单独设置）';
       const parts = [];
-      parts.push(rule.cycle_mode === 'custom' ? `自定义 ${rule.cycle_days || 0} 天` : '自然月');
-      parts.push(rule.quota_bytes > 0 ? `配额 ${fmtBytes(rule.quota_bytes)}/周期` : '流量不限量');
+      if (rule.cycle_mode === 'none') {
+        parts.push(rule.quota_bytes > 0 ? `流量包 ${fmtBytes(rule.quota_bytes)}（不限时间）` : '流量包（不限量、不限时间）');
+      } else {
+        parts.push(billingCycleText(rule.cycle_mode, rule.cycle_days));
+        parts.push(rule.quota_bytes > 0 ? `配额 ${fmtBytes(rule.quota_bytes)}/周期` : '流量不限量');
+      }
       const up = Number(rule.upload_kbps || 0), down = Number(rule.download_kbps || 0);
       parts.push(up > 0 || down > 0 ? `带宽 ↑${up > 0 ? up + ' kbit/s' : '不限'} / ↓${down > 0 ? down + ' kbit/s' : '不限'}` : '不限速');
       parts.push(rule.price_per_gb_cents > 0 ? `${fmtMoney(rule.price_per_gb_cents)}/GB` : '不按金额扣费');
@@ -2086,7 +2096,7 @@
         const users = countFor(r.id);
         return `<tr>
           <td><strong>${esc(r.name)}</strong>${r.description ? `<div class="subtle">${esc(r.description)}</div>` : ''}</td>
-          <td>${r.cycle_mode === 'custom' ? `自定义 ${Number(r.cycle_days || 0)} 天` : '自然月'}</td>
+          <td>${billingCycleText(r.cycle_mode, r.cycle_days)}</td>
           <td>${quota}</td>
           <td class="subtle">${bw}</td>
           <td>${price}</td>
@@ -2123,7 +2133,7 @@
       if (isEdit && !rule) return closeDrawer();
       $('#drawer-title').textContent = isEdit ? '编辑计费规则' : '新建计费规则';
       $('#drawer-sub').textContent = '设置周期、流量配额、带宽限制和流量单价';
-      const mode = rule ? (rule.cycle_mode === 'custom' ? 'custom' : 'month') : 'month';
+      const mode = rule ? (rule.cycle_mode === 'custom' ? 'custom' : rule.cycle_mode === 'none' ? 'none' : 'month') : 'month';
       const days = rule && rule.cycle_days ? rule.cycle_days : 30;
       const quotaGB = rule && rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
       const priceYuan = rule ? (Number(rule.price_per_gb_cents || 0) / 100).toFixed(2) : '0.00';
@@ -2134,7 +2144,8 @@
         <div class="field-row">
           <div class="field"><label for="rule-cycle-mode">计费周期</label><select id="rule-cycle-mode">
             <option value="month" ${mode === 'month' ? 'selected' : ''}>自然月</option>
-            <option value="custom" ${mode === 'custom' ? 'selected' : ''}>自定义</option>
+            <option value="custom" ${mode === 'custom' ? 'selected' : ''}>自定义天数</option>
+            <option value="none" ${mode === 'none' ? 'selected' : ''}>流量包（不限时间）</option>
           </select></div>
           <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数（1-366）</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"></div>
         </div>
@@ -2427,8 +2438,8 @@
       const quotaGB = quota > 0 ? (quota / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
       const priceYuan = (priceCents / 100).toFixed(2);
       const barCls = quota > 0 && total >= quota ? 'over' : quota > 0 && pct >= 80 ? 'warn' : '';
-      const cycleText = cycleMode === 'custom' ? `自定义 ${cycleDays} 天` : '自然月';
-      const periodText = uu.period_start ? `${fmtTime(uu.period_start)} 至 ${fmtTime(uu.period_end)}` : '尚未产生记录';
+      const cycleText = billingCycleText(cycleMode, cycleDays);
+      const periodText = cycleMode === 'none' ? '长期有效（不按周期清零）' : (uu.period_start ? `${fmtTime(uu.period_start)} 至 ${fmtTime(uu.period_end)}` : '尚未产生记录');
       const disabledText = !user.enabled && user.disabled_reason === 'quota' ? '已因流量配额用尽自动停用'
         : !user.enabled && user.disabled_reason === 'balance' ? '已因预付费余额不足自动停用' : '';
       const ruleId = user.billing_rule_id || uu.billing_rule_id || '';
@@ -2459,7 +2470,8 @@
             <div class="field-row">
               <div class="field"><label for="bill-cycle-mode">计费周期</label><select id="bill-cycle-mode"${ruleLocked}>
                 <option value="month" ${cycleMode === 'month' ? 'selected' : ''}>自然月</option>
-                <option value="custom" ${cycleMode === 'custom' ? 'selected' : ''}>自定义</option>
+                <option value="custom" ${cycleMode === 'custom' ? 'selected' : ''}>自定义天数</option>
+                <option value="none" ${cycleMode === 'none' ? 'selected' : ''}>流量包（不限时间）</option>
               </select></div>
               <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数（1-366）</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}></div>
             </div>
@@ -2556,7 +2568,7 @@
       });
       const summary = $('#bill-rule-summary');
       if (rule) {
-        const mode = rule.cycle_mode === 'custom' ? 'custom' : 'month';
+        const mode = rule.cycle_mode === 'custom' ? 'custom' : rule.cycle_mode === 'none' ? 'none' : 'month';
         if ($('#bill-cycle-mode')) $('#bill-cycle-mode').value = mode;
         if ($('#bill-cycle-days')) $('#bill-cycle-days').value = rule.cycle_days || 30;
         if ($('#bill-quota')) $('#bill-quota').value = rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';

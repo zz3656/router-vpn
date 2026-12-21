@@ -86,8 +86,14 @@ func TestNormalizeStateMigration(t *testing.T) {
 	if !normalizeState(&st) {
 		t.Fatal("expected state to change")
 	}
-	if st.Schema != 5 {
-		t.Errorf("schema = %d, want 5", st.Schema)
+	if st.Schema != 6 {
+		t.Errorf("schema = %d, want 6", st.Schema)
+	}
+	if len(st.BillingRules) != 3 {
+		t.Fatalf("default billing rules = %d, want 3", len(st.BillingRules))
+	}
+	if st.BillingRules[0].CycleMode != "none" || st.BillingRules[1].QuotaBytes != 500*bytesPerGiB || st.BillingRules[2].DownloadKbps != 4096 {
+		t.Errorf("unexpected default rules: %+v", st.BillingRules)
 	}
 	if !st.Users[0].Enabled {
 		t.Error("legacy users should be enabled during migration")
@@ -101,7 +107,7 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 5, DNS: []string{"1.1.1.1"}}
+	st := State{Schema: 6, DNS: []string{"1.1.1.1"}}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
 	}

@@ -152,6 +152,13 @@ func normalizeState(st *State) bool {
 		st.Schema = 5
 		changed = true
 	}
+	if st.Schema < 6 {
+		st.Schema = 6
+		if len(st.BillingRules) == 0 {
+			st.BillingRules = defaultBillingRules()
+		}
+		changed = true
+	}
 	return changed
 }
 

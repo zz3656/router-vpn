@@ -847,10 +847,11 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		if mode == "" {
 			mode = "month"
 		}
-		if mode != "month" && mode != "custom" {
+		if mode != "month" && mode != "custom" && mode != "none" && mode != "package" {
 			a.State = snap
-			return User{}, errors.New("周期模式格式错误：只能是 month 或 custom")
+			return User{}, errors.New("周期模式格式错误：只能是 month、custom 或 none")
 		}
+		mode = normalizeCycleMode(mode)
 		if u.CycleMode != mode {
 			u.CycleMode = mode
 			changed = true
@@ -944,13 +945,25 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 	}
 	if patch.CycleMode != nil || patch.CycleDays != nil || patch.CycleAnchor != nil {
 		mode := normalizeCycleMode(u.CycleMode)
-		if mode == "custom" {
+		switch mode {
+		case "custom":
 			if u.CycleDays < 1 || u.CycleDays > 366 {
 				a.State = snap
 				return User{}, errors.New("自定义周期必须设置 1 到 366 天")
 			}
 			if strings.TrimSpace(u.CycleAnchor) == "" {
 				u.CycleAnchor = billingToday()
+				billingChanged = true
+			}
+		case "none":
+			if u.CycleDays != 0 {
+				u.CycleDays = 0
+				changed = true
+				billingChanged = true
+			}
+			if u.CycleAnchor != "" {
+				u.CycleAnchor = ""
+				changed = true
 				billingChanged = true
 			}
 		}

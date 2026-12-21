@@ -1,10 +1,12 @@
 # 流量累计与计费实施记录
 
-日期：2026-12-22；对应 state schema 5（schema 5 新增计费规则模板与用户套用关系）。调研与取舍见 `docs/billing-research.md`。
+日期：2026-12-22；对应 state schema 6（schema 6 预置计费规则并新增不限时间流量包周期）。调研与取舍见 `docs/billing-research.md`。
 
-## 计费规则模板（schema 5）
+## 计费规则模板（schema 5/6）
 
-- `BillingRule` 字段：`id`、`name`（名称唯一，不区分大小写）、`description`、`quota_bytes`、`cycle_mode`、`cycle_days`、`upload_kbps`、`download_kbps`、`price_per_gb_cents`、`created_at`、`updated_at`。规则不包含自定义周期起始日（套用时按用户从当天起算）和余额。
+- 预置规则（schema 6 迁移/全新安装且 `billing_rules` 为空时自动写入，可在计费页编辑）：`100G 流量包`（`cycle_mode=none`，100 GiB，不限时间、不限速、用完自动停用）、`500G 流量包`（同上，500 GiB）、`包月不限量（限速）`（`cycle_mode=month`，配额 0，上行 1024 kbit/s、下行 4096 kbit/s）。现有未套用规则的用户不受影响。
+- `BillingRule` 字段：`id`、`name`（名称唯一，不区分大小写）、`description`、`quota_bytes`、`cycle_mode`（`month`/`custom`/`none`）、`cycle_days`、`upload_kbps`、`download_kbps`、`price_per_gb_cents`、`created_at`、`updated_at`。规则不包含自定义周期起始日（套用时按用户从当天起算）和余额。
+- `cycle_mode=none`（流量包）：全部流量记入永久账本 `total`，没有周期起止也不按月清零；配额用尽自动停用，进入下月不会自动恢复；提高配额、改派更大流量包或取消规则后恢复。`snapshot` 对该模式不返回 `period_start`/`period_end`，界面显示“长期有效（不按周期清零）”。
 - `User.billing_rule_id` 记录当前套用的规则。添加用户时（`POST /api/users` 带 `billing_rule_id`）或用户 `PATCH /api/users/<name>` 带 `billing_rule_id` 时，把规则字段复制到用户；仅当规则 ID 变化或首次套用自定义规则时把 `cycle_anchor` 设为当天，重复保存同一规则不重开周期。`billing_rule_id: ""` 仅取消关联，保留当前数值作为自定义。
 - 编辑规则（`PUT/PATCH /api/billing/rules/<id>`）会同步更新所有仍引用该规则的用户，保留用户已有的自定义周期起始日；返回 `updated_users` 并立即执行一次配额/余额检查（`enforceBilling`）。
 - 删除规则（`DELETE /api/billing/rules/<id>`）在仍有用户套用时返回 409，提示先改派或取消套用；未使用时删除并写事件。

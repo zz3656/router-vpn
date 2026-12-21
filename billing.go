@@ -45,11 +45,14 @@ func billingTimezoneName() string {
 }
 
 func normalizeCycleMode(mode string) string {
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	if mode == "custom" {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "custom":
 		return "custom"
+	case "none", "package", "total", "forever":
+		return "none"
+	default:
+		return "month"
 	}
-	return "month"
 }
 
 func validCycleDate(value string) bool {
@@ -68,6 +71,11 @@ func billingToday() string {
 // interval. Natural-month periods use month:YYYY-MM; custom periods are
 // anchored at a local calendar date and repeat every CycleDays days.
 func billingPeriod(u User, now time.Time) (key string, start, end time.Time) {
+	if normalizeCycleMode(u.CycleMode) == "none" {
+		// A one-off traffic package never expires or resets: all traffic is
+		// accumulated under one permanent bucket until the quota is used up.
+		return "total", time.Time{}, time.Time{}
+	}
 	loc := billingLocation()
 	now = now.In(loc)
 	mode := normalizeCycleMode(u.CycleMode)
@@ -262,10 +270,14 @@ func (m *UsageManager) snapshot(u User, now time.Time) UsageSnapshot {
 	defer m.mu.Unlock()
 	rec := m.store.Periods[key][u.Username]
 	s := UsageSnapshot{
-		PeriodKey:   key,
-		PeriodStart: start.Format(time.RFC3339),
-		PeriodEnd:   end.Format(time.RFC3339),
-		QuotaBytes:  u.QuotaBytes,
+		PeriodKey:  key,
+		QuotaBytes: u.QuotaBytes,
+	}
+	if !start.IsZero() {
+		s.PeriodStart = start.Format(time.RFC3339)
+	}
+	if !end.IsZero() {
+		s.PeriodEnd = end.Format(time.RFC3339)
 	}
 	if rec != nil {
 		s.RxBytes, s.TxBytes = rec.RxBytes, rec.TxBytes

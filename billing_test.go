@@ -39,6 +39,60 @@ func TestBillingPeriodCustomDays(t *testing.T) {
 	}
 }
 
+func TestBillingPeriodNoCycleTrafficPackage(t *testing.T) {
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	u := User{Username: "pkg", CycleMode: "none", QuotaBytes: 100 * bytesPerGiB}
+	key1, start1, end1 := billingPeriod(u, time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC))
+	key2, start2, end2 := billingPeriod(u, time.Date(2027, 3, 1, 10, 0, 0, 0, time.UTC))
+	if key1 != "total" || key2 != "total" {
+		t.Fatalf("traffic package period keys = %q/%q, want total/total", key1, key2)
+	}
+	if !start1.IsZero() || !end1.IsZero() || !start2.IsZero() || !end2.IsZero() {
+		t.Fatalf("traffic package should have no period boundary: %v %v %v %v", start1, end1, start2, end2)
+	}
+}
+
+func TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	a := &App{State: State{Schema: 6, Users: []User{{Username: "pkg", Password: "pass1234", Enabled: true, CycleMode: "none", QuotaBytes: 1000}}}, skipApplyFiles: true}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "pkg", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
+	a.settleUsage([]VPNSession{sess}, t0)
+	sess.BytesRx, sess.BytesTx = 1200, 0
+	a.settleUsage([]VPNSession{sess}, t0.Add(2*time.Second))
+	u := a.State.Users[0]
+	if u.Enabled || u.DisabledReason != "quota" {
+		t.Fatalf("quota package user = enabled:%v reason:%q", u.Enabled, u.DisabledReason)
+	}
+	if snap := a.usage.snapshot(u, t0.Add(2*time.Second)); snap.PeriodKey != "total" || snap.PeriodStart != "" {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	// Months later there is still no reset; traffic package stays exhausted.
+	a.settleUsage(nil, time.Date(2027, 3, 1, 12, 0, 0, 0, loc))
+	u = a.State.Users[0]
+	if u.Enabled || u.DisabledReason != "quota" {
+		t.Fatalf("traffic package should not auto-reset in a new month: %+v", u)
+	}
+	// Admin raising the allowance restores the account.
+	quota := int64(2000)
+	u, err := a.updateUser("pkg", userUpdate{QuotaBytes: &quota})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.enforceBilling(time.Date(2027, 3, 1, 12, 0, 1, 0, loc))
+	u = a.State.Users[0]
+	if !u.Enabled || u.DisabledReason != "" {
+		t.Fatalf("raising package quota should re-enable user: %+v", u)
+	}
+}
+
 func TestUsageCostCents(t *testing.T) {
 	if got := usageCostCents(0, 100); got != 0 {
 		t.Fatalf("zero usage = %d", got)
