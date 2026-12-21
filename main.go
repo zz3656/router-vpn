@@ -150,6 +150,7 @@ func serve() {
 	mux.HandleFunc("/api/system/history", a.withSession(a.handleSystemHistory))
 	mux.HandleFunc("/api/problems", a.withSession(a.handleProblems))
 	mux.HandleFunc("/api/sessions", a.withSession(a.handleSessions))
+	mux.HandleFunc("/api/sessions/close", a.withSession(a.handleSessionClose))
 	mux.HandleFunc("/api/events", a.withSession(a.handleEvents))
 	mux.HandleFunc("/api/settings", a.withSession(a.handleSettings))
 	mux.HandleFunc("/api/users", a.withSession(a.handleUsers))
@@ -650,6 +651,7 @@ func (a *App) removeUser(username string) error {
 		return errors.New("用户不存在")
 	}
 	snap := a.snapshotLocked()
+	removed := a.State.Users[idx]
 	a.State.Users = append(a.State.Users[:idx], a.State.Users[idx+1:]...)
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
@@ -659,6 +661,9 @@ func (a *App) removeUser(username string) error {
 		a.State = snap
 		_ = a.saveLocked()
 		return err
+	}
+	if n := terminateL2TPSessionsForPeer(removed.L2TPAddress); n > 0 {
+		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
 	}
 	a.appendEventLocked("info", "删除用户："+username)
 	return nil
@@ -680,9 +685,11 @@ func (a *App) updateUser(username string, password *string, enabled *bool) (User
 	snap := a.snapshotLocked()
 	u := &a.State.Users[idx]
 	changed := false
+	pwChanged := false
 	if password != nil && *password != u.Password {
 		u.Password = *password
 		changed = true
+		pwChanged = true
 	}
 	if enabled != nil && *enabled != u.Enabled {
 		u.Enabled = *enabled
@@ -699,6 +706,11 @@ func (a *App) updateUser(username string, password *string, enabled *bool) (User
 		a.State = snap
 		_ = a.saveLocked()
 		return User{}, err
+	}
+	if (pwChanged || (enabled != nil && !*enabled)) && u.L2TPAddress != "" {
+		if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
+			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
+		}
 	}
 	if enabled != nil {
 		a.appendEventLocked("info", fmt.Sprintf("用户 %s %s", username, map[bool]string{true: "启用", false: "停用"}[*enabled]))

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -86,6 +87,31 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 		sessions = []VPNSession{}
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
+}
+
+func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		Interface string `json:"interface"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	iface := strings.TrimSpace(req.Interface)
+	if !pppInterfaceRE.MatchString(iface) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "只能关闭 ppp 接口的 L2TP 会话"})
+		return
+	}
+	if !terminateL2TPSession(iface) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "无法断开会话：接口不存在或会话已结束"})
+		return
+	}
+	a.appendEvent("info", "手动断开 L2TP 会话："+iface)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (a *App) collectSessions() []VPNSession {

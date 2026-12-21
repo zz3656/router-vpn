@@ -337,6 +337,33 @@ func TestLoginCookieSecureFlag(t *testing.T) {
 	}
 }
 
+func TestHandleSessionCloseValidation(t *testing.T) {
+	app := &App{}
+	call := func(method, body string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/api/sessions/close", strings.NewReader(body))
+		app.handleSessionClose(rec, req)
+		return rec.Code
+	}
+	if code := call(http.MethodGet, ""); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET status = %d, want 405", code)
+	}
+	if code := call(http.MethodPost, "{bad"); code != http.StatusBadRequest {
+		t.Errorf("malformed body status = %d, want 400", code)
+	}
+	if code := call(http.MethodPost, `{}`); code != http.StatusBadRequest {
+		t.Errorf("empty interface status = %d, want 400", code)
+	}
+	for _, iface := range []string{"eth0", "ppp0;id", "../ppp0", "ppp"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions/close", strings.NewReader(`{"interface":"`+iface+`"}`))
+		app.handleSessionClose(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("interface %q status = %d, want 400", iface, rec.Code)
+		}
+	}
+}
+
 func TestWithSessionRejectsMissingCSRF(t *testing.T) {
 	app := &App{
 		State:    State{AdminUser: "admin", AdminPassword: "pass"},
