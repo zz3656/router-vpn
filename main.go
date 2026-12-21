@@ -406,7 +406,8 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		a.mu.Lock()
-		users := append([]User(nil), a.State.Users...)
+		users := make([]User, len(a.State.Users))
+		copy(users, a.State.Users)
 		a.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:

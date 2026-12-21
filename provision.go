@@ -218,7 +218,7 @@ data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
 ping 10
 persist-key
 persist-tun
-status /var/lib/router-vpn/openvpn-status.txt
+status /var/lib/router-vpn/openvpn-status.txt 5
 status-version 3
 verb 3
 `, openVPNPort, openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, dnsPushes.String())
