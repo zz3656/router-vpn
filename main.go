@@ -327,6 +327,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"dns":                  dns,
 		"l2tp_psk":             psk,
 		"wg_server_public_key": wgPub,
+		"openvpn_ca":           openVPNCA(),
 		"user_count":           userCount,
 		"services":             a.serviceViews(),
 	}
@@ -666,6 +667,9 @@ func (a *App) removeUser(username string) error {
 	if n := terminateL2TPSessionsForPeer(removed.L2TPAddress); n > 0 {
 		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
 	}
+	if err := terminateOpenVPNSessionsForUser(username); err == nil {
+		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username))
+	}
 	a.appendEventLocked("info", "删除用户："+username)
 	return nil
 }
@@ -708,9 +712,14 @@ func (a *App) updateUser(username string, password *string, enabled *bool) (User
 		_ = a.saveLocked()
 		return User{}, err
 	}
-	if (pwChanged || (enabled != nil && !*enabled)) && u.L2TPAddress != "" {
-		if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
-			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
+	if pwChanged || (enabled != nil && !*enabled) {
+		if err := terminateOpenVPNSessionsForUser(username); err == nil {
+			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username))
+		}
+		if u.L2TPAddress != "" {
+			if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
+				a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
+			}
 		}
 	}
 	if enabled != nil {
