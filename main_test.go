@@ -408,3 +408,16 @@ func TestWithSessionRejectsMissingCSRF(t *testing.T) {
 		t.Fatalf("expected handler to run with valid CSRF, got %d", rec.Code)
 	}
 }
+
+func TestNATScriptOpensUFWPorts(t *testing.T) {
+	script := natScriptText()
+	for _, want := range []string{
+		"net.ipv4.ip_forward=1",
+		"10.8.0.0/24", "10.66.0.0/24", "10.77.0.0/24",
+		"ufw status", "8080/tcp", "1194/udp", "1701/udp", "500/udp", "4500/udp", "51820/udp",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("nat.sh missing %q", want)
+		}
+	}
+}
