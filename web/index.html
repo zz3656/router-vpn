@@ -196,6 +196,7 @@
     textarea { padding: 10px 12px; resize: vertical; }
     input::placeholder { color: var(--placeholder); opacity: 1; }
     input:focus, select:focus, textarea:focus { outline: 3px solid var(--focus); border-color: var(--accent); }
+    input:disabled, select:disabled, textarea:disabled { opacity: .62; cursor: not-allowed; background: var(--surface-2); color: var(--muted); }
     label { color: var(--ink); font-size: 13px; font-weight: 550; }
     code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
     .muted { color: var(--muted); }
@@ -706,6 +707,10 @@
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.4-3.1 2.4-4.7 5.5-4.7s5.1 1.6 5.5 4.7"/><path d="M16 11h4M18 9v4"/></svg>
           用户
         </a>
+        <a class="nav-item" href="#/billing" data-nav="billing">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>
+          计费
+        </a>
         <a class="nav-item" href="#/services" data-nav="services">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="6" rx="1.6"/><rect x="3" y="13" width="18" height="6" rx="1.6"/><path d="M7 8h.01M7 16h.01"/></svg>
           服务
@@ -767,6 +772,10 @@
       <a href="#/users" data-nav="users">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.4-3.1 2.4-4.7 5.5-4.7s5.1 1.6 5.5 4.7"/><path d="M16 11h4M18 9v4"/></svg>
         用户
+      </a>
+      <a href="#/billing" data-nav="billing">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>
+        计费
       </a>
       <a href="#/services" data-nav="services">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="6" rx="1.6"/><rect x="3" y="13" width="18" height="6" rx="1.6"/><path d="M7 8h.01M7 16h.01"/></svg>
@@ -859,7 +868,7 @@
   <script>
     const S = {
       user: '', csrf: '', page: 'overview', theme: 'light',
-      status: null, users: [], sessions: [], events: [], problems: [], usage: {},
+      status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [],
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
@@ -869,6 +878,7 @@
     const pageMeta = {
       overview: { title: '概览', sub: 'RouterVPN 运行状态' },
       users: { title: '用户', sub: '创建和管理 VPN 接入账号' },
+      billing: { title: '计费', sub: '设置计费规则，添加用户时选择套用' },
       services: { title: '服务', sub: '协议守护进程的启停与健康状态' },
       connections: { title: '连接', sub: '当前在线隧道' },
       logs: { title: '日志', sub: '客户端上下线、最近操作与认证事件' },
@@ -1022,10 +1032,10 @@
 
     async function loadData(quiet = false) {
       try {
-        const [status, users, sessions, events, system, problems, usage] = await Promise.all([
+        const [status, users, sessions, events, system, problems, usage, rules] = await Promise.all([
           api('/api/status'), api('/api/users'), api('/api/sessions'), api('/api/events?limit=120'),
           api('/api/system').catch(() => null), api('/api/problems').catch(() => null),
-          api('/api/usage').catch(() => null)
+          api('/api/usage').catch(() => null), api('/api/billing/rules').catch(() => null)
         ]);
         S.status = status;
         S.users = users.users || [];
@@ -1035,6 +1045,7 @@
         if (usage && Array.isArray(usage.items)) {
           usage.items.forEach((item) => { if (item && item.username) S.usage[item.username] = item; });
         }
+        S.billingRules = rules && Array.isArray(rules.rules) ? rules.rules : [];
         if (system) S.system = system;
         if (problems) S.problems = problems.items || [];
         S.loading = false;
@@ -1117,6 +1128,7 @@
         return;
       }
       if (S.page === 'users') { $('#view').innerHTML = renderUsers(); syncUserRows(); }
+      else if (S.page === 'billing') $('#view').innerHTML = renderBilling();
       else if (S.page === 'services') $('#view').innerHTML = renderServices();
       else if (S.page === 'connections') $('#view').innerHTML = renderConnections();
       else if (S.page === 'logs') { $('#view').innerHTML = renderLogs(); syncEventRows(); }
@@ -2039,6 +2051,168 @@
       if (count) count.textContent = S.users.length + ' 个用户';
     }
 
+    function billingRuleById(id) {
+      return (S.billingRules || []).find((r) => r.id === id) || null;
+    }
+
+    function billingRuleSummary(rule) {
+      if (!rule) return '不套用规则：不限量、不限速、不按金额扣费（可在用户详情中单独设置）';
+      const parts = [];
+      parts.push(rule.cycle_mode === 'custom' ? `自定义 ${rule.cycle_days || 0} 天` : '自然月');
+      parts.push(rule.quota_bytes > 0 ? `配额 ${fmtBytes(rule.quota_bytes)}/周期` : '流量不限量');
+      const up = Number(rule.upload_kbps || 0), down = Number(rule.download_kbps || 0);
+      parts.push(up > 0 || down > 0 ? `带宽 ↑${up > 0 ? up + ' kbit/s' : '不限'} / ↓${down > 0 ? down + ' kbit/s' : '不限'}` : '不限速');
+      parts.push(rule.price_per_gb_cents > 0 ? `${fmtMoney(rule.price_per_gb_cents)}/GB` : '不按金额扣费');
+      return parts.join(' · ');
+    }
+
+    function billingRuleOptions(selectedId, customLabel) {
+      let html = `<option value="">${esc(customLabel || '自定义（不套用规则）')}</option>`;
+      (S.billingRules || []).forEach((rule) => {
+        html += `<option value="${esc(rule.id)}" ${rule.id === selectedId ? 'selected' : ''}>${esc(rule.name)}</option>`;
+      });
+      return html;
+    }
+
+    function renderBilling() {
+      const rules = S.billingRules || [];
+      const countFor = (id) => S.users.filter((u) => u.billing_rule_id === id).length;
+      const namesFor = (id) => S.users.filter((u) => u.billing_rule_id === id).map((u) => u.username).join('、');
+      const rows = rules.map((r) => {
+        const up = Number(r.upload_kbps || 0), down = Number(r.download_kbps || 0);
+        const bw = up > 0 || down > 0 ? `↑ ${up > 0 ? up + ' kbit/s' : '不限'}<br>↓ ${down > 0 ? down + ' kbit/s' : '不限'}` : '<span class="muted">不限速</span>';
+        const quota = r.quota_bytes > 0 ? fmtBytes(r.quota_bytes) : '<span class="muted">不限量</span>';
+        const price = r.price_per_gb_cents > 0 ? `${fmtMoney(r.price_per_gb_cents)}/GB` : '<span class="muted">不扣费</span>';
+        const users = countFor(r.id);
+        return `<tr>
+          <td><strong>${esc(r.name)}</strong>${r.description ? `<div class="subtle">${esc(r.description)}</div>` : ''}</td>
+          <td>${r.cycle_mode === 'custom' ? `自定义 ${Number(r.cycle_days || 0)} 天` : '自然月'}</td>
+          <td>${quota}</td>
+          <td class="subtle">${bw}</td>
+          <td>${price}</td>
+          <td>${users} 人${users > 0 ? `<div class="subtle">${esc(namesFor(r.id))}</div>` : ''}</td>
+          <td><div class="row-actions"><button type="button" data-edit-rule="${esc(r.id)}">编辑</button><button type="button" class="danger" data-delete-rule="${esc(r.id)}">删除</button></div></td>
+        </tr>`;
+      }).join('');
+      return `<section class="section">
+        <div class="section-head"><h2>计费规则</h2><span class="subtle">规则是模板：添加用户时选择套用；编辑规则会同步到仍在套用该规则的用户</span></div>
+        <div class="toolbar">
+          <span class="count">共 ${rules.length} 条规则</span>
+          <button class="primary" type="button" id="add-rule-btn">新建计费规则</button>
+        </div>
+        ${rules.length ? `<div class="panel table-wrap"><table class="rules-table">
+          <thead><tr><th>规则名称</th><th>计费周期</th><th>流量配额</th><th>带宽限制</th><th>流量单价</th><th>套用用户</th><th>操作</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>` : `<div class="panel"><div class="empty"><strong>还没有计费规则</strong>点击“新建计费规则”设置周期、流量配额、带宽限制和流量单价，然后在添加用户时选择套用。</div></div>`}
+        <div class="subtle" style="margin-top:12px">规则只定义周期/配额/带宽/单价，不包含余额；余额仍在“用户 → 计费”里手工充值。删除规则前需要先把使用它的用户改派为其它规则或取消套用。</div>
+      </section>`;
+    }
+
+    function openRuleDrawer(mode, ruleId) {
+      S.drawer = mode === 'edit' ? { mode: 'rule-edit', ruleId } : { mode: 'rule-add' };
+      renderDrawer();
+      $('#drawer').classList.add('open');
+      $('#drawer-backdrop').classList.add('open');
+      $('#drawer').setAttribute('aria-hidden', 'false');
+      document.body.style.overflow = 'hidden';
+    }
+
+    function renderRuleDrawer() {
+      const isEdit = S.drawer.mode === 'rule-edit';
+      const rule = isEdit ? billingRuleById(S.drawer.ruleId) : null;
+      if (isEdit && !rule) return closeDrawer();
+      $('#drawer-title').textContent = isEdit ? '编辑计费规则' : '新建计费规则';
+      $('#drawer-sub').textContent = '设置周期、流量配额、带宽限制和流量单价';
+      const mode = rule ? (rule.cycle_mode === 'custom' ? 'custom' : 'month') : 'month';
+      const days = rule && rule.cycle_days ? rule.cycle_days : 30;
+      const quotaGB = rule && rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
+      const priceYuan = rule ? (Number(rule.price_per_gb_cents || 0) / 100).toFixed(2) : '0.00';
+      const body = $('#drawer-body');
+      body.innerHTML = `<form id="rule-form" class="stack billing-form">
+        <div class="field"><label for="rule-name">规则名称</label><input id="rule-name" type="text" maxlength="40" placeholder="例如：标准 100G / 月" value="${esc(rule ? rule.name : '')}" required></div>
+        <div class="field"><label for="rule-description">说明（可选）</label><input id="rule-description" type="text" maxlength="200" placeholder="例如：适合普通办公用户" value="${esc(rule ? rule.description || '' : '')}"></div>
+        <div class="field-row">
+          <div class="field"><label for="rule-cycle-mode">计费周期</label><select id="rule-cycle-mode">
+            <option value="month" ${mode === 'month' ? 'selected' : ''}>自然月</option>
+            <option value="custom" ${mode === 'custom' ? 'selected' : ''}>自定义</option>
+          </select></div>
+          <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数（1-366）</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"></div>
+        </div>
+        <div class="field"><label for="rule-quota">每周期流量配额（GB，0 = 不限量）</label><input id="rule-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"></div>
+        <div class="field-row">
+          <div class="field"><label for="rule-upload">上行限制（kbit/s，0 = 不限速）</label><input id="rule-upload" type="number" min="0" step="1" value="${esc(rule ? rule.upload_kbps || 0 : 0)}"></div>
+          <div class="field"><label for="rule-download">下行限制（kbit/s，0 = 不限速）</label><input id="rule-download" type="number" min="0" step="1" value="${esc(rule ? rule.download_kbps || 0 : 0)}"></div>
+        </div>
+        <div class="field"><label for="rule-price">流量单价（元/GB，0 = 不按金额扣费）</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"></div>
+        <p class="form-error" id="rule-error" role="alert"></p>
+        <div class="dialog-actions" style="justify-content:flex-start">
+          <button type="submit" class="primary">${isEdit ? '保存规则' : '创建规则'}</button>
+          ${isEdit ? '<button type="button" class="danger" id="delete-rule-btn">删除规则</button>' : ''}
+        </div>
+      </form>
+      <div class="notice" style="margin-top:14px">添加用户时可在下拉框选择此规则；用户详情“计费”中也可以切换规则。取消套用后用户保留当前数值并变为自定义。</div>`;
+      const modeSelect = $('#rule-cycle-mode');
+      if (modeSelect) modeSelect.addEventListener('change', () => {
+        const wrap = $('#rule-cycle-days-wrap');
+        if (wrap) wrap.hidden = modeSelect.value !== 'custom';
+      });
+      const form = $('#rule-form');
+      if (form) form.addEventListener('submit', saveBillingRule);
+      const del = $('#delete-rule-btn');
+      if (del) del.addEventListener('click', () => deleteBillingRule(S.drawer.ruleId));
+      setTimeout(() => { const name = $('#rule-name'); if (name) name.focus(); }, 20);
+    }
+
+    async function saveBillingRule(ev) {
+      ev.preventDefault();
+      const isEdit = S.drawer && S.drawer.mode === 'rule-edit';
+      const err = $('#rule-error');
+      if (err) err.textContent = '';
+      const fail = (msg) => { if (err) err.textContent = msg; };
+      const name = $('#rule-name').value.trim();
+      const description = $('#rule-description').value.trim();
+      const cycleMode = $('#rule-cycle-mode').value;
+      const cycleDays = Math.round(Number($('#rule-cycle-days').value || 0));
+      const quotaGB = Number($('#rule-quota').value || 0);
+      const upload = Number($('#rule-upload').value || 0);
+      const download = Number($('#rule-download').value || 0);
+      const priceYuan = Number($('#rule-price').value || 0);
+      if (!name) return fail('请填写规则名称');
+      if (cycleMode === 'custom' && (!Number.isFinite(cycleDays) || cycleDays < 1 || cycleDays > 366)) return fail('自定义周期需要 1 到 366 天');
+      if (!Number.isFinite(quotaGB) || quotaGB < 0) return fail('流量配额不能为负数');
+      if (!Number.isFinite(upload) || upload < 0 || !Number.isFinite(download) || download < 0) return fail('带宽限制不能为负数');
+      if (!Number.isFinite(priceYuan) || priceYuan < 0) return fail('流量单价不能为负数');
+      const payload = {
+        name, description, quota_bytes: Math.round(quotaGB * 1073741824),
+        cycle_mode: cycleMode, cycle_days: cycleMode === 'custom' ? cycleDays : 0,
+        upload_kbps: Math.round(upload), download_kbps: Math.round(download),
+        price_per_gb_cents: Math.round(priceYuan * 100)
+      };
+      try {
+        const url = isEdit ? '/api/billing/rules/' + encodeURIComponent(S.drawer.ruleId) : '/api/billing/rules';
+        const res = await api(url, { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+        closeDrawer();
+        showToast(isEdit ? `规则已保存${res.updated_users ? `，已同步 ${res.updated_users} 个用户` : ''}` : '计费规则已创建', 'success');
+        await loadData();
+      } catch (e) {
+        fail(e.message);
+      }
+    }
+
+    async function deleteBillingRule(ruleId) {
+      const rule = billingRuleById(ruleId);
+      if (!rule) return;
+      const ok = await confirmDialog('删除计费规则“' + rule.name + '”？', '只有未套用到用户的规则可以删除；如果仍有用户使用，请先在用户计费中改派或取消套用。', '删除规则');
+      if (!ok) return;
+      try {
+        await api('/api/billing/rules/' + encodeURIComponent(ruleId), { method: 'DELETE' });
+        showToast('计费规则已删除', 'success');
+        await loadData();
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
     function renderServices() {
       const services = S.status ? S.status.services : {};
       const defs = Object.keys(serviceDefs);
@@ -2213,6 +2387,7 @@
 
     function renderDrawer() {
       if (!S.drawer) return closeDrawer();
+      if (S.drawer.mode === 'rule-add' || S.drawer.mode === 'rule-edit') { renderRuleDrawer(); return; }
       const isAdd = S.drawer.mode === 'add';
       const user = isAdd ? null : S.users.find((u) => u.username === S.drawer.username);
       if (!isAdd && !user) return closeDrawer();
@@ -2223,11 +2398,17 @@
         body.innerHTML = `<form class="stack" id="add-user-form">
           <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" required></div>
           <div class="field"><label for="new-user-password">初始密码</label><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required></div>
+          <div class="field"><label for="new-user-rule">计费规则</label><select id="new-user-rule">${billingRuleOptions('', '不套用规则（不限量 / 自定义）')}</select>
+            <div class="subtle" id="new-user-rule-summary">${esc(billingRuleSummary(null))}</div>
+            ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
+          </div>
           <p class="form-error" id="drawer-error" role="alert"></p>
           <div class="dialog-actions" style="justify-content:flex-start"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
         </form>
         <div class="notice">创建用户会同时生成 L2TP/IPsec 和 WireGuard 的地址与密钥，并设置 OpenVPN 账号密码。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
+        const newRuleSelect = $('#new-user-rule');
+        if (newRuleSelect) newRuleSelect.addEventListener('change', updateNewUserRuleSummary);
         $('#drawer-cancel').addEventListener('click', closeDrawer);
         setTimeout(() => $('#new-user-name').focus(), 20);
         return;
@@ -2250,6 +2431,10 @@
       const periodText = uu.period_start ? `${fmtTime(uu.period_start)} 至 ${fmtTime(uu.period_end)}` : '尚未产生记录';
       const disabledText = !user.enabled && user.disabled_reason === 'quota' ? '已因流量配额用尽自动停用'
         : !user.enabled && user.disabled_reason === 'balance' ? '已因预付费余额不足自动停用' : '';
+      const ruleId = user.billing_rule_id || uu.billing_rule_id || '';
+      const ruleLocked = ruleId ? ' disabled' : '';
+      const currentRule = billingRuleById(ruleId);
+      const ruleSummary = ruleId ? (currentRule ? billingRuleSummary(currentRule) : '规则已删除或不存在，请改选规则或切换为自定义') : '自定义：可直接修改下方周期、配额、带宽和单价。';
       body.innerHTML = `<div class="drawer-section">
           <h3>连接状态</h3>
           <div class="stack">
@@ -2267,20 +2452,24 @@
             ${disabledText ? `<div class="subtle danger-text" style="margin-top:4px">${esc(disabledText)}</div>` : ''}
           </div>
           <form id="billing-form" class="billing-form">
+            <div class="field"><label for="bill-rule-id">套用计费规则</label>
+              <select id="bill-rule-id">${billingRuleOptions(ruleId, ruleId ? '自定义（取消套用规则）' : '自定义（不套用规则）')}</select>
+              <div class="subtle" id="bill-rule-summary">${esc(ruleSummary)}</div>
+            </div>
             <div class="field-row">
-              <div class="field"><label for="bill-cycle-mode">计费周期</label><select id="bill-cycle-mode">
+              <div class="field"><label for="bill-cycle-mode">计费周期</label><select id="bill-cycle-mode"${ruleLocked}>
                 <option value="month" ${cycleMode === 'month' ? 'selected' : ''}>自然月</option>
                 <option value="custom" ${cycleMode === 'custom' ? 'selected' : ''}>自定义</option>
               </select></div>
-              <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数（1-366）</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"></div>
+              <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数（1-366）</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}></div>
             </div>
-            <div class="field" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日（留空自动设为今天）</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"></div>
-            <div class="field"><label for="bill-quota">每周期流量配额（GB，0 = 不限量）</label><input id="bill-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"></div>
+            <div class="field" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日（留空自动设为今天）</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"${ruleLocked}></div>
+            <div class="field"><label for="bill-quota">每周期流量配额（GB，0 = 不限量）</label><input id="bill-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"${ruleLocked}></div>
             <div class="field-row">
-              <div class="field"><label for="bill-upload">上行限制（kbit/s，0 = 不限速）</label><input id="bill-upload" type="number" min="0" step="1" value="${esc(uploadKbps)}"></div>
-              <div class="field"><label for="bill-download">下行限制（kbit/s，0 = 不限速）</label><input id="bill-download" type="number" min="0" step="1" value="${esc(downloadKbps)}"></div>
+              <div class="field"><label for="bill-upload">上行限制（kbit/s，0 = 不限速）</label><input id="bill-upload" type="number" min="0" step="1" value="${esc(uploadKbps)}"${ruleLocked}></div>
+              <div class="field"><label for="bill-download">下行限制（kbit/s，0 = 不限速）</label><input id="bill-download" type="number" min="0" step="1" value="${esc(downloadKbps)}"${ruleLocked}></div>
             </div>
-            <div class="field"><label for="bill-price">流量单价（元/GB，0 = 不按金额扣费）</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"></div>
+            <div class="field"><label for="bill-price">流量单价（元/GB，0 = 不按金额扣费）</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}></div>
             <p class="form-error" id="billing-error" role="alert"></p>
             <div class="dialog-actions" style="justify-content:flex-start"><button type="submit">保存计费设置</button></div>
           </form>
@@ -2341,6 +2530,8 @@
       if (billingForm) billingForm.addEventListener('submit', saveUserBilling);
       const billingMode = $('#bill-cycle-mode');
       if (billingMode) billingMode.addEventListener('change', syncBillingCycleFields);
+      const billingRule = $('#bill-rule-id');
+      if (billingRule) billingRule.addEventListener('change', syncBillingRuleForm);
       const rechargeForm = $('#recharge-form');
       if (rechargeForm) rechargeForm.addEventListener('submit', rechargeUser);
       $('#delete-user-btn').addEventListener('click', deleteUser);
@@ -2354,36 +2545,68 @@
       if (anchor) anchor.hidden = mode !== 'custom';
     }
 
+    function syncBillingRuleForm() {
+      const select = $('#bill-rule-id');
+      const ruleId = select ? select.value : '';
+      const rule = ruleId ? billingRuleById(ruleId) : null;
+      const locked = !!ruleId;
+      ['bill-cycle-mode', 'bill-cycle-days', 'bill-cycle-anchor', 'bill-quota', 'bill-upload', 'bill-download', 'bill-price'].forEach((id) => {
+        const el = $('#' + id);
+        if (el) el.disabled = locked;
+      });
+      const summary = $('#bill-rule-summary');
+      if (rule) {
+        const mode = rule.cycle_mode === 'custom' ? 'custom' : 'month';
+        if ($('#bill-cycle-mode')) $('#bill-cycle-mode').value = mode;
+        if ($('#bill-cycle-days')) $('#bill-cycle-days').value = rule.cycle_days || 30;
+        if ($('#bill-quota')) $('#bill-quota').value = rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
+        if ($('#bill-upload')) $('#bill-upload').value = rule.upload_kbps || 0;
+        if ($('#bill-download')) $('#bill-download').value = rule.download_kbps || 0;
+        if ($('#bill-price')) $('#bill-price').value = ((Number(rule.price_per_gb_cents) || 0) / 100).toFixed(2);
+        if (summary) summary.textContent = billingRuleSummary(rule) + '（保存后套用并同步规则设置）';
+      } else if (summary) {
+        summary.textContent = '自定义：可直接修改下方周期、配额、带宽和单价。';
+      }
+      syncBillingCycleFields();
+    }
+
     async function saveUserBilling(ev) {
       ev.preventDefault();
       if (!S.drawer || !S.drawer.username) return;
       const username = S.drawer.username;
       const err = $('#billing-error');
       if (err) err.textContent = '';
-      const cycleMode = $('#bill-cycle-mode').value;
-      const cycleDays = Math.round(Number($('#bill-cycle-days').value || 0));
-      const cycleAnchor = $('#bill-cycle-anchor').value.trim();
-      const quotaGB = Number($('#bill-quota').value || 0);
-      const upload = Number($('#bill-upload').value || 0);
-      const download = Number($('#bill-download').value || 0);
-      const priceYuan = Number($('#bill-price').value || 0);
       const fail = (msg) => { if (err) err.textContent = msg; };
-      if (cycleMode === 'custom' && (!Number.isFinite(cycleDays) || cycleDays < 1 || cycleDays > 366)) return fail('自定义周期需要 1 到 366 天');
-      if (!Number.isFinite(quotaGB) || quotaGB < 0) return fail('流量配额不能为负数');
-      if (!Number.isFinite(upload) || upload < 0 || !Number.isFinite(download) || download < 0) return fail('带宽限制不能为负数');
-      if (!Number.isFinite(priceYuan) || priceYuan < 0) return fail('流量单价不能为负数');
-      const payload = {
-        quota_bytes: Math.round(quotaGB * 1073741824),
-        cycle_mode: cycleMode,
-        cycle_days: cycleMode === 'custom' ? cycleDays : 0,
-        cycle_anchor: cycleMode === 'custom' ? cycleAnchor : '',
-        upload_kbps: Math.round(upload),
-        download_kbps: Math.round(download),
-        price_per_gb_cents: Math.round(priceYuan * 100)
-      };
+      const ruleId = $('#bill-rule-id') ? $('#bill-rule-id').value : '';
+      let payload;
+      if (ruleId) {
+        payload = { billing_rule_id: ruleId };
+      } else {
+        const cycleMode = $('#bill-cycle-mode').value;
+        const cycleDays = Math.round(Number($('#bill-cycle-days').value || 0));
+        const cycleAnchor = $('#bill-cycle-anchor').value.trim();
+        const quotaGB = Number($('#bill-quota').value || 0);
+        const upload = Number($('#bill-upload').value || 0);
+        const download = Number($('#bill-download').value || 0);
+        const priceYuan = Number($('#bill-price').value || 0);
+        if (cycleMode === 'custom' && (!Number.isFinite(cycleDays) || cycleDays < 1 || cycleDays > 366)) return fail('自定义周期需要 1 到 366 天');
+        if (!Number.isFinite(quotaGB) || quotaGB < 0) return fail('流量配额不能为负数');
+        if (!Number.isFinite(upload) || upload < 0 || !Number.isFinite(download) || download < 0) return fail('带宽限制不能为负数');
+        if (!Number.isFinite(priceYuan) || priceYuan < 0) return fail('流量单价不能为负数');
+        payload = {
+          billing_rule_id: '',
+          quota_bytes: Math.round(quotaGB * 1073741824),
+          cycle_mode: cycleMode,
+          cycle_days: cycleMode === 'custom' ? cycleDays : 0,
+          cycle_anchor: cycleMode === 'custom' ? cycleAnchor : '',
+          upload_kbps: Math.round(upload),
+          download_kbps: Math.round(download),
+          price_per_gb_cents: Math.round(priceYuan * 100)
+        };
+      }
       try {
         await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify(payload) });
-        showToast('计费设置已保存', 'success');
+        showToast(ruleId ? '计费规则已套用' : '计费设置已保存', 'success');
         await loadData();
       } catch (e) {
         fail(e.message);
@@ -2442,15 +2665,23 @@
       ev.preventDefault();
       const username = $('#new-user-name').value.trim();
       const password = $('#new-user-password').value;
+      const billing_rule_id = $('#new-user-rule') ? $('#new-user-rule').value : '';
       drawerError('');
       try {
-        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password }) });
+        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, billing_rule_id }) });
         closeDrawer();
-        showToast('用户已创建', 'success');
+        showToast(billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建', 'success');
         await loadData();
       } catch (err) {
         drawerError(err.message);
       }
+    }
+
+    function updateNewUserRuleSummary() {
+      const select = $('#new-user-rule');
+      const rule = select && select.value ? billingRuleById(select.value) : null;
+      const el = $('#new-user-rule-summary');
+      if (el) el.textContent = rule ? billingRuleSummary(rule) : '不套用规则：创建后默认不限量、不限速、不扣费，可在用户计费中单独设置。';
     }
 
     async function toggleUserEnabled() {
@@ -2717,6 +2948,11 @@
         const openUser = ev.target.closest('[data-open-user]');
         if (openUser) { openDrawer('edit', openUser.dataset.openUser); return; }
         if (ev.target.closest('#add-user-btn')) { openDrawer('add'); return; }
+        if (ev.target.closest('#add-rule-btn')) { openRuleDrawer('add'); return; }
+        const editRuleBtn = ev.target.closest('[data-edit-rule]');
+        if (editRuleBtn) { openRuleDrawer('edit', editRuleBtn.dataset.editRule); return; }
+        const deleteRuleBtn = ev.target.closest('[data-delete-rule]');
+        if (deleteRuleBtn) { deleteBillingRule(deleteRuleBtn.dataset.deleteRule); return; }
         const restartAll = ev.target.closest('#restart-all-vpn');
         if (restartAll) { restartAllVPN(restartAll); return; }
         if (ev.target.closest('#open-history-btn')) { openHistoryDialog(); return; }

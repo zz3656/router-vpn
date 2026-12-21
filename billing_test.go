@@ -235,6 +235,107 @@ func TestBalanceAutoDisableAndRecharge(t *testing.T) {
 	}
 }
 
+func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	a := &App{State: State{Schema: 5, PublicHost: "vpn.example.com"}, skipApplyFiles: true}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+
+	rule, err := a.addBillingRule(billingRuleInput{
+		Name: "标准 100G", Description: "测试规则", QuotaBytes: 100 * bytesPerGiB,
+		CycleMode: "custom", CycleDays: 30, UploadKbps: 512, DownloadKbps: 2048, PricePerGBCents: 150,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule.ID == "" || rule.CycleMode != "custom" || rule.CycleDays != 30 {
+		t.Fatalf("rule = %+v", rule)
+	}
+	if _, err := a.addBillingRule(billingRuleInput{Name: "标准 100g"}); err == nil {
+		t.Error("duplicate rule name (case-insensitive) should fail")
+	}
+	if _, err := a.addBillingRule(billingRuleInput{Name: "bad", CycleMode: "custom", CycleDays: 0}); err == nil {
+		t.Error("custom rule without days should fail")
+	}
+
+	u, err := a.addUser("ruleuser", "pass1234", rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.BillingRuleID != rule.ID || u.QuotaBytes != 100*bytesPerGiB || u.CycleMode != "custom" || u.CycleDays != 30 ||
+		u.UploadKbps != 512 || u.DownloadKbps != 2048 || u.PricePerGBCents != 150 || !validCycleDate(u.CycleAnchor) {
+		t.Fatalf("applied user = %+v", u)
+	}
+	if _, err := a.addUser("badrule", "pass1234", "missing"); err == nil {
+		t.Error("unknown billing rule should fail")
+	}
+
+	anchorBefore := u.CycleAnchor
+	updated, count, err := a.updateBillingRule(rule.ID, billingRuleInput{
+		Name: "标准 200G", Description: "升级", QuotaBytes: 200 * bytesPerGiB,
+		CycleMode: "custom", CycleDays: 30, UploadKbps: 1024, DownloadKbps: 4096, PricePerGBCents: 120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || updated.QuotaBytes != 200*bytesPerGiB {
+		t.Fatalf("updated=%+v count=%d", updated, count)
+	}
+	var synced User
+	for _, x := range a.State.Users {
+		if x.Username == "ruleuser" {
+			synced = x
+		}
+	}
+	if synced.QuotaBytes != 200*bytesPerGiB || synced.UploadKbps != 1024 || synced.DownloadKbps != 4096 || synced.PricePerGBCents != 120 {
+		t.Fatalf("user not synced with rule edit: %+v", synced)
+	}
+	if synced.CycleAnchor != anchorBefore {
+		t.Errorf("rule edit should preserve existing custom anchor: %q -> %q", anchorBefore, synced.CycleAnchor)
+	}
+
+	if err := a.deleteBillingRule(rule.ID); err == nil {
+		t.Error("deleting assigned rule should fail")
+	}
+	// Detaching keeps the applied values as custom.
+	empty := ""
+	if _, err := a.updateUser("ruleuser", userUpdate{BillingRuleID: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range a.State.Users {
+		if x.Username == "ruleuser" && (x.BillingRuleID != "" || x.QuotaBytes != 200*bytesPerGiB) {
+			t.Errorf("detached user = %+v", x)
+		}
+	}
+	if err := a.deleteBillingRule(rule.ID); err != nil {
+		t.Fatalf("delete unused rule: %v", err)
+	}
+	if len(a.State.BillingRules) != 0 {
+		t.Errorf("rules left: %+v", a.State.BillingRules)
+	}
+}
+
+func TestDirectBillingFieldEditDetachesRule(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	a := &App{State: State{Schema: 5, Users: []User{{Username: "u1", Password: "pass1234", Enabled: true, BillingRuleID: "r_x"}}}, skipApplyFiles: true}
+	quota := int64(5 * bytesPerGiB)
+	u, err := a.updateUser("u1", userUpdate{QuotaBytes: &quota})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.BillingRuleID != "" || u.QuotaBytes != quota {
+		t.Fatalf("user = %+v", u)
+	}
+}
+
 func TestBillingValidationHelpers(t *testing.T) {
 	if normalizeCycleMode("") != "month" || normalizeCycleMode("CUSTOM") != "custom" || normalizeCycleMode("bad") != "month" {
 		t.Error("unexpected normalizeCycleMode result")

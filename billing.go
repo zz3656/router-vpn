@@ -319,6 +319,7 @@ type UserUsageView struct {
 	DownloadKbps    int     `json:"download_kbps,omitempty"`
 	CostCents       int64   `json:"cost_cents"`
 	UpdatedAt       string  `json:"updated_at,omitempty"`
+	BillingRuleID   string  `json:"billing_rule_id,omitempty"`
 }
 
 func (a *App) usageView(u User, now time.Time) UserUsageView {
@@ -331,6 +332,7 @@ func (a *App) usageView(u User, now time.Time) UserUsageView {
 		BalanceCents: u.BalanceCents, PricePerGBCents: u.PricePerGBCents,
 		CycleMode: normalizeCycleMode(u.CycleMode), CycleDays: u.CycleDays, CycleAnchor: u.CycleAnchor,
 		UploadKbps: u.UploadKbps, DownloadKbps: u.DownloadKbps, CostCents: snap.CostCents,
+		BillingRuleID: u.BillingRuleID,
 	}
 }
 

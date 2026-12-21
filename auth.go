@@ -148,6 +148,10 @@ func normalizeState(st *State) bool {
 		st.Schema = 4
 		changed = true
 	}
+	if st.Schema < 5 {
+		st.Schema = 5
+		changed = true
+	}
 	return changed
 }
 
