@@ -1,0 +1,7 @@
+# Local user-space Go toolchain (large, machine-specific)
+.toolchain/
+
+# Build outputs
+dist/
+/router-vpn
+*.tmp

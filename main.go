@@ -1,0 +1,878 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode"
+)
+
+const (
+	baseDir       = "/opt/router-vpn"
+	dataDir       = "/var/lib/router-vpn"
+	etcDir        = "/etc/router-vpn"
+	openVPNPort   = 1194
+	wireGuardPort = 51820
+	l2tpPort      = 1701
+)
+
+// statePath and panelListen default to the systemd deployment paths; the
+// environment overrides exist so a development instance can run as an
+// unprivileged user without touching /var/lib/router-vpn or port 8080.
+var (
+	statePath   = envOrDefault("ROUTER_VPN_STATE", dataDir+"/state.json")
+	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "0.0.0.0:8080")
+)
+
+func envOrDefault(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+//go:embed web/index.html
+var webFS embed.FS
+
+var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{2,32}$`)
+
+type User struct {
+	Username       string `json:"username"`
+	Password       string `json:"password"`
+	Enabled        bool   `json:"enabled"`
+	WGPrivateKey   string `json:"wg_private_key"`
+	WGPublicKey    string `json:"wg_public_key"`
+	WGPreSharedKey string `json:"wg_preshared_key"`
+	WGAddress      string `json:"wg_address"`
+	L2TPAddress    string `json:"l2tp_address"`
+	CreatedAt      string `json:"created_at"`
+}
+
+type State struct {
+	Schema             int      `json:"schema"`
+	AdminUser          string   `json:"admin_user"`
+	AdminPassword      string   `json:"admin_password"`
+	PublicHost         string   `json:"public_host"`
+	DNS                []string `json:"dns"`
+	L2TPPSK            string   `json:"l2tp_psk"`
+	WGServerPrivateKey string   `json:"wg_server_private_key"`
+	WGServerPublicKey  string   `json:"wg_server_public_key"`
+	WGNextIP           int      `json:"wg_next_ip"`
+	L2TPNextIP         int      `json:"l2tp_next_ip"`
+	Users              []User   `json:"users"`
+}
+
+type App struct {
+	mu       sync.Mutex
+	State    State
+	sessions map[string]*adminSession
+	events   []Event
+	system   *SystemSampler
+
+	limiter     *loginLimiter
+	limiterOnce sync.Once
+}
+
+func main() {
+	log.SetFlags(log.LstdFlags)
+	if len(os.Args) < 2 {
+		serve()
+		return
+	}
+	switch os.Args[1] {
+	case "init":
+		if err := initInstall(); err != nil {
+			log.Fatalf("init failed: %v", err)
+		}
+	case "serve":
+		serve()
+	case "auth-file":
+		if len(os.Args) < 3 || !authFile(os.Args[2]) {
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|serve|auth-file <file>]")
+		os.Exit(2)
+	}
+}
+
+func serve() {
+	a, err := loadApp()
+	if err != nil {
+		log.Fatalf("load state: %v", err)
+	}
+	a.appendEvent("info", "面板启动")
+	a.system = newSystemSampler()
+	go a.system.run()
+	_ = runSystemctl("start", "router-vpn-nat.service")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/auth/login", a.handleLogin)
+	mux.HandleFunc("/api/auth/logout", a.withSession(a.handleLogout))
+	mux.HandleFunc("/api/auth/password", a.withSession(a.handleAdminPassword))
+	mux.HandleFunc("/api/me", a.withSession(a.handleMe))
+	mux.HandleFunc("/api/status", a.withSession(a.handleStatus))
+	mux.HandleFunc("/api/system", a.withSession(a.handleSystem))
+	mux.HandleFunc("/api/system/history", a.withSession(a.handleSystemHistory))
+	mux.HandleFunc("/api/problems", a.withSession(a.handleProblems))
+	mux.HandleFunc("/api/sessions", a.withSession(a.handleSessions))
+	mux.HandleFunc("/api/events", a.withSession(a.handleEvents))
+	mux.HandleFunc("/api/settings", a.withSession(a.handleSettings))
+	mux.HandleFunc("/api/users", a.withSession(a.handleUsers))
+	mux.HandleFunc("/api/users/", a.withSession(a.handleUserSub))
+	mux.HandleFunc("/api/services/", a.withSession(a.handleServices))
+	mux.HandleFunc("/api/ca", a.withSession(a.handleCA))
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", a.handleIndex)
+	srv := &http.Server{
+		Addr:              panelListen,
+		Handler:           withSecurityHeaders(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("RouterVPN panel listening on %s", panelListen)
+		errCh <- srv.ListenAndServe()
+	}()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("listen: %v", err)
+		}
+	case sig := <-stop:
+		log.Printf("received %s, shutting down", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("shutdown warning: %v", err)
+		}
+		a.appendEvent("info", "面板停止")
+	}
+}
+
+func loadApp() (*App, error) {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return nil, err
+	}
+	var st State
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, err
+	}
+	if st.AdminUser == "" || st.AdminPassword == "" {
+		return nil, errors.New("state is missing panel credentials")
+	}
+	changed := normalizeState(&st)
+	a := &App{State: st, sessions: make(map[string]*adminSession)}
+	if changed {
+		if err := a.saveLocked(); err != nil {
+			log.Printf("state migration save warning: %v", err)
+		}
+		if err := writeOpenVPNServerConfig(st); err != nil {
+			log.Printf("state migration OpenVPN config warning: %v", err)
+		}
+		if err := writeL2TPConfigs(st); err != nil {
+			log.Printf("state migration L2TP config warning: %v", err)
+		}
+		if err := writeWireGuardConfig(st); err != nil {
+			log.Printf("state migration WireGuard config warning: %v", err)
+		}
+	}
+	return a, nil
+}
+
+func (a *App) saveLocked() error {
+	data, err := json.MarshalIndent(a.State, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(statePath), 0700); err != nil {
+		return err
+	}
+	tmp := statePath + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_ = f.Chmod(0600)
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	// Flush the file and its directory entry before returning so a crash or
+	// power loss cannot leave a truncated state.json with lost credentials.
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, statePath); err != nil {
+		return err
+	}
+	if dir, err := os.Open(filepath.Dir(statePath)); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return nil
+}
+
+func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := webFS.ReadFile("web/index.html")
+	if err != nil {
+		http.Error(w, "ui missing", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(data)
+}
+
+// withSecurityHeaders adds defensive response headers shared by the panel
+// and API. API responses contain credentials and keys, so they are never
+// stored by browsers or intermediate caches.
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+		if isHTTPSRequest(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type serviceView struct {
+	Active   bool   `json:"active"`
+	Enabled  bool   `json:"enabled"`
+	Failed   bool   `json:"failed"`
+	State    string `json:"state"`
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	Unit     string `json:"unit"`
+}
+
+func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	a.mu.Lock()
+	publicHost := a.State.PublicHost
+	dns := append([]string(nil), a.State.DNS...)
+	psk := a.State.L2TPPSK
+	wgPub := a.State.WGServerPublicKey
+	userCount := len(a.State.Users)
+	a.mu.Unlock()
+	result := map[string]interface{}{
+		"public_host":          publicHost,
+		"dns":                  dns,
+		"l2tp_psk":             psk,
+		"wg_server_public_key": wgPub,
+		"user_count":           userCount,
+		"services":             a.serviceViews(),
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// serviceViews reports systemd health for the three VPN protocols.
+func (a *App) serviceViews() map[string]serviceView {
+	openActive, openEnabled, openFailed := serviceHealth("router-vpn-openvpn.service")
+	l2tpActive, l2tpEnabled, l2tpFailed := serviceHealth("strongswan-starter.service", "xl2tpd.service")
+	wgActive, wgEnabled, wgFailed := serviceHealth("wg-quick@wg0.service")
+	return map[string]serviceView{
+		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: serviceState(openActive, openFailed), Port: openVPNPort, Protocol: "udp", Unit: "router-vpn-openvpn.service"},
+		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: serviceState(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service"},
+		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wireGuardPort, Protocol: "udp", Unit: "wg-quick@wg0.service"},
+	}
+}
+
+func (a *App) handleCA(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(etcDir, "openvpn", "ca.crt"))
+	if err != nil {
+		http.Error(w, "ca missing", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.Header().Set("Content-Disposition", `attachment; filename="router-vpn-ca.crt"`)
+	_, _ = w.Write(data)
+}
+
+func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/api/services/")
+	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
+		http.Error(w, "unknown service", http.StatusNotFound)
+		return
+	}
+	var req struct {
+		Action  string `json:"action"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Action == "" {
+		if req.Enabled == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 action 或 enabled"})
+			return
+		}
+		if *req.Enabled {
+			req.Action = "start"
+		} else {
+			req.Action = "stop"
+		}
+	}
+	if req.Action != "start" && req.Action != "stop" && req.Action != "restart" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action 只能是 start/stop/restart"})
+		return
+	}
+	if err := a.setService(name, req.Action != "stop"); err != nil {
+		a.appendEvent("error", fmt.Sprintf("服务 %s %s 失败: %v", serviceLabel(name), req.Action, err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	a.appendEvent("info", fmt.Sprintf("服务 %s %s", serviceLabel(name), req.Action))
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+}
+
+func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		a.mu.Lock()
+		users := append([]User(nil), a.State.Users...)
+		a.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
+	case http.MethodPost:
+		var req struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		req.Username = strings.TrimSpace(req.Username)
+		if !usernameRE.MatchString(req.Username) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "用户名只能是 2-32 位字母、数字、下划线、点或横线"})
+			return
+		}
+		if !validPassword(req.Password) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
+			return
+		}
+		user, err := a.addUser(req.Username, req.Password)
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/users/")
+	parts := strings.Split(rest, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	name := parts[0]
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodDelete:
+			if err := a.removeUser(name); err != nil {
+				writeJSON(w, userErrorStatus(err), map[string]string{"error": err.Error()})
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case http.MethodPatch:
+			var req struct {
+				Enabled  *bool   `json:"enabled"`
+				Password *string `json:"password"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+				return
+			}
+			if req.Enabled == nil && req.Password == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled 或 password"})
+				return
+			}
+			if req.Password != nil && !validPassword(*req.Password) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
+				return
+			}
+			user, err := a.updateUser(name, req.Password, req.Enabled)
+			if err != nil {
+				writeJSON(w, userErrorStatus(err), map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+			return
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+	}
+	if len(parts) != 2 {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && parts[1] == "reset-wireguard" {
+		user, err := a.resetUserWG(name)
+		if err != nil {
+			writeJSON(w, userErrorStatus(err), map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	a.mu.Lock()
+	var user *User
+	for i := range a.State.Users {
+		if a.State.Users[i].Username == name {
+			u := a.State.Users[i]
+			user = &u
+			break
+		}
+	}
+	publicHost := a.State.PublicHost
+	serverWGPublic := a.State.WGServerPublicKey
+	dns := append([]string(nil), a.State.DNS...)
+	a.mu.Unlock()
+	if user == nil {
+		http.NotFound(w, r)
+		return
+	}
+	switch parts[1] {
+	case "openvpn":
+		cfg, err := openVPNClientConfig(publicHost, *user)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.ovpn"`, name))
+		_, _ = io.WriteString(w, cfg)
+	case "wireguard":
+		cfg := wireGuardClientConfig(publicHost, serverWGPublic, *user, dns)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, name))
+		_, _ = io.WriteString(w, cfg)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (a *App) addUser(username, password string) (User, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, u := range a.State.Users {
+		if u.Username == username {
+			return User{}, errors.New("用户名已存在")
+		}
+	}
+	wgAddress, ok := nextFreeHost(a.State.Users, "10.66.0", func(u User) string { return u.WGAddress })
+	if !ok {
+		return User{}, errors.New("WireGuard 地址池已满")
+	}
+	l2tpAddress, ok := nextFreeHost(a.State.Users, "10.77.0", func(u User) string { return u.L2TPAddress })
+	if !ok {
+		return User{}, errors.New("L2TP 地址池已满")
+	}
+	priv, err := wgGenKey()
+	if err != nil {
+		return User{}, err
+	}
+	pub, err := wgPubKey(priv)
+	if err != nil {
+		return User{}, err
+	}
+	psk, err := wgGenPSK()
+	if err != nil {
+		return User{}, err
+	}
+	user := User{
+		Username:       username,
+		Password:       password,
+		Enabled:        true,
+		WGPrivateKey:   priv,
+		WGPublicKey:    pub,
+		WGPreSharedKey: psk,
+		WGAddress:      wgAddress,
+		L2TPAddress:    l2tpAddress,
+		CreatedAt:      time.Now().Format(time.RFC3339),
+	}
+	snap := a.snapshotLocked()
+	if host := hostOctet(wgAddress, "10.66.0"); host+1 > a.State.WGNextIP {
+		a.State.WGNextIP = host + 1
+	}
+	if host := hostOctet(l2tpAddress, "10.77.0"); host+1 > a.State.L2TPNextIP {
+		a.State.L2TPNextIP = host + 1
+	}
+	a.State.Users = append(a.State.Users, user)
+	if err := a.saveLocked(); err != nil {
+		a.State = snap
+		return User{}, err
+	}
+	if err := a.applyUserFilesLocked(); err != nil {
+		a.State = snap
+		_ = a.saveLocked()
+		return User{}, err
+	}
+	a.appendEventLocked("info", "创建用户："+username)
+	return user, nil
+}
+
+// snapshotLocked copies State, including the Users slice, so a failed save
+// can roll back in-memory changes without touching the live backing array.
+func (a *App) snapshotLocked() State {
+	snap := a.State
+	snap.Users = append([]User(nil), a.State.Users...)
+	snap.DNS = append([]string(nil), a.State.DNS...)
+	return snap
+}
+
+// nextFreeHost returns the lowest unused host address in a /24 such as
+// "10.66.0". Hosts 2-254 are allocatable (.1 is the server). Deleted users
+// release their address, so long-lived installations do not leak the pool.
+func nextFreeHost(users []User, prefix string, addressOf func(User) string) (string, bool) {
+	used := make(map[int]bool, len(users))
+	for _, u := range users {
+		if host := hostOctet(addressOf(u), prefix); host > 0 {
+			used[host] = true
+		}
+	}
+	for host := 2; host <= 254; host++ {
+		if !used[host] {
+			return fmt.Sprintf("%s.%d", prefix, host), true
+		}
+	}
+	return "", false
+}
+
+func hostOctet(address, prefix string) int {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(address), prefix+".")
+	if !ok || rest == "" || strings.Contains(rest, ".") {
+		return 0
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 2 || n > 254 {
+		return 0
+	}
+	return n
+}
+
+func (a *App) removeUser(username string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := -1
+	for i, u := range a.State.Users {
+		if u.Username == username {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return errors.New("用户不存在")
+	}
+	snap := a.snapshotLocked()
+	a.State.Users = append(a.State.Users[:idx], a.State.Users[idx+1:]...)
+	if err := a.saveLocked(); err != nil {
+		a.State = snap
+		return err
+	}
+	if err := a.applyUserFilesLocked(); err != nil {
+		a.State = snap
+		_ = a.saveLocked()
+		return err
+	}
+	a.appendEventLocked("info", "删除用户："+username)
+	return nil
+}
+
+func (a *App) updateUser(username string, password *string, enabled *bool) (User, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := -1
+	for i := range a.State.Users {
+		if a.State.Users[i].Username == username {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return User{}, errors.New("用户不存在")
+	}
+	snap := a.snapshotLocked()
+	u := &a.State.Users[idx]
+	changed := false
+	if password != nil && *password != u.Password {
+		u.Password = *password
+		changed = true
+	}
+	if enabled != nil && *enabled != u.Enabled {
+		u.Enabled = *enabled
+		changed = true
+	}
+	if !changed {
+		return *u, nil
+	}
+	if err := a.saveLocked(); err != nil {
+		a.State = snap
+		return User{}, err
+	}
+	if err := a.applyUserFilesLocked(); err != nil {
+		a.State = snap
+		_ = a.saveLocked()
+		return User{}, err
+	}
+	if enabled != nil {
+		a.appendEventLocked("info", fmt.Sprintf("用户 %s %s", username, map[bool]string{true: "启用", false: "停用"}[*enabled]))
+	}
+	if password != nil {
+		a.appendEventLocked("info", "重置用户密码："+username)
+	}
+	return *u, nil
+}
+
+func (a *App) resetUserWG(username string) (User, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := -1
+	for i := range a.State.Users {
+		if a.State.Users[i].Username == username {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return User{}, errors.New("用户不存在")
+	}
+	priv, err := wgGenKey()
+	if err != nil {
+		return User{}, err
+	}
+	pub, err := wgPubKey(priv)
+	if err != nil {
+		return User{}, err
+	}
+	psk, err := wgGenPSK()
+	if err != nil {
+		return User{}, err
+	}
+	snap := a.snapshotLocked()
+	u := &a.State.Users[idx]
+	u.WGPrivateKey = priv
+	u.WGPublicKey = pub
+	u.WGPreSharedKey = psk
+	if err := a.saveLocked(); err != nil {
+		a.State = snap
+		return User{}, err
+	}
+	if err := a.applyUserFilesLocked(); err != nil {
+		a.State = snap
+		_ = a.saveLocked()
+		return User{}, err
+	}
+	a.appendEventLocked("info", "重新生成 WireGuard 密钥："+username)
+	return *u, nil
+}
+
+func userErrorStatus(err error) int {
+	if strings.Contains(err.Error(), "不存在") {
+		return http.StatusNotFound
+	}
+	return http.StatusInternalServerError
+}
+
+func (a *App) applyUserFilesLocked() error {
+	if err := writeL2TPConfigs(a.State); err != nil {
+		return err
+	}
+	if err := writeWireGuardConfig(a.State); err != nil {
+		return err
+	}
+	return syncWireGuard()
+}
+
+func (a *App) setService(name string, enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch name {
+	case "openvpn":
+		if err := writeOpenVPNServerConfig(a.State); err != nil {
+			return err
+		}
+		if err := runSystemctl("start", "router-vpn-nat.service"); err != nil {
+			log.Printf("nat service warning: %v", err)
+		}
+		if enabled {
+			return restartUnit("router-vpn-openvpn.service")
+		}
+		return stopUnit("router-vpn-openvpn.service")
+	case "l2tp":
+		if err := writeL2TPConfigs(a.State); err != nil {
+			return err
+		}
+		_ = runSystemctl("start", "router-vpn-nat.service")
+		if enabled {
+			if err := restartUnit("strongswan-starter.service"); err != nil {
+				return err
+			}
+			return restartUnit("xl2tpd.service")
+		}
+		_ = stopUnit("xl2tpd.service")
+		return stopUnit("strongswan-starter.service")
+	case "wireguard":
+		if err := writeWireGuardConfig(a.State); err != nil {
+			return err
+		}
+		if err := runSystemctl("start", "router-vpn-nat.service"); err != nil {
+			log.Printf("nat service warning: %v", err)
+		}
+		if enabled {
+			return restartUnit("wg-quick@wg0.service")
+		}
+		return stopUnit("wg-quick@wg0.service")
+	default:
+		return fmt.Errorf("unknown service %q", name)
+	}
+}
+
+func validPassword(p string) bool {
+	if len(p) < 4 || len(p) > 64 {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func authFile(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	lines := strings.SplitN(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n", 3)
+	if len(lines) < 2 {
+		return false
+	}
+	username := strings.TrimSpace(lines[0])
+	password := lines[1]
+	stateBytes, err := os.ReadFile(statePath)
+	if err != nil {
+		return false
+	}
+	var st State
+	if err := json.Unmarshal(stateBytes, &st); err != nil {
+		return false
+	}
+	normalizeState(&st)
+	for _, u := range st.Users {
+		if u.Enabled && u.Username == username &&
+			subtle.ConstantTimeCompare([]byte(u.Password), []byte(password)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func randomToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func writeJSON(w http.ResponseWriter, code int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func isActive(unit string) bool {
+	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
+}
+
+func restartUnit(unit string) error {
+	if err := runSystemctl("enable", unit); err != nil {
+		return err
+	}
+	_ = exec.Command("systemctl", "reset-failed", unit).Run()
+	return runSystemctl("restart", unit)
+}
+
+func stopUnit(unit string) error {
+	_ = runSystemctl("disable", unit)
+	return runSystemctl("stop", unit)
+}
+
+func runSystemctl(args ...string) error {
+	cmd := exec.Command("systemctl", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
