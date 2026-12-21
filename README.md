@@ -12,10 +12,10 @@
 
 尚未包含的协议：IKEv2、PPTP、SSTP。PPTP 已过时且在 Ubuntu 26.04 官方源中不可用。
 
-## 当前实验环境
+## 当前部署
 
-- 服务端：`172.16.0.2`（局域网 Ubuntu）
-- 面板：`http://172.16.0.2:8080/`
+- 局域网实验环境：服务端 `172.16.0.2`，面板 `http://172.16.0.2:8080/`
+- 公网 VPS：服务端 `23.106.136.88`，面板 `http://23.106.136.88:8080/`（部署记录见 `docs/vps-deployment.md`）
 - 面板认证：管理员账号 `admin` + 密码登录，Cookie 会话（12 小时），状态变更带 CSRF 校验
 - 运行方式：systemd 管理
 
@@ -74,7 +74,7 @@ systemd 单元：
 
 概览的 `/api/system` 每 2 秒采样一次，保留最近 90 个采样点（约 3 分钟）；资源卡、吞吐/连接图、实时速率、主机摘要和接口表随页面停留在线刷新。服务状态、用户、会话和事件列表每 10 秒静默刷新一次；吞吐和连接图支持悬停查看采样点时间与数值。接口流量监控只展示 WAN 与在线接口，不展示 Linux 残留的 down VPN 接口；采样来自 `/proc/stat`、`/proc/meminfo`、`/proc/net/sockstat`、`/proc/net/dev`、`/sys/class/net`，磁盘占用通过 Linux `statfs` 获取，面板内存/协程来自 Go runtime。
 
-在线会话的采集方式：OpenVPN 读取状态文件并兼容 status-version 1/2/3（新生成的 `server.conf` 写入 `status-version 3`，需 OpenVPN 重启后生效；v1 只有用户名、来源地址和流量，没有虚拟 IP；v2/v3 的 `HEADER`/`CLIENT_LIST` 前缀行会按表头列名解析，并支持制表符和逗号两种分隔）；WireGuard 取 `wg show wg0 dump` 中 180 秒内握手的对端；L2TP 取 `ip -4 -o addr show` 的 `ppp*` 接口，隧道 IP 用对端分配的地址，来源地址来自 `ip l2tp show session/tunnel`（面板以 root 运行时可取到，否则显示 —）。
+在线会话的采集方式：OpenVPN 读取状态文件并兼容 status-version 1/2/3（新生成的 `server.conf` 写入 `status ... 5` 与 `status-version 3`，需 OpenVPN 重启后生效，状态文件每 5 秒刷新一次；v1 只有用户名、来源地址和流量，没有虚拟 IP；v2/v3 的 `HEADER`/`CLIENT_LIST` 前缀行会按表头列名解析，并支持制表符和逗号两种分隔）；WireGuard 取 `wg show wg0 dump` 中 180 秒内握手的对端；L2TP 取 `ip -4 -o addr show` 的 `ppp*` 接口，隧道 IP 用对端分配的地址，来源地址来自 `ip l2tp show session/tunnel`（面板以 root 运行时可取到，否则显示 —）。
 
 首页信息架构参考并整合了 W-UI 的概览优点（资源卡 + 迷你趋势、跨接口吞吐与累计/峰值、TCP/UDP 连接曲线、主机/面板摘要、接口表），保留 RouterVPN 的浅色蓝色运维风格。详细调研与取舍见 `docs/w-ui-research/RESEARCH.md`。
 

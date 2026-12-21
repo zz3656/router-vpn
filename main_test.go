@@ -120,7 +120,7 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 	for _, want := range []string{
 		"port 1194",
 		"server 10.8.0.0 255.255.255.0",
-		"status /var/lib/router-vpn/openvpn-status.txt",
+		"status /var/lib/router-vpn/openvpn-status.txt 5",
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
 		"ping 10",
