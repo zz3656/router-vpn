@@ -64,8 +64,8 @@ func validateBillingRule(in billingRuleInput) (billingRuleInput, error) {
 	if mode == "" {
 		mode = "month"
 	}
-	if mode != "month" && mode != "custom" && mode != "none" && mode != "package" {
-		return in, errors.New("周期模式格式错误：只能是 month、custom 或 none")
+	if mode != "month" && mode != "custom" && mode != "none" && mode != "package" && mode != "week" && mode != "year" {
+		return in, errors.New("套餐周期格式错误：流量套餐用 none，周期套餐可用 week/month/year 或 custom")
 	}
 	mode = normalizeCycleMode(mode)
 	in.CycleMode = mode
@@ -110,7 +110,12 @@ func applyBillingRuleToUser(u *User, rule BillingRule, resetAnchor bool) {
 		u.CycleDays = 0
 		u.CycleAnchor = ""
 	default:
-		u.CycleMode = "month"
+		mode := normalizeCycleMode(rule.CycleMode)
+		if mode == "week" || mode == "year" {
+			u.CycleMode = mode
+		} else {
+			u.CycleMode = "month"
+		}
 		u.CycleDays = 0
 		u.CycleAnchor = ""
 	}

@@ -50,6 +50,10 @@ func normalizeCycleMode(mode string) string {
 		return "custom"
 	case "none", "package", "total", "forever":
 		return "none"
+	case "week", "weekly":
+		return "week"
+	case "year", "yearly", "annual":
+		return "year"
 	default:
 		return "month"
 	}
@@ -68,17 +72,16 @@ func billingToday() string {
 }
 
 // billingPeriod returns the accounting bucket key and its [start, end) local
-// interval. Natural-month periods use month:YYYY-MM; custom periods are
-// anchored at a local calendar date and repeat every CycleDays days.
+// interval. Natural periods use year:YYYY, month:YYYY-MM, week:YYYY-Www
+// (Monday-start ISO week) and custom:<start-date>; a one-off traffic package
+// (cycle_mode=none) uses the permanent "total" bucket with no period boundary.
 func billingPeriod(u User, now time.Time) (key string, start, end time.Time) {
-	if normalizeCycleMode(u.CycleMode) == "none" {
-		// A one-off traffic package never expires or resets: all traffic is
-		// accumulated under one permanent bucket until the quota is used up.
+	mode := normalizeCycleMode(u.CycleMode)
+	if mode == "none" {
 		return "total", time.Time{}, time.Time{}
 	}
 	loc := billingLocation()
 	now = now.In(loc)
-	mode := normalizeCycleMode(u.CycleMode)
 	if mode == "custom" && u.CycleDays > 0 {
 		anchor, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(u.CycleAnchor), loc)
 		if err == nil {
@@ -95,6 +98,19 @@ func billingPeriod(u User, now time.Time) (key string, start, end time.Time) {
 			end = start.AddDate(0, 0, u.CycleDays)
 			return "custom:" + start.Format("2006-01-02"), start, end
 		}
+	}
+	if mode == "year" {
+		start = time.Date(now.Year(), 1, 1, 0, 0, 0, 0, loc)
+		end = start.AddDate(1, 0, 0)
+		return fmt.Sprintf("year:%04d", now.Year()), start, end
+	}
+	if mode == "week" {
+		day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		offset := (int(day.Weekday()) + 6) % 7 // Monday = 0
+		start = day.AddDate(0, 0, -offset)
+		end = start.AddDate(0, 0, 7)
+		isoYear, isoWeek := start.ISOWeek()
+		return fmt.Sprintf("week:%04d-W%02d", isoYear, isoWeek), start, end
 	}
 	start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
 	end = start.AddDate(0, 1, 0)

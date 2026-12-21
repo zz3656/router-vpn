@@ -136,3 +136,12 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
   - `包月不限量（限速）`：自然月，流量不限量，上行 1024 kbit/s、下行 4096 kbit/s。
 - 规则页、规则编辑抽屉、用户“计费”抽屉和 `billingRuleSummary` 均支持显示/选择“流量包（不限时间）”；100G/500G 用户计费面板显示“流量包（不限时间）· 长期有效（不按周期清零）”。现有用户仍为自定义/不限量，未自动套用预置规则。
 - 验证：本机/VPS/预览 GET `/api/billing/rules` 均为 3 条预置规则、现有用户无 `billing_rule_id`；预览 1440px 截图确认规则表和添加用户下拉摘要；新增 `TestBillingPeriodNoCycleTrafficPackage`、`TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised` 和 `TestNormalizeStateMigration` 预置断言全部通过，`gofmt`/`go vet`/`node --check` 通过。
+
+## 2026-12-22 02:37 套餐分类：流量套餐 + 周期套餐（自然周/月/年）
+
+部署二进制 SHA256：`41d35367df64930fefb1d2c480cb60d1021ae9322636454269847310bbb6eb20`（本机、VPS、本地预览均已更新；本机/VPS 仅重启 `router-vpn.service`，协议服务保持 active）。
+
+- 套餐分类：流量套餐 `cycle_mode=none`（不限时间、永久累计）；周期套餐支持 `week`（周一开始 ISO 自然周）、`month`（自然月）、`year`（自然年）；保留旧 `custom` 兼容已有规则/用户，界面只对旧自定义项显示“自定义天数（旧）”。
+- 周期键：`week:YYYY-Www`、`month:YYYY-MM`、`year:YYYY`，按 `Asia/Shanghai` 计算周期起止；周期切换后重新计量。
+- 规则/用户计费下拉改为分组选择：流量套餐（不限时间（用完为止））/ 周期套餐（自然周、自然月、自然年）；规则页表头改为“套餐类型 / 周期”，预置规则显示“流量套餐（不限时间）”或“周期套餐·自然月”。
+- 验证：本机 API 实测创建自然周规则、带规则创建用户、`/api/usage` 返回 `week:2026-W52`、`2026-12-21T00:00:00+08:00` 至 `2026-12-28T00:00:00+08:00`，清理后规则仍为 3 条预置；新增 `TestBillingPeriodNaturalYearAndWeek` 覆盖自然年、周一边界、周日同周、下周一换周和周期规则套用；`go test ./...`、`go vet`、`gofmt`、`node --check` 通过；预览 1440px 验证规则表与新建规则下拉分组。

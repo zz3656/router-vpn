@@ -847,9 +847,9 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		if mode == "" {
 			mode = "month"
 		}
-		if mode != "month" && mode != "custom" && mode != "none" && mode != "package" {
+		if mode != "month" && mode != "custom" && mode != "none" && mode != "package" && mode != "week" && mode != "year" {
 			a.State = snap
-			return User{}, errors.New("周期模式格式错误：只能是 month、custom 或 none")
+			return User{}, errors.New("套餐周期格式错误：流量套餐用 none，周期套餐可用 week/month/year 或 custom")
 		}
 		mode = normalizeCycleMode(mode)
 		if u.CycleMode != mode {
@@ -956,6 +956,17 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 				billingChanged = true
 			}
 		case "none":
+			if u.CycleDays != 0 {
+				u.CycleDays = 0
+				changed = true
+				billingChanged = true
+			}
+			if u.CycleAnchor != "" {
+				u.CycleAnchor = ""
+				changed = true
+				billingChanged = true
+			}
+		case "month", "week", "year":
 			if u.CycleDays != 0 {
 				u.CycleDays = 0
 				changed = true

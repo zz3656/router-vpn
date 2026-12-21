@@ -39,6 +39,41 @@ func TestBillingPeriodCustomDays(t *testing.T) {
 	}
 }
 
+func TestBillingPeriodNaturalYearAndWeek(t *testing.T) {
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	// 2026-12-22 is a Tuesday; the natural week starts Monday 2026-12-21.
+	tue := time.Date(2026, 12, 22, 10, 0, 0, 0, loc)
+	key, start, end := billingPeriod(User{Username: "y", CycleMode: "year"}, tue)
+	if key != "year:2026" || !start.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) {
+		t.Fatalf("year period = %q [%v, %v)", key, start, end)
+	}
+	key, start, end = billingPeriod(User{Username: "w", CycleMode: "week"}, tue)
+	if !start.Equal(time.Date(2026, 12, 21, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, loc)) {
+		t.Fatalf("week period = [%v, %v)", start, end)
+	}
+	sun := time.Date(2026, 12, 27, 23, 59, 0, 0, loc)
+	keySun, startSun, _ := billingPeriod(User{Username: "w", CycleMode: "week"}, sun)
+	if keySun != key || !startSun.Equal(start) {
+		t.Fatalf("Sunday should share the Monday-start week: %q vs %q", keySun, key)
+	}
+	nextMon := time.Date(2026, 12, 28, 0, 0, 0, 0, loc)
+	keyNext, startNext, _ := billingPeriod(User{Username: "w", CycleMode: "week"}, nextMon)
+	if keyNext == key || !startNext.Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, loc)) {
+		t.Fatalf("next Monday should start a new week: %q start=%v", keyNext, startNext)
+	}
+	for _, m := range []string{"week", "month", "year"} {
+		u := User{Username: "u", CycleMode: m}
+		applyBillingRuleToUser(&u, BillingRule{ID: "r", CycleMode: m, QuotaBytes: 1}, true)
+		if u.CycleMode != m {
+			t.Errorf("applied rule mode %s -> user mode %s", m, u.CycleMode)
+		}
+		if u.CycleDays != 0 || u.CycleAnchor != "" {
+			t.Errorf("applied rule mode %s left custom fields: %+v", m, u)
+		}
+	}
+}
+
 func TestBillingPeriodNoCycleTrafficPackage(t *testing.T) {
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	u := User{Username: "pkg", CycleMode: "none", QuotaBytes: 100 * bytesPerGiB}
