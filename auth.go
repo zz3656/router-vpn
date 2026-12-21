@@ -171,6 +171,10 @@ func normalizeState(st *State) bool {
 		}
 		changed = true
 	}
+	if st.Schema < 8 {
+		st.Schema = 8
+		changed = true
+	}
 	return changed
 }
 

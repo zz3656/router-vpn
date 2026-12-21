@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"net"
 	"os"
@@ -251,6 +252,67 @@ func pickDuplicateOpenVPNSessions(sessions []VPNSession) []VPNSession {
 	return out
 }
 
+func (a *App) sessionLimitsByUser() map[string]int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	limits := make(map[string]int, len(a.State.Users))
+	for _, u := range a.State.Users {
+		if u.MaxSessions > 0 && u.Username != "" {
+			limits[u.Username] = u.MaxSessions
+		}
+	}
+	return limits
+}
+
+func sessionStartedAt(s VPNSession) time.Time {
+	raw := strings.TrimSpace(s.Since)
+	if raw == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// pickSessionsOverLimit returns the oldest online OpenVPN/L2TP sessions that
+// exceed a user's configured concurrent dial limit. WireGuard peers are not
+// dial sessions and are managed by service permissions instead.
+func pickSessionsOverLimit(sessions []VPNSession, limits map[string]int) []VPNSession {
+	groups := make(map[string][]VPNSession)
+	for _, s := range sessions {
+		if !s.Online || s.Username == "" {
+			continue
+		}
+		if s.Protocol != "openvpn" && s.Protocol != "l2tp" {
+			continue
+		}
+		if limits[s.Username] <= 0 {
+			continue
+		}
+		groups[s.Username] = append(groups[s.Username], s)
+	}
+	var out []VPNSession
+	for username, group := range groups {
+		limit := limits[username]
+		if len(group) <= limit {
+			continue
+		}
+		sort.SliceStable(group, func(i, j int) bool {
+			ti, tj := sessionStartedAt(group[i]), sessionStartedAt(group[j])
+			if !ti.Equal(tj) {
+				return ti.Before(tj)
+			}
+			return sessionKey(group[i]) < sessionKey(group[j])
+		})
+		out = append(out, group[:len(group)-limit]...)
+	}
+	sort.Slice(out, func(i, j int) bool { return sessionKey(out[i]) < sessionKey(out[j]) })
+	return out
+}
+
 // runSessionWatcher polls live sessions to record connect/disconnect events,
 // maintain realtime throughput rates, and clean up duplicate OpenVPN sessions.
 func (a *App) runSessionWatcher() {
@@ -298,7 +360,42 @@ func (a *App) runSessionWatcher() {
 		for _, ev := range diffSessions(known, cur) {
 			a.appendEvent(ev.Level, ev.Message)
 		}
-		for _, dup := range pickDuplicateOpenVPNSessions(sessions) {
+		limits := a.sessionLimitsByUser()
+		for _, excess := range pickSessionsOverLimit(sessions, limits) {
+			key := sessionKey(excess)
+			if _, isKilled := killed[key]; isKilled {
+				continue
+			}
+			if time.Since(lastKill[key]) < 10*time.Second {
+				continue
+			}
+			lastKill[key] = time.Now()
+			var err error
+			switch excess.Protocol {
+			case "openvpn":
+				err = terminateOpenVPNSession(excess.ClientID, excess.Username)
+			case "l2tp":
+				if !terminateL2TPSession(excess.Interface) {
+					err = fmt.Errorf("无法断开接口 %s", excess.Interface)
+				}
+			}
+			if err != nil {
+				a.appendEvent("warn", "自动断开超出拨号上限会话失败："+sessionEventMessage("下线", excess)+"："+err.Error())
+				continue
+			}
+			killed[key] = time.Now()
+			a.appendEvent("info", fmt.Sprintf("超过单账号拨号上限（%d），自动断开较旧会话：%s", limits[excess.Username], sessionEventMessage("下线", excess)))
+		}
+		// Legacy duplicate cleanup applies to accounts without an explicit
+		// aggregate dial limit; capped accounts use pickSessionsOverLimit above.
+		legacy := make([]VPNSession, 0, len(sessions))
+		for _, s := range sessions {
+			if limits[s.Username] > 0 {
+				continue
+			}
+			legacy = append(legacy, s)
+		}
+		for _, dup := range pickDuplicateOpenVPNSessions(legacy) {
 			key := sessionKey(dup)
 			if _, isKilled := killed[key]; isKilled {
 				continue

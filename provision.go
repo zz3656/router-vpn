@@ -411,7 +411,7 @@ func l2tpChapSecretsText(st State) string {
 	var b strings.Builder
 	b.WriteString("# Managed by RouterVPN\n")
 	for _, u := range st.Users {
-		if !u.Enabled {
+		if !u.Enabled || !u.allowsService("l2tp") {
 			continue
 		}
 		if u.L2TPAddress == "" {
@@ -438,7 +438,7 @@ func wireGuardConfigText(st State) string {
 	fmt.Fprintf(&b, "PrivateKey = %s\n", st.WGServerPrivateKey)
 	b.WriteString("SaveConfig = false\n\n")
 	for _, u := range st.Users {
-		if !u.Enabled {
+		if !u.Enabled || !u.allowsService("wireguard") {
 			continue
 		}
 		if u.WGPublicKey == "" {

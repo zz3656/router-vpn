@@ -86,8 +86,8 @@ func TestNormalizeStateMigration(t *testing.T) {
 	if !normalizeState(&st) {
 		t.Fatal("expected state to change")
 	}
-	if st.Schema != 7 {
-		t.Errorf("schema = %d, want 7", st.Schema)
+	if st.Schema != 8 {
+		t.Errorf("schema = %d, want 8", st.Schema)
 	}
 	if len(st.BillingRules) != 4 {
 		t.Fatalf("default billing rules = %d, want 4", len(st.BillingRules))
@@ -107,7 +107,7 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 7, DNS: []string{"1.1.1.1"}}
+	st := State{Schema: 8, DNS: []string{"1.1.1.1"}}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
 	}
