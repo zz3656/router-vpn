@@ -44,6 +44,13 @@ func TestBillingPeriodNaturalYearAndWeek(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	// 2026-12-22 is a Tuesday; the natural week starts Monday 2026-12-21.
 	tue := time.Date(2026, 12, 22, 10, 0, 0, 0, loc)
+	qkey, qstart, qend := billingPeriod(User{Username: "q", CycleMode: "quarter"}, time.Date(2026, 12, 31, 23, 0, 0, 0, loc))
+	if qkey != "quarter:2026-Q4" || !qstart.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, loc)) || !qend.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) {
+		t.Fatalf("quarter period = %q [%v, %v)", qkey, qstart, qend)
+	}
+	if k, s, e := billingPeriod(User{Username: "q", CycleMode: "quarter"}, time.Date(2027, 2, 1, 0, 0, 0, 0, loc)); k != "quarter:2027-Q1" || !s.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) || !e.Equal(time.Date(2027, 4, 1, 0, 0, 0, 0, loc)) {
+		t.Fatalf("Q1 period = %q [%v, %v)", k, s, e)
+	}
 	key, start, end := billingPeriod(User{Username: "y", CycleMode: "year"}, tue)
 	if key != "year:2026" || !start.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) {
 		t.Fatalf("year period = %q [%v, %v)", key, start, end)
@@ -62,7 +69,7 @@ func TestBillingPeriodNaturalYearAndWeek(t *testing.T) {
 	if keyNext == key || !startNext.Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, loc)) {
 		t.Fatalf("next Monday should start a new week: %q start=%v", keyNext, startNext)
 	}
-	for _, m := range []string{"week", "month", "year"} {
+	for _, m := range []string{"week", "quarter", "month", "year"} {
 		u := User{Username: "u", CycleMode: m}
 		applyBillingRuleToUser(&u, BillingRule{ID: "r", CycleMode: m, QuotaBytes: 1}, true)
 		if u.CycleMode != m {

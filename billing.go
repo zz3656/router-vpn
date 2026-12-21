@@ -52,6 +52,8 @@ func normalizeCycleMode(mode string) string {
 		return "none"
 	case "week", "weekly":
 		return "week"
+	case "quarter", "quarterly":
+		return "quarter"
 	case "year", "yearly", "annual":
 		return "year"
 	default:
@@ -72,9 +74,10 @@ func billingToday() string {
 }
 
 // billingPeriod returns the accounting bucket key and its [start, end) local
-// interval. Natural periods use year:YYYY, month:YYYY-MM, week:YYYY-Www
-// (Monday-start ISO week) and custom:<start-date>; a one-off traffic package
-// (cycle_mode=none) uses the permanent "total" bucket with no period boundary.
+// interval. Natural periods use year:YYYY, quarter:YYYY-Qn, month:YYYY-MM,
+// week:YYYY-Www (Monday-start ISO week) and custom:<start-date>; a one-off
+// traffic package (cycle_mode=none) uses the permanent "total" bucket with no
+// period boundary.
 func billingPeriod(u User, now time.Time) (key string, start, end time.Time) {
 	mode := normalizeCycleMode(u.CycleMode)
 	if mode == "none" {
@@ -103,6 +106,12 @@ func billingPeriod(u User, now time.Time) (key string, start, end time.Time) {
 		start = time.Date(now.Year(), 1, 1, 0, 0, 0, 0, loc)
 		end = start.AddDate(1, 0, 0)
 		return fmt.Sprintf("year:%04d", now.Year()), start, end
+	}
+	if mode == "quarter" {
+		q := (int(now.Month()) - 1) / 3 // 0..3, calendar quarter
+		start = time.Date(now.Year(), time.Month(q*3+1), 1, 0, 0, 0, 0, loc)
+		end = start.AddDate(0, 3, 0)
+		return fmt.Sprintf("quarter:%04d-Q%d", now.Year(), q+1), start, end
 	}
 	if mode == "week" {
 		day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
