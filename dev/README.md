@@ -29,3 +29,26 @@ sudo ./dev/reset-password.sh '新密码'
 # 或随机生成密码并打印
 sudo ./dev/reset-password.sh
 ```
+
+## 免密部署助手（一次性安装）
+
+日常反复构建/部署时，不必每次都由人工输入 sudo 密码。执行一次：
+
+```sh
+sudo ./dev/install-admin-helper.sh
+```
+
+它会安装 root 所有的 `/usr/local/sbin/router-vpn-admin`，并在 `/etc/sudoers.d/router-vpn-admin`
+中只授权当前用户免密运行该助手。之后可以：
+
+```sh
+sudo -n /usr/local/sbin/router-vpn-admin deploy            # 安装 dist/router-vpn 并重启/检查面板
+sudo -n /usr/local/sbin/router-vpn-admin restart-panel
+sudo -n /usr/local/sbin/router-vpn-admin restart-l2tp
+sudo -n /usr/local/sbin/router-vpn-admin restart-openvpn
+sudo -n /usr/local/sbin/router-vpn-admin restart-wireguard
+sudo -n /usr/local/sbin/router-vpn-admin reset-password '新密码'
+sudo -n /usr/local/sbin/router-vpn-admin status
+```
+
+注意：`deploy` 会安装项目目录里当前用户可写的 `dist/router-vpn`，因此该授权等同于允许该用户以 root 运行面板代码；只适合单人管理的可信主机。

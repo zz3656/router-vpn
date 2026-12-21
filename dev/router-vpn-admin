@@ -1,0 +1,106 @@
+#!/bin/sh
+# Root-owned helper for RouterVPN maintenance. Installed as
+# /usr/local/sbin/router-vpn-admin by dev/install-admin-helper.sh and allowed
+# through sudoers for passwordless routine operations by the desktop user.
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+	echo "router-vpn-admin must run as root (use sudo)" >&2
+	exit 1
+fi
+
+ROOT=/home/ceasar/projects/router-vpn
+SRC="$ROOT/dist/router-vpn"
+DST=/opt/router-vpn/router-vpn
+PANEL_URL=http://127.0.0.1:8080/
+
+usage() {
+	cat >&2 <<'EOF'
+usage: router-vpn-admin <command> [args]
+  deploy                 install dist/router-vpn, restart and check the panel
+  restart-panel          restart router-vpn.service
+  restart-l2tp           restart strongswan-starter.service and xl2tpd.service
+  restart-openvpn        restart router-vpn-openvpn.service
+  restart-wireguard      restart wg-quick@wg0.service
+  reset-password [pw]    reset the panel admin password (see dev/reset-password.sh)
+  status                 print binary hashes and service states
+EOF
+}
+
+deploy() {
+	if [ ! -x "$SRC" ]; then
+		echo "missing build artifact: $SRC" >&2
+		exit 1
+	fi
+	install -d -m 0755 /opt/router-vpn
+	install -m 0755 "$SRC" "$DST.new"
+	mv -f "$DST.new" "$DST"
+	systemctl daemon-reload
+	systemctl restart router-vpn.service
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		systemctl is-active --quiet router-vpn.service && break
+		sleep 1
+	done
+	systemctl is-active --quiet router-vpn.service
+
+	code=000
+	for _ in 1 2 3 4 5; do
+		code=$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$PANEL_URL" || true)
+		[ "$code" = "200" ] && break
+		sleep 1
+	done
+	echo "deployed: $(sha256sum "$DST" | awk '{print $1}')  $DST"
+	echo "expected: $(sha256sum "$SRC" | awk '{print $1}')  $SRC"
+	echo "panel http: $code"
+	[ "$code" = "200" ]
+}
+
+status() {
+	echo "dist:   $(sha256sum "$SRC" 2>/dev/null | awk '{print $1}')"
+	echo "live:   $(sha256sum "$DST" 2>/dev/null | awk '{print $1}')"
+	for unit in router-vpn.service router-vpn-nat.service router-vpn-openvpn.service \
+		wg-quick@wg0.service strongswan-starter.service xl2tpd.service; do
+		printf '%-32s %s\n' "$unit" "$(systemctl is-active "$unit" 2>/dev/null || true)"
+	done
+	pid=$(systemctl show -p ExecMainPID --value router-vpn.service 2>/dev/null || true)
+	if [ -n "$pid" ] && [ "$pid" != "0" ]; then
+		ps -o pid,user,etime,cmd -p "$pid"
+	fi
+	code=$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$PANEL_URL" || true)
+	echo "panel http: ${code:-000}"
+}
+
+case "${1:-}" in
+deploy)
+	deploy
+	;;
+restart-panel)
+	systemctl restart router-vpn.service
+	systemctl is-active --quiet router-vpn.service
+	;;
+restart-l2tp)
+	systemctl restart strongswan-starter.service
+	systemctl restart xl2tpd.service
+	systemctl is-active --quiet strongswan-starter.service
+	systemctl is-active --quiet xl2tpd.service
+	;;
+restart-openvpn)
+	systemctl restart router-vpn-openvpn.service
+	systemctl is-active --quiet router-vpn-openvpn.service
+	;;
+restart-wireguard)
+	systemctl restart wg-quick@wg0.service
+	systemctl is-active --quiet wg-quick@wg0.service
+	;;
+reset-password)
+	shift
+	exec "$ROOT/dev/reset-password.sh" "$@"
+	;;
+status)
+	status
+	;;
+*)
+	usage
+	exit 2
+	;;
+esac
