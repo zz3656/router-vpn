@@ -120,8 +120,24 @@ func serve() {
 		log.Fatalf("load state: %v", err)
 	}
 	a.appendEvent("info", "面板启动")
+	if os.Geteuid() == 0 {
+		// Rewriting managed daemon configs on every start keeps template fixes
+		// (for example the L2TP ppp options) in sync on existing installs.
+		// The VPN daemons are not restarted here; pppd reads its options file
+		// per new L2TP session and the ip-up hook is picked up dynamically.
+		if err := writeOpenVPNServerConfig(a.State); err != nil {
+			log.Printf("sync OpenVPN config warning: %v", err)
+		}
+		if err := writeL2TPConfigs(a.State); err != nil {
+			log.Printf("sync L2TP config warning: %v", err)
+		}
+		if err := writeWireGuardConfig(a.State); err != nil {
+			log.Printf("sync WireGuard config warning: %v", err)
+		}
+	}
 	a.system = newSystemSampler()
 	go a.system.run()
+	go a.runL2TPReaper()
 	_ = runSystemctl("start", "router-vpn-nat.service")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth/login", a.handleLogin)
