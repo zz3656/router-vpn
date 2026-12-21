@@ -523,6 +523,9 @@
     .usage-bar.warn > span { background: var(--amber); }
     .usage-bar.over > span { background: var(--red); }
     .billing-form .field { margin-bottom: 10px; }
+    .drawer-section h3#billing-section-title.focus-flash { color: var(--accent); }
+    @keyframes billingPulse { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
+    .usage-summary.billing-focus { animation: billingPulse 1.4s ease-out; }
     .actions-inline { display: flex; flex-wrap: wrap; gap: 8px; }
     .password-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
     .password-value { flex: 1 1 130px; overflow-wrap: anywhere; }
@@ -1991,7 +1994,7 @@
           <thead><tr><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
           <tbody id="users-body"></tbody>
         </table></div>
-        <div class="subtle" style="margin-top:12px">密码和配置在用户详情中查看；停用用户只影响后续认证，已建立的连接可能需要重拨。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
+        <div class="subtle" style="margin-top:12px">点击用户行的“计费”设置周期、流量配额、上/下行限速和流量单价；点击“详情”查看凭据、充值、配置和密钥。停用用户只影响后续认证，已建立的连接可能需要重拨。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
     }
 
     function userRows() {
@@ -2024,7 +2027,7 @@
           <td><code>${esc(u.l2tp_address || '—')}</code></td>
           <td><code>${esc(u.wg_address || '—')}</code></td>
           <td class="subtle">${esc(usageText)}</td>
-          <td><div class="row-actions"><button type="button" data-open-user="${esc(u.username)}">详情</button></div></td>
+          <td><div class="row-actions"><button type="button" class="primary" data-open-billing="${esc(u.username)}">计费</button><button type="button" data-open-user="${esc(u.username)}">详情</button></div></td>
         </tr>`;
       }).join('');
     }
@@ -2255,20 +2258,7 @@
           </div>
         </div>
         <div class="drawer-section">
-          <h3>账号凭据</h3>
-          <div class="field"><label>当前密码</label><div class="password-line">
-            <code class="password-value" id="user-password" data-password="${esc(user.password)}">••••••••</code>
-            <button type="button" id="toggle-password">显示</button>
-            <button type="button" data-copy="${esc(user.password)}">复制</button>
-          </div></div>
-          <form class="field-row" id="reset-password-form">
-            <div class="field"><label for="reset-password-input">设置新密码</label><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required></div>
-            <button type="submit">保存密码</button>
-          </form>
-          <p class="form-error" id="drawer-error" role="alert"></p>
-        </div>
-        <div class="drawer-section">
-          <h3>流量与计费</h3>
+          <h3 id="billing-section-title">流量与计费规则</h3>
           <div class="usage-summary">
             <div class="subtle">${esc(cycleText)} · ${esc(periodText)}</div>
             <div style="margin-top:4px"><strong>${fmtBytes(total)}</strong>${quota > 0 ? ` / ${fmtBytes(quota)}（${pct.toFixed(1)}%）` : ' · 不限量'}</div>
@@ -2303,6 +2293,19 @@
             </form>
             <p class="form-error" id="recharge-error" role="alert"></p>
           </div>
+        </div>
+        <div class="drawer-section">
+          <h3>账号凭据</h3>
+          <div class="field"><label>当前密码</label><div class="password-line">
+            <code class="password-value" id="user-password" data-password="${esc(user.password)}">••••••••</code>
+            <button type="button" id="toggle-password">显示</button>
+            <button type="button" data-copy="${esc(user.password)}">复制</button>
+          </div></div>
+          <form class="field-row" id="reset-password-form">
+            <div class="field"><label for="reset-password-input">设置新密码</label><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required></div>
+            <button type="submit">保存密码</button>
+          </form>
+          <p class="form-error" id="drawer-error" role="alert"></p>
         </div>
         <div class="drawer-section">
           <h3>接入地址</h3>
@@ -2694,6 +2697,23 @@
       $('#drawer-backdrop').addEventListener('click', closeDrawer);
 
       document.addEventListener('click', (ev) => {
+        const billingUser = ev.target.closest('[data-open-billing]');
+        if (billingUser) {
+          const username = billingUser.dataset.openBilling;
+          openDrawer('edit', username);
+          setTimeout(() => {
+            const form = $('#billing-form');
+            if (form) form.scrollIntoView({ block: 'start' });
+            const heading = $('#billing-section-title');
+            if (heading) heading.classList.add('focus-flash');
+            const summary = document.querySelector('#drawer-body .usage-summary');
+            if (summary) {
+              summary.classList.add('billing-focus');
+              setTimeout(() => summary.classList.remove('billing-focus'), 1500);
+            }
+          }, 30);
+          return;
+        }
         const openUser = ev.target.closest('[data-open-user]');
         if (openUser) { openDrawer('edit', openUser.dataset.openUser); return; }
         if (ev.target.closest('#add-user-btn')) { openDrawer('add'); return; }
