@@ -90,6 +90,9 @@ type App struct {
 
 	limiter     *loginLimiter
 	limiterOnce sync.Once
+
+	rates     *sessionRateCache
+	ratesOnce sync.Once
 }
 
 func main() {
@@ -142,6 +145,7 @@ func serve() {
 	a.system = newSystemSampler()
 	go a.system.run()
 	go a.runL2TPReaper()
+	go a.runSessionWatcher()
 	_ = runSystemctl("restart", "router-vpn-nat.service")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth/login", a.handleLogin)

@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -155,6 +156,9 @@ func (a *App) appendEvent(level, message string) {
 const maxEventLog = 200
 
 func (a *App) appendEventLocked(level, message string) {
+	// Mirror events into the service journal (systemd) so operators can see
+	// client connect/disconnect records with `journalctl -u router-vpn`.
+	log.Printf("event[%s]: %s", level, message)
 	a.events = append(a.events, Event{
 		Time:    time.Now().Format(time.RFC3339),
 		Level:   level,

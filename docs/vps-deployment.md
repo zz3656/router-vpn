@@ -70,3 +70,16 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
 - OpenVPN 服务端通过 `keepalive 10 60` 下发客户端保活并在约 120 秒后清理异常断线会话；已用 `comp-lzo adaptive` 客户端验证空闲 135 秒不掉、`kill -9` 后约 131 秒自动清理。仍需用真实 iKuai 客户端在线复测确认其处理推送的 `ping 10`/`ping-restart 60`。
 - 真实 L2TP 客户端的端到端拨号数据面测试待补（当前仅验证服务配置、监听和端口放行）。
 - 本机默认经过 Clash TUN，外部探测需绑定源地址（如 `curl --interface 172.16.0.2`）；VPS 镜像自带的 UFW 若不打开 8080 会表现为面板公网超时。
+
+## 2026-12-22 01:43 面板更新（上下线日志 + 实时流量防抖 + 单 OpenVPN 会话）
+
+VPS 部署二进制 SHA256：`b12ef8a096e17056b337892e27ce08a2b1cf1df33bd2929988a2a578b7d89047`（`/opt/router-vpn/router-vpn`，与本机 `dist/router-vpn` 一致）。重启 `router-vpn.service` 和 `router-vpn-openvpn.service`（为加载 `status ... 2`），`router-vpn-openvpn`/`xl2tpd` 保持 active。
+
+本轮修复：
+
+- 服务端日志：事件同时写入 systemd journal（`journalctl -u router-vpn` 可见 `event[info]: OpenVPN 客户端上线/下线：...`）和 `/var/lib/router-vpn/events.json`；面板启动时已连接会话也会补记上线，L2TP 会话键加入 `Since` 以识别同接口重拨。
+- 实时流量：`status ... 2` 让 OpenVPN 状态每 2 秒刷新；速率缓存对未刷新的计数保持上次速率最多 6 秒，空闲后归零并在突发时重新起算，避免 0 B/s 闪烁；前端过滤器聚焦时不再暂停会话刷新。实测 iKuai 经 `ovpn_vps66` ping 223.5.5.5 时 `/api/sessions` 连续返回约 55–119 B/s 的非零速率（14 次 1 秒采样均非零）。
+- 重复 OpenVPN：同一用户名的多个 OpenVPN 会话自动 `client-kill` 较旧者（不再要求同一来源 IP）；临时用户 `duptest` 双客户端实测日志出现「自动断开重复会话」与服务端 `MANAGEMENT: CMD 'client-kill ...'`，随后已删除测试用户并清理客户端。当前 VPS OpenVPN 仅 `xunmeng` 单会话在线（17:39 起持续）。
+- 同批保留 L2TP 用户态修复：`force userspace = yes`；但 VPS 公网 NAT-T 下 L2TP 仍存在间歇 IPCP/数据面超时，待继续排查（本机同配置、同 iKuai L2TP 客户端用户态模式已稳定 2 分 42 秒并通过网关/外网 ping）。
+
+验证命令：`gofmt -l *.go`、`go vet ./...`、`go test -count=1 ./...` 通过，前端脚本 `node --check` 通过。

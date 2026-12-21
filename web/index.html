@@ -851,7 +851,7 @@
     const S = {
       user: '', csrf: '', page: 'overview', theme: 'light',
       status: null, users: [], sessions: [], events: [], problems: [],
-      system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false,
+      system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventQuery: '',
@@ -862,7 +862,7 @@
       users: { title: '用户', sub: '创建和管理 VPN 接入账号' },
       services: { title: '服务', sub: '协议守护进程的启停与健康状态' },
       connections: { title: '连接', sub: '当前在线隧道' },
-      logs: { title: '日志', sub: '最近操作与认证事件' },
+      logs: { title: '日志', sub: '客户端上下线、最近操作与认证事件' },
       settings: { title: '设置', sub: '公网地址、DNS 与接入指南' }
     };
     const THEME_MODES = ['light', 'dark', 'ultra'];
@@ -972,7 +972,7 @@
 
     function showLogin() {
       S.user = ''; S.csrf = ''; S.loading = false; S.drawer = null;
-      S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false;
+      S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false; S.sessionBusy = false;
       S.problems = []; S.history.points = []; S.history.error = ''; S.history.loading = false;
       const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
       renderProblems();
@@ -1043,6 +1043,40 @@
         await loadData(true);
       } finally {
         S.autoBusy = false;
+      }
+    }
+
+    function liveSessions() {
+      return S.page === 'connections' ? filteredSessions() : S.sessions.filter((s) => s.online);
+    }
+
+    function syncSessionsUI() {
+      const box = $('#sessions-live');
+      if (box) box.innerHTML = sessionTable(liveSessions());
+      const online = S.sessions.filter((s) => s.online);
+      const badge = $('#online-count-badge');
+      if (badge) badge.textContent = `${online.length} 个连接`;
+      const summary = $('#summary-online-count');
+      if (summary) summary.textContent = `${online.length} 个`;
+      const count = $('#session-count');
+      if (count) count.textContent = `${filteredSessions().length} 个在线连接`;
+    }
+
+    async function refreshSessions() {
+      if (!S.user || (S.page !== 'overview' && S.page !== 'connections')) return;
+      if (document.visibilityState === 'hidden' || S.sessionBusy) return;
+      if (document.querySelector('dialog[open]')) return;
+      const active = document.activeElement;
+      if (active && ['INPUT', 'TEXTAREA'].includes(active.tagName) && active.getClientRects().length) return;
+      S.sessionBusy = true;
+      try {
+        const res = await api('/api/sessions');
+        S.sessions = res.sessions || [];
+        syncSessionsUI();
+      } catch (_) {
+        // 登录过期由 api() 统一处理；其它瞬时失败等待下一轮刷新。
+      } finally {
+        S.sessionBusy = false;
       }
     }
 
@@ -1252,7 +1286,7 @@
     function sessionTable(sessions) {
       if (!sessions.length) return '<div class="empty"><strong>当前没有在线会话</strong>路由器或客户端连接后会显示在这里。</div>';
       return `<div class="panel table-wrap"><table>
-        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源</th><th>连接时间</th><th>流量</th><th>操作</th></tr></thead>
+        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源</th><th>连接时间</th><th>实时流量</th><th>操作</th></tr></thead>
         <tbody>${sessions.map((s) => {
           let action = '<span class="muted">—</span>';
           if (s.protocol === 'l2tp' && s.interface) {
@@ -1266,13 +1300,13 @@
           <td><code>${esc(s.tunnel_ip || '—')}</code>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</td>
           <td><code>${esc(s.remote || '—')}</code></td>
           <td class="muted">${esc(fmtTime(s.since))}</td>
-          <td class="subtle">↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</td>
+          <td><div>↓ ${fmtRate(s.rx_rate)} · ↑ ${fmtRate(s.tx_rate)}</div><div class="subtle">累计 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div></td>
           <td>${action}</td>
         </tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
-    function eventList(events, limit = 8, emptyTitle = '暂无事件', emptyBody = '登录、配置变更和服务操作会记录在这里。') {
+    function eventList(events, limit = 8, emptyTitle = '暂无事件', emptyBody = '客户端上下线、登录、配置变更和服务操作会记录在这里。') {
       if (!events.length) return `<div class="empty"><strong>${esc(emptyTitle)}</strong>${esc(emptyBody)}</div>`;
       return `<ul class="events event-list-panel">${events.slice(0, limit).map((e) => `<li class="event">
         <span class="event-time">${esc(fmtTime(e.time))}</span>
@@ -1890,7 +1924,7 @@
       return `<div class="overview-bar">
         <div class="overview-state">
           <span class="state-pill ${running === defs.length ? '' : 'bad'}"><i class="dot"></i>${running} / ${defs.length} 服务运行中</span>
-          <span class="subtle">实时指标 2 秒刷新 · 列表 10 秒刷新</span>
+          <span class="subtle">实时指标与在线会话 2 秒刷新 · 列表 10 秒刷新</span>
         </div>
         <div class="overview-actions">
           <a class="btn" href="#/services">管理服务</a>
@@ -1904,7 +1938,7 @@
         <a class="summary-item" href="#/settings" title="打开设置"><div class="label">服务器地址</div><div class="value mono">${esc(S.status ? S.status.public_host : '—')}</div></a>
         <a class="summary-item" href="#/services" title="管理服务"><div class="label">协议状态</div><div class="value">${running} / ${defs.length} 运行中</div></a>
         <a class="summary-item" href="#/users" title="管理用户"><div class="label">用户</div><div class="value">${S.users.length} 个</div></a>
-        <a class="summary-item" href="#/connections" title="查看在线会话"><div class="label">在线连接</div><div class="value">${activeSessions.length} 个</div></a>
+        <a class="summary-item" href="#/connections" title="查看在线会话"><div class="label">在线连接</div><div class="value" id="summary-online-count">${activeSessions.length} 个</div></a>
       </section>
       ${renderResourcesSection()}
       ${renderMonitorSection()}
@@ -1915,11 +1949,11 @@
         <div class="service-list">${defs.map((k) => serviceRow({ key: k, ...services[k] }, true)).join('')}</div>
       </section>
       <section class="section">
-        <div class="section-head"><h2>在线会话</h2><span class="subtle">${activeSessions.length} 个连接</span></div>
-        ${sessionTable(activeSessions)}
+        <div class="section-head"><h2>在线会话</h2><span class="subtle" id="online-count-badge">${activeSessions.length} 个连接</span></div>
+        <div id="sessions-live">${sessionTable(activeSessions)}</div>
       </section>
       <section class="section">
-        <div class="section-head"><h2>最近事件</h2><span class="subtle">仅保留最近的操作记录</span></div>
+        <div class="section-head"><h2>最近事件</h2><span class="subtle">包含客户端上下线与操作记录</span></div>
         ${eventList(S.events)}
       </section>`;
     }
@@ -2003,9 +2037,9 @@
         .map(([value, label]) => `<option value="${value}" ${S.sessionFilter === value ? 'selected' : ''}>${label}</option>`).join('');
       return `<div class="toolbar">
           <select id="session-filter" aria-label="筛选连接协议">${options}</select>
-          <span class="count">${sessions.length} 个在线连接</span>
+          <span class="count" id="session-count">${sessions.length} 个在线连接</span>
         </div>
-        ${sessionTable(sessions)}
+        <div id="sessions-live">${sessionTable(sessions)}</div>
         <div class="subtle" style="margin-top:12px">会话来自 OpenVPN 状态文件、WireGuard 对端握手和 PPP 接口。</div>`;
     }
 
@@ -2027,7 +2061,7 @@
           <span class="count" id="event-count"></span>
         </div>
         <div id="event-log"></div>
-        <div class="subtle" style="margin-top:12px">面板只保留内存中的最近事件；面板重启后历史不会保留。</div>`;
+        <div class="subtle" style="margin-top:12px">事件持久化在服务端 events.json，保留最近 200 条；客户端上下线会实时记入这里。</div>`;
     }
 
     function syncEventRows() {
@@ -2593,6 +2627,7 @@
         if (historyDialog && historyDialog.open) drawHistoryCharts();
       });
       setInterval(refreshSystem, 2000);
+      setInterval(refreshSessions, 2000);
       setInterval(refreshOverviewData, 10000);
       boot();
     });

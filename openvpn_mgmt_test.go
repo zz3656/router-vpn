@@ -3,14 +3,26 @@ package main
 import (
 	"bufio"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+// shortUnixSocketPath returns a socket path short enough for macOS's 104-byte
+// sun_path limit; t.TempDir() under /var/folders is too long there.
+func shortUnixSocketPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "rvsock")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "mgmt.sock")
+}
+
 func TestOpenVPNManagementCommand(t *testing.T) {
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "mgmt.sock")
+	sock := shortUnixSocketPath(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -43,8 +55,7 @@ func TestOpenVPNManagementCommand(t *testing.T) {
 }
 
 func TestOpenVPNManagementCommandError(t *testing.T) {
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "mgmt.sock")
+	sock := shortUnixSocketPath(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
