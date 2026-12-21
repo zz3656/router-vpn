@@ -108,3 +108,11 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - OpenVPN：状态解析支持 `ROUTING TABLE`，v1 状态文件或临时缺少 `Virtual Address` 的会话从路由表按 Common Name / Real Address 回填隧道 IP；v2/v3 原有行为不变。预览 `alice` 现在显示隧道 IP `10.8.0.2`（原为 —）。
 - L2TP：保留内核 `ip l2tp` 查询；在 `force userspace = yes` 下内核表为空时，新增 `/run/pppN.pid` → xl2tpd journal `Call established with IP, PID: N` 的 PID 映射（2 秒节流缓存，启动/选项卡读取当前 boot 日志），来源地址现在显示在 `/api/sessions` 和新的上下线日志中。本机生产 `test` 显示 `172.16.254.252`；VPS `xunmeng` 显示 `112.20.102.146`，OpenVPN 同时显示 `10.8.0.2`；预览 `alice` L2TP 显示 `172.16.254.252`。
 - 新增/更新单元测试：v1 路由表回填隧道 IP、v3 缺失虚拟地址回填、xl2tpd PID/IP 解析；`go test ./...` 通过，`gofmt`/`go vet` 通过，前端无改动、`node --check` 通过。
+
+## 2026-12-22 02:16 计费规则入口显性化
+
+部署二进制 SHA256：`c367acc9d0e0f4f45ad12dfc43f84b869a0b988a18ae9f51b15b71cd4ec9dcee`（本机与 VPS 已替换二进制并重启 `router-vpn.service`；协议服务保持 active；本地预览 18080 也已用该二进制重启）。
+
+- 用户列表每行新增“计费”主按钮，点击直接打开该用户抽屉并滚动定位到“流量与计费规则”；“详情”按钮保留原来的凭据/配置/密钥视图。
+- 用户详情抽屉把“流量与计费规则”移到“账号凭据”之前，打开详情即可看到计费周期、每周期配额、上/下带宽限制、流量单价、余额充值与保存按钮，页面底部说明文字也同步提示。
+- 预览通过 `node --check`，并在 1440px 浏览器中验证：点击 `alice` 的“计费”按钮后 `#billing-form` 可见、标题为“流量与计费规则”。
