@@ -15,7 +15,7 @@
 - L2TP 稳定性：定位到爱快客户端不回复服务端 LCP echo-request，`lcp-echo-failure 4` 使会话约 2 分钟被服务端断开并触发无限重拨重连；已关闭服务端 LCP echo 失败（`lcp-echo-interval 0` / `lcp-echo-failure 0`），增加 `/etc/ppp/ip-up.d/router-vpn` 在新会话建立时终止旧 pppd，strongSwan 改为 `uniqueids=yes`，面板定时清理无 XFRM SA 的残留 ppp。
 - 用户管理：停用、删除、修改密码时主动断开该用户的活动 L2TP 会话；会话页展示 L2TP 流量与连接时间，并支持手动断开 L2TP 会话（`POST /api/sessions/close`）。
 - 可观测性：事件日志持久化到 `/var/lib/router-vpn/events.json`（0600，最多 200 条，面板重启保留）；问题检测新增 NAT/转发规则缺失；启动与协议操作时重启 `router-vpn-nat.service` 以修复被清空的防火墙规则。
-- OpenVPN 服务端配置：`keepalive 10 60` 替代裸 `ping 10`，显式 `data-ciphers`，启动不再出现 cipher/keepalive 警告（仍保留 `verify-client-cert none` 警告，这是用户名密码认证模式的预期提示）。
+- OpenVPN 服务端配置：`data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC`；保留 `ping 10` 而**不设** `keepalive`/`ping-restart`——实测爱快 OpenVPN 2.4.7 空闲时不回复服务端 ping，`keepalive 10 60` 会触发 `Inactivity timeout (--ping-restart)` 每约 2 分钟踢掉正常会话，已回退。历史日志显示旧配置下 iKuai 会话约 2 小时会因 `tls-error` 重连，仍待处理。
 - 工程与自动化：启动时幂等重写受管守护进程配置；`dev/reset-password.sh`；root 所有的 `/usr/local/sbin/router-vpn-admin` + 一次性 sudoers 授权，支持无人值守的 `deploy`、`restart-panel`、`restart-l2tp`、`restart-openvpn`、`restart-wireguard`、`reset-password`、`status`。
 
 ## 仍待验证 / 后续优先级
