@@ -7,7 +7,8 @@
 - **OpenVPN**：UDP 1194，CA + 用户名/密码认证，不要求 tls-crypt（兼容爱快 OpenVPN 客户端）。
 - **L2TP/IPsec**：UDP 1701 + IKEv1/500/4500，PSK + 用户名/密码，IKE 提议包含 `modp3072`（兼容爱快）。
 - **WireGuard**：UDP 51820，每个用户独立密钥和 IP。
-- 管理面板 V2：登录会话、概览、用户管理（新增/编辑/停用/重置密码/WG 密钥）、服务启停与重启、独立连接/日志页、公网地址/DNS 设置、路由器接入指南。
+- 管理面板 V2：登录会话、概览、用户管理（新增/编辑/停用/重置密码/WG 密钥/流量与计费）、服务启停与重启、独立连接/日志页、公网地址/DNS 设置、路由器接入指南。
+- 流量累计与计费：在线连接同时显示实时速率、本次连接累计和账号本期累计；按自然月或自定义天数周期持久累计双向流量；支持每周期流量配额（80% 告警、用尽自动停用、新周期自动恢复）、每用户上/下行带宽限制（`tc` 下发）、按流量单价扣减预付费余额（管理员手工充值/调整，余额不足自动停用，充值后恢复）。现有未配置计费字段的用户默认不限量、不限速、不扣费。
 - 概览实时仪表：接口吞吐曲线（默认全部接口合计，可切换 WAN / WireGuard / OpenVPN / L2TP）、CPU/内存/Swap/存储趋势卡、TCP/UDP 连接趋势、主机与面板信息、接口状态表。
 
 尚未包含的协议：IKEv2、PPTP、SSTP。PPTP 已过时且在 Ubuntu 26.04 官方源中不可用。
@@ -24,6 +25,8 @@
 - 源码：`/home/ceasar/projects/router-vpn`（旧路径 `/home/ceasar/router-vpn` 保留为符号链接）
 - 运行二进制：`/opt/router-vpn/router-vpn`
 - 状态文件：`/var/lib/router-vpn/state.json`（含管理员密码、用户密码和密钥，权限 0600）
+- 流量账本：`/var/lib/router-vpn/usage.json`（按用户和计费周期持久累计，权限 0600，不在仓库中）
+- 带宽限速脚本：`/opt/router-vpn/bandwidth.sh`（面板按在线受限用户生成并执行 `tc` 规则；临时设备清单 `/run/router-vpn-bandwidth.devs`）
 - OpenVPN 配置：`/etc/router-vpn/openvpn/`
 - WireGuard 配置：`/etc/wireguard/wg0.conf`
 - L2TP/IPsec 配置：`/etc/ipsec.conf`、`/etc/ipsec.secrets`、`/etc/xl2tpd/xl2tpd.conf`、`/etc/ppp/options.xl2tpd`、`/etc/ppp/chap-secrets`
@@ -66,9 +69,9 @@ systemd 单元：
 - 概览：顶部运行状态与快捷操作（管理服务/历史趋势/日志/设置/重启全部 VPN）、问题横幅、资源趋势（CPU/RAM/Swap/存储）、接口吞吐、TCP/UDP 连接、主机/面板摘要、接口表、在线会话、最近事件
 - 问题横幅：每个页面顶部显示 `/api/problems` 汇总的待关注项（协议服务停止/异常、WAN 缺失或离线、NAT 转发规则缺失、存储/内存阈值、同一用户重复 L2TP 会话、地址池将满），带跳转入口，全部正常时隐藏
 - 历史趋势弹窗：`/api/system/history?range=5m|30m|1h|6h|24h`，展示 CPU、内存/Swap、网络吞吐、TCP/UDP 连接、存储、系统负载、面板内存 7 张图；2 秒原始序列保留 1 小时，1 分钟平均序列保留 24 小时（内存内，进程重启后重新开始）
-- 用户：搜索/筛选、新增、停用、重置密码、重新生成 WG 密钥、删除、配置下载；停用、删除或改密会立即断开该用户的活动 L2TP 会话和 OpenVPN 会话
+- 用户：搜索/筛选、新增、停用、重置密码、重新生成 WG 密钥、删除、配置下载；停用、删除或改密会立即断开该用户的活动 L2TP 会话和 OpenVPN 会话。用户详情新增“流量与计费”：显示当前周期起止、双向累计/配额进度、预付费余额，可设置自然月/自定义周期（起止日期）、每周期配额、上/下行限速、流量单价，并支持管理员手工充值。
 - 服务：OpenVPN / L2TP/IPsec / WireGuard 的启停、重启与故障提示
-- 连接：在线隧道协议筛选、接口与流量（实时流量每 2 秒刷新，附累计流量）；L2TP 会话和 OpenVPN 会话都可手动断开（L2TP 断开 ppp 接口；OpenVPN 通过 `/var/run/router-vpn-openvpn.sock` 管理接口 `client-kill`，路由器随后会自动重拨）
+- 连接：在线隧道协议筛选，每行显示实时速率（`rx_rate`/`tx_rate`）、**本次连接累计**（`bytes_rx`/`bytes_tx`，重连归零）和**账号本期累计**（`period_rx_bytes`/`period_tx_bytes`，来自持久账本，重连不清零），有配额时显示本期累计/配额；L2TP 会话和 OpenVPN 会话都可手动断开（L2TP 断开 ppp 接口；OpenVPN 通过 `/var/run/router-vpn-openvpn.sock` 管理接口 `client-kill`，路由器随后会自动重拨）
 - 日志：按级别和关键词筛选事件，包含客户端上下线记录（OpenVPN/L2TP/WireGuard 上线、下线及自动断开重复 OpenVPN 会话）；事件同时写入服务端 journal（`journalctl -u router-vpn`，`event[info]: ...`），并持久化到 `/var/lib/router-vpn/events.json`（0600，最多保留 200 条，面板重启后仍在）。面板启动时已连接的会话也会补记一条上线记录。
 - 设置：公网访问地址、DNS、L2TP PSK、WireGuard 公钥、CA（支持一键复制 PEM 或下载文件）、管理员密码和路由器接入指南
 
@@ -76,7 +79,7 @@ systemd 单元：
 
 在线会话的采集方式：OpenVPN 读取状态文件并兼容 status-version 1/2/3（新生成的 `server.conf` 写入 `status ... 2` 与 `status-version 3`，需 OpenVPN 重启后生效，状态文件每 2 秒刷新一次，匹配面板实时流量刷新节拍；v1 只有用户名、来源地址和流量，没有虚拟 IP；v2/v3 的 `HEADER`/`CLIENT_LIST` 前缀行会按表头列名解析，并支持制表符和逗号两种分隔）；WireGuard 取 `wg show wg0 dump` 中 180 秒内握手的对端；L2TP 取 `ip -4 -o addr show` 的 `ppp*` 接口，隧道 IP 用对端分配的地址，来源地址来自 `ip l2tp show session/tunnel`（面板以 root 运行时可取到，否则显示 —）。
 
-后台会话监控（`session_watch.go`，每 2 秒）做三件事：① 对比前后两次在线会话，向事件日志和服务端 journal 写入「客户端上线/下线」记录（含用户名、隧道 IP、来源地址或接口名）；面板启动时已在线会话会立即补记上线，L2TP 会话键包含建立时间（`Since`），同一 `ppp` 接口重拨也会记录上下线；② 用上次采样的字节计数差计算每会话实时速率（`/api/sessions` 的 `rx_rate`/`tx_rate`，字节/秒）；计数器未刷新时沿用上次速率最多 6 秒避免 0 B/s 闪烁，空闲超时后归零并在下次突发流量时重新起算；采样间隔小于 0.5 秒时沿用上次速率，避免抖动；③ 同一用户名出现多个 OpenVPN 会话时，通过管理接口 `client-kill` 断开较旧的会话，日志记为「自动断开重复会话」，面板恢复为单一 OpenVPN 会话（不同用户名不受影响）。
+后台会话监控（`session_watch.go`，每 2 秒）做三件事：① 对比前后两次在线会话，向事件日志和服务端 journal 写入「客户端上线/下线」记录（含用户名、隧道 IP、来源地址或接口名）；面板启动时已在线会话会立即补记上线，L2TP 会话键包含建立时间（`Since`），同一 `ppp` 接口重拨也会记录上下线；② 用上次采样的字节计数差计算每会话实时速率（`/api/sessions` 的 `rx_rate`/`tx_rate`，字节/秒）；计数器未刷新时沿用上次速率最多 6 秒避免 0 B/s 闪烁，空闲超时后归零并在下次突发流量时重新起算；采样间隔小于 0.5 秒时沿用上次速率，避免抖动；③ 同一用户名出现多个 OpenVPN 会话时，通过管理接口 `client-kill` 断开较旧的会话，日志记为「自动断开重复会话」，面板恢复为单一 OpenVPN 会话（不同用户名不受影响）。同一轮监控还会把各协议字节计数增量写入持久流量账本、执行配额/余额结算与自动停用/恢复，并在受限用户的在线接口或限速配置变化时重新下发 `tc` 规则。
 
 首页信息架构参考并整合了 W-UI 的概览优点（资源卡 + 迷你趋势、跨接口吞吐与累计/峰值、TCP/UDP 连接曲线、主机/面板摘要、接口表），保留 RouterVPN 的浅色蓝色运维风格。详细调研与取舍见 `docs/w-ui-research/RESEARCH.md`。
 
@@ -84,10 +87,20 @@ systemd 单元：
 
 V2 设置保存说明：
 
-- 公网地址或 DNS 变更会写入 state（schema 3）并重写 OpenVPN/L2TP/WireGuard 配置。
+- 公网地址或 DNS 变更会写入 state（schema 4）并重写 OpenVPN/L2TP/WireGuard 配置。
 - DNS 变更会重启运行中的 OpenVPN；公网地址变更会重启运行中的 L2TP/IPsec，现有客户端需要重连。
 - 公网地址变更不会自动重新签发 OpenVPN 服务端证书。
 - 即使设置值未变化，保存也会重写受管配置文件（幂等），用于修复上次写入部分失败后的配置漂移。
+
+流量累计与计费说明（schema 4，实施记录见 `docs/billing-implementation.md`）：
+
+- 在线连接页的“本次连接”累计来自协议计数器，重连会归零；“本期累计”写入 `/var/lib/router-vpn/usage.json`（0600），按账号和计费周期持久保存，重连/重拨/面板重启不清零。历史累计可从 `GET /api/usage` 读取。
+- 周期支持自然月（默认按 `Asia/Shanghai`，可用 `ROUTER_VPN_BILLING_TZ` 覆盖）和自定义天数（起始日 + 每 N 天滚动）。流量按双向 `rx + tx` 计；界面/单价的 1 GB 按 `1024³` 字节（GiB）计算。
+- 每用户可设置每周期流量配额、上行/下行 kbit/s 限速、流量单价（元/GB）。配额达到 80% 写警告事件、达到 100% 自动停用账号（断开现有 OpenVPN/L2TP 会话并拒绝后续认证）；新周期自动恢复因配额停用的用户。余额只对设置了单价、且产生费用的账号扣减，余额不足自动停用；管理员在用户详情手工充值后恢复。
+- 已有用户升级后新字段为空/0，默认不限量、不限速、不按金额扣费；`state.json` 中 `schema` 升为 4。
+- 带宽限制由面板生成 `/opt/router-vpn/bandwidth.sh` 并执行 `tc`：下行用 HTB 按目的隧道 IP 分类，上行用 ingress police 按源隧道 IP 限速；仅对当前在线受限会话生效，重新连接后下一轮 2 秒监控自动重新下发。依赖系统安装 `tc`（iproute2），按单条活动隧道生效，不跨协议聚合限速。
+- 账本每 2 秒从协议计数器增量结算；会话最后不足 2 秒的流量可能未计入。面板重启后游标保留在 `usage.json` 中，若文件被删除/损坏则从当前计数重新建立基线（已累计历史会丢失）。`events.json` 保留计费设置修改、充值、配额/余额告警和自动停用/恢复记录。
+- 暂未实现在线支付、发票、自动套餐续费和复杂月度日历（如“每月第几个工作日”）；当前由管理员手工充值/调整余额。
 
 用户地址分配说明：
 
@@ -122,7 +135,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dis
 ```
 
 测试覆盖 OpenVPN 状态文件（status-version 1/2/3，含 v2/v3 的 `HEADER,CLIENT_LIST` 真实前缀格式）解析、L2TP 会话地址与远端
-地址、设置与主机名校验、状态迁移、配置生成、安全响应头（CSP/Permissions-Policy/HSTS）与登录 Cookie、登录限流与锁定、地址池回收复用。
+地址、设置与主机名校验、状态迁移、配置生成、安全响应头（CSP/Permissions-Policy/HSTS）与登录 Cookie、登录限流与锁定、地址池回收复用、计费周期/流量成本/持久账本/配额与余额自动停用恢复/充值，以及带宽规则和 `tc` 脚本生成。
 
 本地预览（不写系统目录，以当前用户运行 `dist/router-vpn`，用 `dev/` 下的假数据）：
 

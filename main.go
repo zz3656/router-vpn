@@ -65,6 +65,21 @@ type User struct {
 	WGAddress      string `json:"wg_address"`
 	L2TPAddress    string `json:"l2tp_address"`
 	CreatedAt      string `json:"created_at"`
+
+	// Billing / traffic policy. Zero values keep existing users unlimited:
+	// quota 0 = no cycle cap, upload/download 0 = no rate cap, price 0 = no
+	// prepaid monetary billing. BalanceCents is maintained by admin recharge
+	// and usage cost settlement; DisabledReason distinguishes automatic
+	// billing suspension from a manual admin disable.
+	QuotaBytes      int64  `json:"quota_bytes,omitempty"`
+	CycleMode       string `json:"cycle_mode,omitempty"` // "month" (default) or "custom"
+	CycleDays       int    `json:"cycle_days,omitempty"`
+	CycleAnchor     string `json:"cycle_anchor,omitempty"` // YYYY-MM-DD local date
+	UploadKbps      int    `json:"upload_kbps,omitempty"`
+	DownloadKbps    int    `json:"download_kbps,omitempty"`
+	PricePerGBCents int64  `json:"price_per_gb_cents,omitempty"`
+	BalanceCents    int64  `json:"balance_cents,omitempty"`
+	DisabledReason  string `json:"disabled_reason,omitempty"` // "quota" or "balance"
 }
 
 type State struct {
@@ -93,6 +108,11 @@ type App struct {
 
 	rates     *sessionRateCache
 	ratesOnce sync.Once
+
+	usage          *UsageManager
+	bandwidthMu    sync.Mutex
+	bandwidthSig   string
+	skipApplyFiles bool // tests only: avoid writing system VPN configs
 }
 
 func main() {
@@ -142,6 +162,7 @@ func serve() {
 			log.Printf("sync NAT script warning: %v", err)
 		}
 	}
+	a.usage = loadUsageManager(usagePath)
 	a.system = newSystemSampler()
 	go a.system.run()
 	go a.runL2TPReaper()
@@ -162,6 +183,7 @@ func serve() {
 	mux.HandleFunc("/api/settings", a.withSession(a.handleSettings))
 	mux.HandleFunc("/api/users", a.withSession(a.handleUsers))
 	mux.HandleFunc("/api/users/", a.withSession(a.handleUserSub))
+	mux.HandleFunc("/api/usage", a.withSession(a.handleUsage))
 	mux.HandleFunc("/api/services/", a.withSession(a.handleServices))
 	mux.HandleFunc("/api/ca", a.withSession(a.handleCA))
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
@@ -466,24 +488,40 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			return
 		case http.MethodPatch:
 			var req struct {
-				Enabled  *bool   `json:"enabled"`
-				Password *string `json:"password"`
+				Enabled         *bool   `json:"enabled"`
+				Password        *string `json:"password"`
+				QuotaBytes      *int64  `json:"quota_bytes"`
+				CycleMode       *string `json:"cycle_mode"`
+				CycleDays       *int    `json:"cycle_days"`
+				CycleAnchor     *string `json:"cycle_anchor"`
+				UploadKbps      *int    `json:"upload_kbps"`
+				DownloadKbps    *int    `json:"download_kbps"`
+				PricePerGBCents *int64  `json:"price_per_gb_cents"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 				return
 			}
-			if req.Enabled == nil && req.Password == nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled 或 password"})
+			if req.Enabled == nil && req.Password == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
+				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password 或计费字段"})
 				return
 			}
 			if req.Password != nil && !validPassword(*req.Password) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
 				return
 			}
-			user, err := a.updateUser(name, req.Password, req.Enabled)
+			user, err := a.updateUser(name, userUpdate{
+				Enabled: req.Enabled, Password: req.Password,
+				QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
+				UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
+			})
 			if err != nil {
-				writeJSON(w, userErrorStatus(err), map[string]string{"error": err.Error()})
+				status := userErrorStatus(err)
+				if strings.Contains(err.Error(), "格式") || strings.Contains(err.Error(), "需要") || strings.Contains(err.Error(), "只能") || strings.Contains(err.Error(), "必须") || strings.Contains(err.Error(), "不能") {
+					status = http.StatusBadRequest
+				}
+				writeJSON(w, status, map[string]string{"error": err.Error()})
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
@@ -495,6 +533,27 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) != 2 {
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && parts[1] == "recharge" {
+		var req struct {
+			AmountCents int64  `json:"amount_cents"`
+			Note        string `json:"note"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			return
+		}
+		user, err := a.rechargeUser(name, req.AmountCents, req.Note)
+		if err != nil {
+			status := userErrorStatus(err)
+			if strings.Contains(err.Error(), "金额") || strings.Contains(err.Error(), "余额") || strings.Contains(err.Error(), "备注") {
+				status = http.StatusBadRequest
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
 		return
 	}
 	if r.Method == http.MethodPost && parts[1] == "reset-wireguard" {
@@ -681,7 +740,19 @@ func (a *App) removeUser(username string) error {
 	return nil
 }
 
-func (a *App) updateUser(username string, password *string, enabled *bool) (User, error) {
+type userUpdate struct {
+	Enabled         *bool
+	Password        *string
+	QuotaBytes      *int64
+	CycleMode       *string
+	CycleDays       *int
+	CycleAnchor     *string
+	UploadKbps      *int
+	DownloadKbps    *int
+	PricePerGBCents *int64
+}
+
+func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	idx := -1
@@ -698,14 +769,124 @@ func (a *App) updateUser(username string, password *string, enabled *bool) (User
 	u := &a.State.Users[idx]
 	changed := false
 	pwChanged := false
-	if password != nil && *password != u.Password {
-		u.Password = *password
+	billingChanged := false
+	if patch.Password != nil && *patch.Password != u.Password {
+		u.Password = *patch.Password
 		changed = true
 		pwChanged = true
 	}
-	if enabled != nil && *enabled != u.Enabled {
-		u.Enabled = *enabled
-		changed = true
+	if patch.Enabled != nil {
+		if *patch.Enabled {
+			if !u.Enabled || u.DisabledReason != "" {
+				u.Enabled = true
+				u.DisabledReason = ""
+				changed = true
+			}
+		} else if u.Enabled || u.DisabledReason != "" {
+			u.Enabled = false
+			u.DisabledReason = ""
+			changed = true
+		}
+	}
+	if patch.QuotaBytes != nil {
+		if *patch.QuotaBytes < 0 || *patch.QuotaBytes > maxQuotaBytes {
+			a.State = snap
+			return User{}, errors.New("流量配额格式错误：需要 0 到 1024 TB 之间的字节数")
+		}
+		if u.QuotaBytes != *patch.QuotaBytes {
+			u.QuotaBytes = *patch.QuotaBytes
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.CycleMode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*patch.CycleMode))
+		if mode == "" {
+			mode = "month"
+		}
+		if mode != "month" && mode != "custom" {
+			a.State = snap
+			return User{}, errors.New("周期模式格式错误：只能是 month 或 custom")
+		}
+		if u.CycleMode != mode {
+			u.CycleMode = mode
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.CycleDays != nil {
+		if *patch.CycleDays < 0 || *patch.CycleDays > 366 {
+			a.State = snap
+			return User{}, errors.New("自定义周期天数格式错误：需要 1 到 366")
+		}
+		if u.CycleDays != *patch.CycleDays {
+			u.CycleDays = *patch.CycleDays
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.CycleAnchor != nil {
+		anchor := strings.TrimSpace(*patch.CycleAnchor)
+		if anchor != "" && !validCycleDate(anchor) {
+			a.State = snap
+			return User{}, errors.New("周期起始日期格式错误：需要 YYYY-MM-DD")
+		}
+		if u.CycleAnchor != anchor {
+			u.CycleAnchor = anchor
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.UploadKbps != nil {
+		if *patch.UploadKbps < 0 || *patch.UploadKbps > maxBandwidthKbps {
+			a.State = snap
+			return User{}, errors.New("上行带宽限制格式错误：需要 0 到 10000000 kbit/s")
+		}
+		if u.UploadKbps != *patch.UploadKbps {
+			u.UploadKbps = *patch.UploadKbps
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.DownloadKbps != nil {
+		if *patch.DownloadKbps < 0 || *patch.DownloadKbps > maxBandwidthKbps {
+			a.State = snap
+			return User{}, errors.New("下行带宽限制格式错误：需要 0 到 10000000 kbit/s")
+		}
+		if u.DownloadKbps != *patch.DownloadKbps {
+			u.DownloadKbps = *patch.DownloadKbps
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.PricePerGBCents != nil {
+		if *patch.PricePerGBCents < 0 || *patch.PricePerGBCents > maxPricePerGBCents {
+			a.State = snap
+			return User{}, errors.New("流量单价格式错误：需要 0 到 10000000 元/GB")
+		}
+		if u.PricePerGBCents != *patch.PricePerGBCents {
+			u.PricePerGBCents = *patch.PricePerGBCents
+			changed = true
+			billingChanged = true
+		}
+	}
+	if patch.CycleMode != nil || patch.CycleDays != nil || patch.CycleAnchor != nil {
+		mode := normalizeCycleMode(u.CycleMode)
+		if mode == "custom" {
+			if u.CycleDays < 1 || u.CycleDays > 366 {
+				a.State = snap
+				return User{}, errors.New("自定义周期必须设置 1 到 366 天")
+			}
+			if strings.TrimSpace(u.CycleAnchor) == "" {
+				u.CycleAnchor = billingToday()
+				billingChanged = true
+			}
+		}
+		if u.CycleMode != mode {
+			u.CycleMode = mode
+			billingChanged = true
+			changed = true
+		}
 	}
 	if !changed {
 		return *u, nil
@@ -719,7 +900,7 @@ func (a *App) updateUser(username string, password *string, enabled *bool) (User
 		_ = a.saveLocked()
 		return User{}, err
 	}
-	if pwChanged || (enabled != nil && !*enabled) {
+	if pwChanged || (patch.Enabled != nil && !*patch.Enabled) {
 		if err := terminateOpenVPNSessionsForUser(username); err == nil {
 			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username))
 		}
@@ -729,10 +910,14 @@ func (a *App) updateUser(username string, password *string, enabled *bool) (User
 			}
 		}
 	}
-	if enabled != nil {
-		a.appendEventLocked("info", fmt.Sprintf("用户 %s %s", username, map[bool]string{true: "启用", false: "停用"}[*enabled]))
+	if billingChanged {
+		a.appendEventLocked("info", fmt.Sprintf("更新用户 %s 计费设置：配额=%d bytes，周期=%s，上行=%d kbit/s，下行=%d kbit/s，单价=%d 分/GB",
+			username, u.QuotaBytes, normalizeCycleMode(u.CycleMode), u.UploadKbps, u.DownloadKbps, u.PricePerGBCents))
 	}
-	if password != nil {
+	if patch.Enabled != nil {
+		a.appendEventLocked("info", fmt.Sprintf("用户 %s %s", username, map[bool]string{true: "启用", false: "停用"}[*patch.Enabled]))
+	}
+	if patch.Password != nil {
 		a.appendEventLocked("info", "重置用户密码："+username)
 	}
 	return *u, nil
@@ -789,6 +974,9 @@ func userErrorStatus(err error) int {
 }
 
 func (a *App) applyUserFilesLocked() error {
+	if a.skipApplyFiles {
+		return nil
+	}
 	if err := writeL2TPConfigs(a.State); err != nil {
 		return err
 	}

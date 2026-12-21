@@ -1,0 +1,245 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestBillingPeriodNaturalMonth(t *testing.T) {
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, loc)
+	key, start, end := billingPeriod(User{Username: "a"}, now)
+	if key != "month:2026-12" {
+		t.Fatalf("key = %q", key)
+	}
+	if !start.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) {
+		t.Fatalf("period = [%v, %v)", start, end)
+	}
+}
+
+func TestBillingPeriodCustomDays(t *testing.T) {
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	u := User{Username: "b", CycleMode: "custom", CycleDays: 7, CycleAnchor: "2026-12-10"}
+	now := time.Date(2026, 12, 22, 9, 30, 0, 0, loc)
+	key, start, end := billingPeriod(u, now)
+	if key != "custom:2026-12-17" {
+		t.Fatalf("key = %q", key)
+	}
+	if !start.Equal(time.Date(2026, 12, 17, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2026, 12, 24, 0, 0, 0, 0, loc)) {
+		t.Fatalf("period = [%v, %v)", start, end)
+	}
+	// Next boundary rolls to a new bucket.
+	key2, _, _ := billingPeriod(u, time.Date(2026, 12, 24, 0, 0, 0, 0, loc))
+	if key2 != "custom:2026-12-24" {
+		t.Fatalf("next key = %q", key2)
+	}
+}
+
+func TestUsageCostCents(t *testing.T) {
+	if got := usageCostCents(0, 100); got != 0 {
+		t.Fatalf("zero usage = %d", got)
+	}
+	if got := usageCostCents(bytesPerGiB, 100); got != 100 {
+		t.Fatalf("1 GiB = %d", got)
+	}
+	if got := usageCostCents(bytesPerGiB/2, 100); got != 50 {
+		t.Fatalf("0.5 GiB = %d", got)
+	}
+	if got := usageCostCents(1, 100); got != 1 {
+		t.Fatalf("1 byte should round up to 1 cent = %d", got)
+	}
+	if got := usageCostCents(bytesPerGiB*2+bytesPerGiB/4, 101); got != 228 {
+		t.Fatalf("2.25 GiB * 101 = %d, want 228", got)
+	}
+}
+
+func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+
+	a := &App{State: State{
+		Schema: 4, PublicHost: "vpn.example.com",
+		Users: []User{{
+			Username: "alice", Password: "pass1234", Enabled: true,
+			QuotaBytes: 1 << 40, PricePerGBCents: 100, BalanceCents: 1000,
+		}},
+	}}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	now := time.Now()
+	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+
+	// First sight only establishes the cursor baseline.
+	a.settleUsage([]VPNSession{sess}, now)
+	snap := a.usage.snapshot(a.State.Users[0], now)
+	if snap.TotalBytes != 0 {
+		t.Fatalf("baseline counted %d bytes", snap.TotalBytes)
+	}
+
+	// Growth is added once; identical counters on the next tick must not double count.
+	sess.BytesRx, sess.BytesTx = 700, 500
+	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	a.settleUsage([]VPNSession{sess}, now.Add(4*time.Second))
+	user := a.State.Users[0]
+	snap = a.usage.snapshot(user, now.Add(4*time.Second))
+	if snap.RxBytes != 700 || snap.TxBytes != 500 || snap.TotalBytes != 1200 {
+		t.Fatalf("usage = %+v", snap)
+	}
+	if snap.CostCents != 1 {
+		t.Fatalf("cost = %d, want 1", snap.CostCents)
+	}
+	if user.BalanceCents != 999 {
+		t.Fatalf("balance = %d, want 999", user.BalanceCents)
+	}
+
+	// A reconnect/counter reset rebaselines rather than counting negative traffic.
+	sess2 := sess
+	sess2.Since = "2026-12-22 10:05:00"
+	sess2.BytesRx, sess2.BytesTx = 50, 25
+	a.settleUsage([]VPNSession{sess2}, now.Add(6*time.Second))
+	snap = a.usage.snapshot(a.State.Users[0], now.Add(6*time.Second))
+	if snap.TotalBytes != 1200 {
+		t.Fatalf("reset changed total to %d", snap.TotalBytes)
+	}
+
+	// Reloading the ledger from disk keeps the durable period counters.
+	reloaded := loadUsageManager(filepath.Join(tmp, "usage.json"))
+	if s2 := reloaded.snapshot(a.State.Users[0], now.Add(6*time.Second)); s2.TotalBytes != 1200 {
+		t.Fatalf("reloaded total = %d", s2.TotalBytes)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "usage.json")); err != nil {
+		t.Fatalf("usage.json missing: %v", err)
+	}
+}
+
+func TestSettleUsageTracksWireGuardRoamingEndpoint(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	a := &App{State: State{Schema: 4, Users: []User{{Username: "bob", Enabled: true, QuotaBytes: 1 << 40}}}}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	now := time.Now()
+	s1 := VPNSession{Protocol: "wireguard", Username: "bob", TunnelIP: "10.66.0.2", Remote: "1.1.1.1:1111", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	a.settleUsage([]VPNSession{s1}, now)
+	s2 := s1
+	s2.Remote = "2.2.2.2:2222"
+	s2.BytesRx, s2.BytesTx = 300, 200
+	a.settleUsage([]VPNSession{s2}, now.Add(2*time.Second))
+	s2.BytesRx, s2.BytesTx = 600, 400
+	a.settleUsage([]VPNSession{s2}, now.Add(4*time.Second))
+	snap := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second))
+	if snap.RxBytes != 600 || snap.TxBytes != 400 {
+		t.Fatalf("roaming usage = %+v", snap)
+	}
+}
+
+func TestRechargeUserAndValidation(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	a := &App{State: State{Schema: 4, Users: []User{{Username: "carol", Enabled: true, BalanceCents: 100}}}}
+	u, err := a.rechargeUser("carol", 500, "测试充值")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.BalanceCents != 600 {
+		t.Fatalf("balance = %d", u.BalanceCents)
+	}
+	if _, err := a.rechargeUser("carol", 0, ""); err == nil {
+		t.Error("zero recharge should fail")
+	}
+	if _, err := a.rechargeUser("carol", -700, "扣减"); err == nil {
+		t.Error("overdraft should fail")
+	}
+	if _, err := a.rechargeUser("carol", -100, ""); err == nil {
+		t.Error("negative adjustment without note should fail")
+	}
+	if _, err := a.rechargeUser("carol", -100, "调整"); err != nil {
+		t.Fatalf("negative adjustment: %v", err)
+	}
+	if a.State.Users[0].BalanceCents != 500 {
+		t.Fatalf("balance after adjustment = %d", a.State.Users[0].BalanceCents)
+	}
+}
+
+func TestQuotaAutoDisableAndNextPeriodReenable(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	a := &App{State: State{Schema: 4, Users: []User{{Username: "dave", Password: "pass1234", Enabled: true, QuotaBytes: 1000}}}, skipApplyFiles: true}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
+	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "dave", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	a.settleUsage([]VPNSession{sess}, t0)
+	sess.BytesRx, sess.BytesTx = 600, 500
+	a.settleUsage([]VPNSession{sess}, t0.Add(2*time.Second))
+	u := a.State.Users[0]
+	if u.Enabled || u.DisabledReason != "quota" {
+		t.Fatalf("user = enabled:%v reason:%q, want quota suspension", u.Enabled, u.DisabledReason)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state not saved: %v", err)
+	}
+	// Next calendar month: zero usage in the new bucket should auto-restore.
+	t1 := time.Date(2027, 1, 1, 0, 0, 0, 0, loc)
+	a.settleUsage(nil, t1)
+	u = a.State.Users[0]
+	if !u.Enabled || u.DisabledReason != "" {
+		t.Fatalf("user = enabled:%v reason:%q, want auto-restored", u.Enabled, u.DisabledReason)
+	}
+}
+
+func TestBalanceAutoDisableAndRecharge(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	a := &App{State: State{Schema: 4, Users: []User{{Username: "erin", Password: "pass1234", Enabled: true, PricePerGBCents: 200, BalanceCents: 1}}}, skipApplyFiles: true}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	now := time.Now()
+	sess := VPNSession{Protocol: "openvpn", ClientID: "c2", Username: "erin", TunnelIP: "10.8.0.3", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	a.settleUsage([]VPNSession{sess}, now)
+	sess.BytesRx, sess.BytesTx = bytesPerGiB, bytesPerGiB // 2 GiB => 400 cents
+	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	u := a.State.Users[0]
+	if u.Enabled || u.DisabledReason != "balance" {
+		t.Fatalf("user = enabled:%v reason:%q balance:%d, want balance suspension", u.Enabled, u.DisabledReason, u.BalanceCents)
+	}
+	if u.BalanceCents >= 0 {
+		t.Fatalf("balance = %d, want negative after usage", u.BalanceCents)
+	}
+	u, err := a.rechargeUser("erin", 500, "补缴")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !u.Enabled || u.DisabledReason != "" || u.BalanceCents <= 0 {
+		t.Fatalf("after recharge user = %+v", u)
+	}
+}
+
+func TestBillingValidationHelpers(t *testing.T) {
+	if normalizeCycleMode("") != "month" || normalizeCycleMode("CUSTOM") != "custom" || normalizeCycleMode("bad") != "month" {
+		t.Error("unexpected normalizeCycleMode result")
+	}
+	if !validCycleDate("2026-12-22") || validCycleDate("2026-12-32") || validCycleDate("2026/12/22") {
+		t.Error("unexpected validCycleDate result")
+	}
+}

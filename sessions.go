@@ -30,6 +30,15 @@ type VPNSession struct {
 	TxRate        float64 `json:"tx_rate"`
 	Online        bool    `json:"online"`
 	LastHandshake int64   `json:"last_handshake,omitempty"`
+
+	// Per-account billing-period cumulative counters, enriched by the API
+	// from the durable usage ledger. BytesRx/BytesTx above remain the
+	// counters for this individual connection/session.
+	PeriodRxBytes    int64  `json:"period_rx_bytes,omitempty"`
+	PeriodTxBytes    int64  `json:"period_tx_bytes,omitempty"`
+	PeriodTotalBytes int64  `json:"period_total_bytes,omitempty"`
+	QuotaBytes       int64  `json:"quota_bytes,omitempty"`
+	PeriodKey        string `json:"period_key,omitempty"`
 }
 
 func serviceHealth(units ...string) (active, enabled, failed bool) {
@@ -89,6 +98,7 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if sessions == nil {
 		sessions = []VPNSession{}
 	}
+	a.enrichSessionUsage(sessions, time.Now())
 	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
 }
 

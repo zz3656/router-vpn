@@ -1,7 +1,7 @@
 # RouterVPN 流量计量与计费系统调研报告
 
 日期：2026-12-22
-状态：**调研/设计阶段，尚未实施代码变更，等待确认后再执行**
+状态：已按确认方案实施（见 `docs/billing-implementation.md` 与 `docs/vps-deployment.md`）；本报告保留调研与取舍记录。
 
 ## 1. 需求澄清
 

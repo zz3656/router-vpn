@@ -267,6 +267,9 @@ func (a *App) runSessionWatcher() {
 	killed := make(map[string]time.Time)
 	for range ticker.C {
 		sessions := a.collectSessions()
+		now := time.Now()
+		a.settleUsage(sessions, now)
+		a.syncBandwidth(sessions)
 		cur := make(map[string]VPNSession, len(sessions))
 		for _, s := range sessions {
 			if s.Online {
