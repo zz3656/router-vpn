@@ -80,20 +80,39 @@ type User struct {
 	PricePerGBCents int64  `json:"price_per_gb_cents,omitempty"`
 	BalanceCents    int64  `json:"balance_cents,omitempty"`
 	DisabledReason  string `json:"disabled_reason,omitempty"` // "quota" or "balance"
+	BillingRuleID   string `json:"billing_rule_id,omitempty"`
+}
+
+// BillingRule is a named reusable policy assigned to users when they are
+// created or explicitly switched to it. Applying a rule copies its fields
+// into the user; editing a rule later re-syncs all users still referencing it.
+type BillingRule struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Description     string `json:"description,omitempty"`
+	QuotaBytes      int64  `json:"quota_bytes,omitempty"`
+	CycleMode       string `json:"cycle_mode,omitempty"` // "month" or "custom"
+	CycleDays       int    `json:"cycle_days,omitempty"`
+	UploadKbps      int    `json:"upload_kbps,omitempty"`
+	DownloadKbps    int    `json:"download_kbps,omitempty"`
+	PricePerGBCents int64  `json:"price_per_gb_cents,omitempty"`
+	CreatedAt       string `json:"created_at,omitempty"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
 }
 
 type State struct {
-	Schema             int      `json:"schema"`
-	AdminUser          string   `json:"admin_user"`
-	AdminPassword      string   `json:"admin_password"`
-	PublicHost         string   `json:"public_host"`
-	DNS                []string `json:"dns"`
-	L2TPPSK            string   `json:"l2tp_psk"`
-	WGServerPrivateKey string   `json:"wg_server_private_key"`
-	WGServerPublicKey  string   `json:"wg_server_public_key"`
-	WGNextIP           int      `json:"wg_next_ip"`
-	L2TPNextIP         int      `json:"l2tp_next_ip"`
-	Users              []User   `json:"users"`
+	Schema             int           `json:"schema"`
+	AdminUser          string        `json:"admin_user"`
+	AdminPassword      string        `json:"admin_password"`
+	PublicHost         string        `json:"public_host"`
+	DNS                []string      `json:"dns"`
+	L2TPPSK            string        `json:"l2tp_psk"`
+	WGServerPrivateKey string        `json:"wg_server_private_key"`
+	WGServerPublicKey  string        `json:"wg_server_public_key"`
+	WGNextIP           int           `json:"wg_next_ip"`
+	L2TPNextIP         int           `json:"l2tp_next_ip"`
+	Users              []User        `json:"users"`
+	BillingRules       []BillingRule `json:"billing_rules,omitempty"`
 }
 
 type App struct {
@@ -184,6 +203,8 @@ func serve() {
 	mux.HandleFunc("/api/users", a.withSession(a.handleUsers))
 	mux.HandleFunc("/api/users/", a.withSession(a.handleUserSub))
 	mux.HandleFunc("/api/usage", a.withSession(a.handleUsage))
+	mux.HandleFunc("/api/billing/rules", a.withSession(a.handleBillingRules))
+	mux.HandleFunc("/api/billing/rules/", a.withSession(a.handleBillingRules))
 	mux.HandleFunc("/api/services/", a.withSession(a.handleServices))
 	mux.HandleFunc("/api/ca", a.withSession(a.handleCA))
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
@@ -442,8 +463,9 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
 		var req struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
+			Username      string `json:"username"`
+			Password      string `json:"password"`
+			BillingRuleID string `json:"billing_rule_id"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -458,9 +480,13 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
 			return
 		}
-		user, err := a.addUser(req.Username, req.Password)
+		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID)
 		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			status := http.StatusConflict
+			if strings.Contains(err.Error(), "规则") {
+				status = http.StatusBadRequest
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
@@ -497,13 +523,14 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				UploadKbps      *int    `json:"upload_kbps"`
 				DownloadKbps    *int    `json:"download_kbps"`
 				PricePerGBCents *int64  `json:"price_per_gb_cents"`
+				BillingRuleID   *string `json:"billing_rule_id"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 				return
 			}
 			if req.Enabled == nil && req.Password == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
-				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil {
+				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password 或计费字段"})
 				return
 			}
@@ -515,6 +542,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				Enabled: req.Enabled, Password: req.Password,
 				QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
 				UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
+				BillingRuleID: req.BillingRuleID,
 			})
 			if err != nil {
 				status := userErrorStatus(err)
@@ -606,7 +634,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) addUser(username, password string) (User, error) {
+func (a *App) addUser(username, password, billingRuleID string) (User, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, u := range a.State.Users {
@@ -645,6 +673,15 @@ func (a *App) addUser(username, password string) (User, error) {
 		L2TPAddress:    l2tpAddress,
 		CreatedAt:      time.Now().Format(time.RFC3339),
 	}
+	ruleName := ""
+	if rid := strings.TrimSpace(billingRuleID); rid != "" {
+		rule := findBillingRule(a.State.BillingRules, rid)
+		if rule == nil {
+			return User{}, errors.New("计费规则不存在")
+		}
+		applyBillingRuleToUser(&user, *rule, true)
+		ruleName = rule.Name
+	}
 	snap := a.snapshotLocked()
 	if host := hostOctet(wgAddress, "10.66.0"); host+1 > a.State.WGNextIP {
 		a.State.WGNextIP = host + 1
@@ -662,7 +699,11 @@ func (a *App) addUser(username, password string) (User, error) {
 		_ = a.saveLocked()
 		return User{}, err
 	}
-	a.appendEventLocked("info", "创建用户："+username)
+	event := "创建用户：" + username
+	if ruleName != "" {
+		event += "（套用规则：" + ruleName + "）"
+	}
+	a.appendEventLocked("info", event)
 	return user, nil
 }
 
@@ -672,6 +713,7 @@ func (a *App) snapshotLocked() State {
 	snap := a.State
 	snap.Users = append([]User(nil), a.State.Users...)
 	snap.DNS = append([]string(nil), a.State.DNS...)
+	snap.BillingRules = append([]BillingRule(nil), a.State.BillingRules...)
 	return snap
 }
 
@@ -750,6 +792,7 @@ type userUpdate struct {
 	UploadKbps      *int
 	DownloadKbps    *int
 	PricePerGBCents *int64
+	BillingRuleID   *string
 }
 
 func (a *App) updateUser(username string, patch userUpdate) (User, error) {
@@ -870,6 +913,35 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 			billingChanged = true
 		}
 	}
+	if patch.BillingRuleID != nil {
+		rid := strings.TrimSpace(*patch.BillingRuleID)
+		if rid != "" {
+			rule := findBillingRule(a.State.BillingRules, rid)
+			if rule == nil {
+				a.State = snap
+				return User{}, errors.New("计费规则不存在")
+			}
+			before := *u
+			applyBillingRuleToUser(u, *rule, u.BillingRuleID != rid)
+			if *u != before {
+				changed = true
+				billingChanged = true
+			}
+		} else if u.BillingRuleID != "" {
+			u.BillingRuleID = ""
+			changed = true
+			billingChanged = true
+		}
+	} else if patch.QuotaBytes != nil || patch.CycleMode != nil || patch.CycleDays != nil || patch.CycleAnchor != nil ||
+		patch.UploadKbps != nil || patch.DownloadKbps != nil || patch.PricePerGBCents != nil {
+		// Direct per-field edits detach a user from a shared rule so later
+		// rule edits do not overwrite explicit custom values.
+		if u.BillingRuleID != "" {
+			u.BillingRuleID = ""
+			changed = true
+			billingChanged = true
+		}
+	}
 	if patch.CycleMode != nil || patch.CycleDays != nil || patch.CycleAnchor != nil {
 		mode := normalizeCycleMode(u.CycleMode)
 		if mode == "custom" {
@@ -911,8 +983,14 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		}
 	}
 	if billingChanged {
-		a.appendEventLocked("info", fmt.Sprintf("更新用户 %s 计费设置：配额=%d bytes，周期=%s，上行=%d kbit/s，下行=%d kbit/s，单价=%d 分/GB",
-			username, u.QuotaBytes, normalizeCycleMode(u.CycleMode), u.UploadKbps, u.DownloadKbps, u.PricePerGBCents))
+		ruleLabel := ""
+		if u.BillingRuleID != "" {
+			if r := findBillingRule(a.State.BillingRules, u.BillingRuleID); r != nil {
+				ruleLabel = "，规则=" + r.Name
+			}
+		}
+		a.appendEventLocked("info", fmt.Sprintf("更新用户 %s 计费设置：配额=%d bytes，周期=%s，上行=%d kbit/s，下行=%d kbit/s，单价=%d 分/GB%s",
+			username, u.QuotaBytes, normalizeCycleMode(u.CycleMode), u.UploadKbps, u.DownloadKbps, u.PricePerGBCents, ruleLabel))
 	}
 	if patch.Enabled != nil {
 		a.appendEventLocked("info", fmt.Sprintf("用户 %s %s", username, map[bool]string{true: "启用", false: "停用"}[*patch.Enabled]))
@@ -974,7 +1052,7 @@ func userErrorStatus(err error) int {
 }
 
 func (a *App) applyUserFilesLocked() error {
-	if a.skipApplyFiles {
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		return nil
 	}
 	if err := writeL2TPConfigs(a.State); err != nil {

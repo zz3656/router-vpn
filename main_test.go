@@ -86,8 +86,8 @@ func TestNormalizeStateMigration(t *testing.T) {
 	if !normalizeState(&st) {
 		t.Fatal("expected state to change")
 	}
-	if st.Schema != 4 {
-		t.Errorf("schema = %d, want 4", st.Schema)
+	if st.Schema != 5 {
+		t.Errorf("schema = %d, want 5", st.Schema)
 	}
 	if !st.Users[0].Enabled {
 		t.Error("legacy users should be enabled during migration")
@@ -101,7 +101,7 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 4, DNS: []string{"1.1.1.1"}}
+	st := State{Schema: 5, DNS: []string{"1.1.1.1"}}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
 	}

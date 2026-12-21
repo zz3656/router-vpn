@@ -1,6 +1,16 @@
 # 流量累计与计费实施记录
 
-日期：2026-12-22；对应 state schema 4。调研与取舍见 `docs/billing-research.md`。
+日期：2026-12-22；对应 state schema 5（schema 5 新增计费规则模板与用户套用关系）。调研与取舍见 `docs/billing-research.md`。
+
+## 计费规则模板（schema 5）
+
+- `BillingRule` 字段：`id`、`name`（名称唯一，不区分大小写）、`description`、`quota_bytes`、`cycle_mode`、`cycle_days`、`upload_kbps`、`download_kbps`、`price_per_gb_cents`、`created_at`、`updated_at`。规则不包含自定义周期起始日（套用时按用户从当天起算）和余额。
+- `User.billing_rule_id` 记录当前套用的规则。添加用户时（`POST /api/users` 带 `billing_rule_id`）或用户 `PATCH /api/users/<name>` 带 `billing_rule_id` 时，把规则字段复制到用户；仅当规则 ID 变化或首次套用自定义规则时把 `cycle_anchor` 设为当天，重复保存同一规则不重开周期。`billing_rule_id: ""` 仅取消关联，保留当前数值作为自定义。
+- 编辑规则（`PUT/PATCH /api/billing/rules/<id>`）会同步更新所有仍引用该规则的用户，保留用户已有的自定义周期起始日；返回 `updated_users` 并立即执行一次配额/余额检查（`enforceBilling`）。
+- 删除规则（`DELETE /api/billing/rules/<id>`）在仍有用户套用时返回 409，提示先改派或取消套用；未使用时删除并写事件。
+- API：`GET /api/billing/rules`（含 `assigned_count`）、`POST /api/billing/rules`、`GET/PUT/PATCH/DELETE /api/billing/rules/<id>`。全部走管理员会话与 CSRF。
+- 前端：左侧导航新增“计费”页面（规则列表、新建/编辑/删除抽屉）；用户列表“添加用户”可选择规则并预览摘要；“用户 → 计费”可查看/切换规则或切换自定义，套用规则时字段锁定并显示规则摘要。规则页也显示套用用户数与用户名。
+- 预览模式 `ROUTER_VPN_PREVIEW=1`（`dev/run-preview.sh` 默认设置）会跳过对 `/etc` 和 systemd 的写操作，但保留 state 保存，便于在预览里创建规则、套用用户和测试界面。生产环境不设置该变量，仍正常写入受管配置。
 
 ## 已确认需求
 
