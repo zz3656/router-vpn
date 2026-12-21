@@ -125,6 +125,12 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dis
 ./dev/run-preview.sh
 ```
 
+日常免密部署（一次性安装 root 所有的 `/usr/local/sbin/router-vpn-admin`，之后 `sudo -n /usr/local/sbin/router-vpn-admin deploy` 即可）：
+
+```sh
+sudo ./dev/install-admin-helper.sh
+```
+
 默认监听 `http://127.0.0.1:18080/`（管理员 `admin` / `smoke-pass-123`，仅限本地预览），
 可用 `ROUTER_VPN_LISTEN` 覆盖。非 root 启动时 `systemctl start router-vpn-nat.service`
 会等待 polkit 约 15 秒后才继续，属预期现象。说明见 `dev/README.md`。
