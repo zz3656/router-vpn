@@ -53,6 +53,7 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
 
 - OpenVPN 状态文件增加 5 秒刷新间隔（`status /var/lib/router-vpn/openvpn-status.txt 5`），否则面板在线会话要等默认 60 秒才更新；需重启 OpenVPN 才加载，已在 VPS 重启并验证。
 - `/api/users` 空列表由 `null` 改为 `[]`。
+- 服务端 OpenVPN 增加 `compress migrate`：爱快 OpenVPN 2.4.7 连接后默认带 LZO 压缩帧，服务端日志出现 `IP packet with unknown IP version=15 seen`，隧道能建立但数据不通（`tun0` RX 为 0）。`migrate` 会按客户端能力推送 `compress stub-v2` 兼容；修改后需重启 `router-vpn-openvpn.service`。
 
 ## 已知限制 / 后续
 
