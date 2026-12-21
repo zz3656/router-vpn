@@ -291,7 +291,22 @@ func l2tpSessions(users []User) []VPNSession {
 	if err != nil {
 		return nil
 	}
-	return parseL2TPSessions(string(out), users, l2tpRemoteEndpoints())
+	sessions := parseL2TPSessions(string(out), users, l2tpRemoteEndpoints())
+	for i := range sessions {
+		iface := sessions[i].Interface
+		if data, err := os.ReadFile("/sys/class/net/" + iface + "/statistics/rx_bytes"); err == nil {
+			sessions[i].BytesRx, _ = strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+		}
+		if data, err := os.ReadFile("/sys/class/net/" + iface + "/statistics/tx_bytes"); err == nil {
+			sessions[i].BytesTx, _ = strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+		}
+		if path := pppPidFile(iface); path != "" {
+			if info, err := os.Stat(path); err == nil {
+				sessions[i].Since = info.ModTime().Format(time.RFC3339)
+			}
+		}
+	}
+	return sessions
 }
 
 // parseL2TPSessions turns `ip -4 -o addr show` output into sessions. On a
