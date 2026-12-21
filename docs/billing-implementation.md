@@ -1,0 +1,59 @@
+# 流量累计与计费实施记录
+
+日期：2026-12-22；对应 state schema 4。调研与取舍见 `docs/billing-research.md`。
+
+## 已确认需求
+
+1. 周期可选自然月或自定义天数/起始日。
+2. 周期内流量配额（双向 `rx + tx`）。
+3. 每用户上行/下行带宽限制（kbit/s，0 = 不限速）。
+4. 配额到达 80% 记警告，100% 自动停用；新周期自动恢复。
+5. 现有未配置用户默认不限量、不限速、不扣费。
+6. 在线连接同时显示实时速率、本次连接累计、账号本期累计。
+7. 管理员手工充值/调整预付费余额；在线支付暂不实现。
+
+## 数据与持久化
+
+- `User` 新增字段：`quota_bytes`、`cycle_mode`（`month`/`custom`）、`cycle_days`、`cycle_anchor`（`YYYY-MM-DD`）、`upload_kbps`、`download_kbps`、`price_per_gb_cents`、`balance_cents`、`disabled_reason`（`quota`/`balance`）。
+- 账本 `/var/lib/router-vpn/usage.json`，权限 0600，原子写入；按 `periodKey -> username -> usageRecord` 保存周期累计和 `cursors`（每会话上一次协议字节计数）。
+  - 自然月周期键：`month:YYYY-MM`，时区默认 `Asia/Shanghai`，可用 `ROUTER_VPN_BILLING_TZ` 覆盖。
+  - 自定义周期键：`custom:YYYY-MM-DD`，从 `cycle_anchor` 起每 `cycle_days` 天滚动。
+- 会话采样仍由 `session_watch.go` 每 2 秒执行：以非负增量更新账本；计数器回退或重连时重建基线，不产生负流量。WireGuard 游标只按用户和隧道 IP，避免对端端口变化导致计数重置。
+- 状态文件仍为 `/var/lib/router-vpn/state.json`（0600），schema 升到 4；旧用户新字段为零值，即保持不限量。
+
+## 结算与执行
+
+- 成本按 `本期总字节（rx+tx） × 单价(分/GiB)` 向上取整到分；只把增量从 `balance_cents` 扣减，避免每 2 秒重复取整多扣费。界面标注 GB，实际按 `1024³` 字节（GiB）计算。
+- 配额：达到 80% 写一次警告事件，达到 100% 写事件并停用账号；停用走与手动停用相同的会话清理路径（断开 OpenVPN/L2TP 并重写认证配置）。新周期累计为 0 时自动恢复因 `quota` 停用的账号。
+- 余额：`price_per_gb_cents > 0` 时才扣费；余额 ≤ 0 且产生费用/已因余额停用时自动停用。管理员充值后余额 > 0 会自动恢复因 `balance` 停用的账号。
+- 手工充值/调整接口：`POST /api/users/<name>/recharge`，`amount_cents` 可正可负（负数需备注），不能扣成负余额；返回更新后的用户对象并写事件日志。当前没有在线支付入口。
+
+## 带宽限制（tc）
+
+- 由面板生成 `/opt/router-vpn/bandwidth.sh` 并执行；仅在受限在线会话/规则集合变化时重写，避免每 2 秒重置 qdisc。
+- 目标接口：OpenVPN `tun0`、WireGuard `wg0`、L2TP `pppN`。
+- 下行（服务端 -> 客户端）：HTB 根 qdisc + 按隧道目的 IP 分类限速。
+- 上行（客户端 -> 服务端）：ingress qdisc + 按隧道源 IP 的 police 限制（超限丢包）。
+- 依赖系统已安装 `tc`（iproute2）；规则只作用于当前在线隧道 IP，重连/换 IP 后由监控下一轮重新下发。带宽限制按每条活动隧道分别生效，不跨协议做聚合限速。
+
+## API 与界面
+
+- `GET /api/usage`：返回所有用户当前周期累计、配额百分比、余额、单价、周期设置等。
+- `PATCH /api/users/<name>`：在原 `enabled`/`password` 之外支持所有计费字段；校验范围并在完成后写事件日志。
+- `GET /api/sessions`：每个会话增加 `period_rx_bytes`、`period_tx_bytes`、`period_total_bytes`、`quota_bytes`、`period_key`；原 `bytes_rx`/`bytes_tx` 仍是本次连接累计。
+- 用户详情新增“流量与计费”表单（周期、配额 GB、上/下行 kbit/s、单价、余额、充值）；用户列表新增“本期流量”列；连接页每行同时显示实时、本次连接累计、本期累计/配额。
+
+## 验证结果
+
+- `gofmt -l *.go`、`go vet ./...`、`go test -count=1 ./...` 通过；前端脚本 `node --check` 通过。
+- 单元测试覆盖自然月/自定义周期、成本取整、账本落盘与重载、WireGuard 端点漫游不重置、配额自动停用与次月恢复、余额自动停用与充值恢复、充值校验、带宽规则/脚本生成。
+- 本机部署后实测：创建临时 `billtest`、PATCH 计费字段/自定义 7 天、非法参数 400、充值 50 元、`/api/usage` 字段一致，随后删除。
+- 本机在线 `ppp0` 上临时给 `test` 设 512/2048 kbit/s：`tc` 显示 HTB `1:10 rate 2048Kbit`、上/下行过滤器与 `police rate 512Kbit`，清零后 qdisc 清理恢复。
+- 本机实时配额测试：`test` 当前周期流量 168 B 时把配额设为 200 B，产生流量后总累计 252 B，`/api/usage` 显示 `enabled=false`、`disabled_reason=quota`，事件记录“流量配额已用尽，自动停用”；恢复配额 0 并启用后账号恢复。
+- VPS `66.245.217.150` 部署同一二进制（SHA256 见 `docs/vps-deployment.md`）：六个服务 active，`usage.json` 0600，`/api/usage` 显示现有 `xunmeng` 不限量并开始累计；创建/配置/充值/删除临时 `billtest` 全流程通过。`veth` 上验证了 HTB/ingress police 命令语法。
+
+## 已知限制
+
+- 采样周期 2 秒，会话最后 <2 秒的流量可能丢失；账本由本地面板进程写入，`usage.json` 被删除或损坏会丢失历史累计。
+- 当前不包含在线支付/发票/自动套餐续费；自定义周期按起始日每 N 天滚动，不支持按月第几个工作日等复杂日历。
+- 计费时区默认 `Asia/Shanghai`，VPS 系统时区为 UTC 不影响自然月边界。

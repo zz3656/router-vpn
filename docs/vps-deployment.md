@@ -83,3 +83,20 @@ VPS 部署二进制 SHA256：`b12ef8a096e17056b337892e27ce08a2b1cf1df33bd2929988
 - 同批保留 L2TP 用户态修复：`force userspace = yes`；但 VPS 公网 NAT-T 下 L2TP 仍存在间歇 IPCP/数据面超时，待继续排查（本机同配置、同 iKuai L2TP 客户端用户态模式已稳定 2 分 42 秒并通过网关/外网 ping）。
 
 验证命令：`gofmt -l *.go`、`go vet ./...`、`go test -count=1 ./...` 通过，前端脚本 `node --check` 通过。
+
+## 2026-12-22 02:04 流量累计与计费系统（schema 4）
+
+VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c226763a4e8b3c3b121ef3f548`（与本机 `dist/router-vpn` 一致）。仅替换 `/opt/router-vpn/router-vpn` 并重启 `router-vpn.service`；OpenVPN/L2TP/WireGuard/strongSwan/NAT 服务保持 active，现有客户端未断开。
+
+本轮新增：
+
+- 持久流量账本 `/var/lib/router-vpn/usage.json`（0600，schema 4），按自然月（默认 Asia/Shanghai）或自定义天数周期累计双向流量；在线连接同时返回 `period_rx_bytes`/`period_tx_bytes` 等账号本期累计；原会话计数器仍作为“本次连接累计”。
+- 配额策略：80% 告警、用尽自动停用（走已有会话清理路径）、新周期自动恢复；每用户上/下行 `tc` 限速（HTB 下行 + ingress police 上行，脚本 `/opt/router-vpn/bandwidth.sh`）；预付费余额按单价扣费、管理员手工充值/调整、余额不足自动停用、充值后恢复。现有 `xunmeng` 等未配置字段用户保持不限量/不限速/不扣费。
+- 用户详情新增“流量与计费”表单与充值入口；用户列表显示本期流量/配额；连接页显示实时、本次连接累计、本期累计/配额。
+
+验证结果：
+
+- 本机部署后实测临时用户创建、计费字段 PATCH（自定义 7 天/配额/带宽/单价）、非法参数 400、充值 50 元、`/api/usage` 字段和清理；在线 `ppp0` 上临时限速出现 HTB `1:10 rate 2048Kbit` 与 `police rate 512Kbit`，清零后 qdisc 清理恢复；`test` 账号配额 200 B + 流量 252 B 触发 `enabled=false`/`disabled_reason=quota` 与事件“流量配额已用尽，自动停用”，恢复配额 0 并启用后恢复。
+- VPS 上 `tc` 已有（`/usr/sbin/tc`），在临时 veth 验证 HTB/ingress police 命令语法通过；VPS `/api/usage` 显示 `xunmeng` 当前周期累计并持续增长，`usage.json` 权限 0600；临时 `billtest` 创建/字段 PATCH/充值/删除全流程通过。未修改 VPS 现有用户的计费限额，未重启任何协议守护进程。
+- `go test ./...` 新增计费与带宽测试全部通过；前端脚本 `node --check` 通过，并在 1440px 桌面浅色、390px 移动深色验证用户列表、抽屉与自定义周期切换布局。
+- 计费设计/实现记录见 `docs/billing-implementation.md`。

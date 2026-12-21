@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "admin_user": "admin",
   "admin_password": "smoke-pass-123",
   "public_host": "172.16.0.2",

@@ -6,5 +6,6 @@ dist/
 /router-vpn
 *.tmp
 
-# Preview event log
+# Preview event/usage logs
 /dev/events.json
+/dev/usage.json
