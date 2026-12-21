@@ -154,6 +154,19 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - schema 6→7 迁移为本机/VPS/预览补入预置规则 `包季不限量（限速）`：自然季度不限流量，上行 1024 kbit/s、下行 4096 kbit/s；规则页/规则编辑抽屉/用户计费抽屉的周期套餐下拉新增“自然季度”；表头仍为“套餐类型 / 周期”，新增规则显示“周期套餐·自然季度”。现有用户仍保持自定义/不限量，未自动套用。
 - 验证：本机、VPS、预览 GET `/api/billing/rules` 均有 4 条规则且包含 `quarter` 的包季规则；现有用户 `test`/`xunmeng`/预览 fixture 均无 `billing_rule_id`；预览 1440px 验证规则表与下拉 `周期套餐:自然周/自然月/自然季度/自然年`；单元测试覆盖 Q4/Q1 季度边界和 quarter 规则套用，`go test ./...`、`go vet`、`gofmt`、`node --check` 通过。
 
+## 2026-12-22 03:09 账号服务权限与单账号同时拨号上限（schema 8）
+
+部署二进制 SHA256：`1571d31f2319bc1868062801d96957e3cf4e9e23ceaf3d45171914adc697eaa8`（本机、VPS、本地预览均已更新；本机/VPS 仅重启 `router-vpn.service`，协议服务保持 active）。
+
+- 每用户新增 `allowed_services`（`openvpn`/`l2tp`/`wireguard`，至少一项）与 `max_sessions`（OpenVPN + L2TP 同时在线会话上限，0 = 不限制，新账号默认 1，范围 0-100）。
+- 新建用户必须选择开通服务，未勾选的服务不写入 `/etc/ppp/chap-secrets` 与 `/etc/wireguard/wg0.conf`，OpenVPN 认证脚本拒绝未开通账号，配置下载返回 403；取消某协议开通会立即断开该协议现有会话（WireGuard 通过 `wg syncconf` 移除 peer）。旧账号缺少这两项时保持全部服务与原有重复会话清理行为。
+- 超过 `max_sessions` 时每 2 秒会话监控保留最新会话、断开较早的 OpenVPN/L2TP 会话并写事件。
+- 验证：
+  - 本机/VPS/预览 API：创建 `svcsmoke`/`svcsafe` 仅开通 OpenVPN 或 L2TP 后，未开通协议下载返回 403、认证脚本返回拒绝；PATCH 切换服务与上限后立即生效；空服务列表、未知服务、非法上限均返回 400；删除临时用户后 `/etc/ppp/chap-secrets`、`/etc/wireguard/wg0.conf` 均无残留。
+  - 预览 UI：添加用户默认未勾选任何服务并校验至少一项；创建后列表显示服务徽标与“最多 2 路拨号”；详情中切换为仅 WireGuard 后下载区只显示 WireGuard 配置、OpenVPN 显示“未开通”；390px 移动端无横向溢出。
+  - 新增 `account_policy_test.go` 覆盖服务校验、L2TP/WireGuard 配置过滤、OpenVPN `auth-file`、服务策略校验与 `pickSessionsOverLimit`；`gofmt`、`go vet ./...`、`go test -count=1 ./...`、`node --check` 通过。
+- 既有本机 `test`、VPS `xunmeng`、预览 `alice`/`bob` 的两项新字段为空/0，行为保持不变；三处 state 已迁移到 schema 8。
+
 ## 2026-12-22 02:58 修正流量展示命名与本期/本次累计口径
 
 部署二进制 SHA256：`b5d2ae0127ec543458b227594be589b4668de9d42b1e1d337bcb8d7ba277332f`（本机、VPS、本地预览均已更新；本机/VPS 仅重启 `router-vpn.service`，协议服务保持 active）。

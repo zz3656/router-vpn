@@ -398,7 +398,7 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 		t.Error("custom rule without days should fail")
 	}
 
-	u, err := a.addUser("ruleuser", "pass1234", rule.ID)
+	u, err := a.addUser("ruleuser", "pass1234", rule.ID, []string{"openvpn", "l2tp", "wireguard"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 		u.UploadKbps != 512 || u.DownloadKbps != 2048 || u.PricePerGBCents != 150 || !validCycleDate(u.CycleAnchor) {
 		t.Fatalf("applied user = %+v", u)
 	}
-	if _, err := a.addUser("badrule", "pass1234", "missing"); err == nil {
+	if _, err := a.addUser("badrule", "pass1234", "missing", []string{"openvpn"}, 1); err == nil {
 		t.Error("unknown billing rule should fail")
 	}
 

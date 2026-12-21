@@ -55,6 +55,79 @@ var webFS embed.FS
 
 var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{2,32}$`)
 
+// VPN services are enforced per account in provisioning (L2TP/IPsec, WireGuard
+// peer configs), OpenVPN authentication, and config downloads.
+var vpnServices = []string{"openvpn", "l2tp", "wireguard"}
+
+const maxSessionsLimit = 100
+
+func validateAllowedServices(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, errors.New("至少需要开通一个服务（OpenVPN / L2TP / WireGuard）")
+	}
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" {
+			continue
+		}
+		valid := false
+		for _, svc := range vpnServices {
+			if name == svc {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			return nil, fmt.Errorf("未知服务：%s（可用：openvpn、l2tp、wireguard）", raw)
+		}
+		seen[name] = true
+	}
+	if len(seen) == 0 {
+		return nil, errors.New("至少需要开通一个服务（OpenVPN / L2TP / WireGuard）")
+	}
+	out := make([]string, 0, len(seen))
+	for _, svc := range vpnServices {
+		if seen[svc] {
+			out = append(out, svc)
+		}
+	}
+	return out, nil
+}
+
+// allowsService treats a legacy account without an explicit service list as
+// enabled for every protocol (pre-existing users keep working unchanged).
+func (u User) allowsService(name string) bool {
+	if len(u.AllowedServices) == 0 {
+		return true
+	}
+	for _, svc := range u.AllowedServices {
+		if svc == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (u User) effectiveServices() []string {
+	if len(u.AllowedServices) == 0 {
+		return append([]string(nil), vpnServices...)
+	}
+	return append([]string(nil), u.AllowedServices...)
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 type User struct {
 	Username       string `json:"username"`
 	Password       string `json:"password"`
@@ -81,6 +154,13 @@ type User struct {
 	BalanceCents    int64  `json:"balance_cents,omitempty"`
 	DisabledReason  string `json:"disabled_reason,omitempty"` // "quota" or "balance"
 	BillingRuleID   string `json:"billing_rule_id,omitempty"`
+
+	// AllowedServices restricts which VPN protocols this account may use.
+	// Empty means all services for legacy users; new accounts must choose at
+	// least one. MaxSessions caps concurrent OpenVPN + L2TP dial sessions
+	// (0 = legacy behaviour / no aggregate cap).
+	AllowedServices []string `json:"allowed_services,omitempty"`
+	MaxSessions     int      `json:"max_sessions,omitempty"`
 }
 
 // BillingRule is a named reusable policy assigned to users when they are
@@ -463,9 +543,11 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
 		var req struct {
-			Username      string `json:"username"`
-			Password      string `json:"password"`
-			BillingRuleID string `json:"billing_rule_id"`
+			Username        string   `json:"username"`
+			Password        string   `json:"password"`
+			BillingRuleID   string   `json:"billing_rule_id"`
+			AllowedServices []string `json:"allowed_services"`
+			MaxSessions     *int     `json:"max_sessions"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -480,10 +562,14 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
 			return
 		}
-		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID)
+		maxSessions := 1
+		if req.MaxSessions != nil {
+			maxSessions = *req.MaxSessions
+		}
+		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID, req.AllowedServices, maxSessions)
 		if err != nil {
 			status := http.StatusConflict
-			if strings.Contains(err.Error(), "规则") {
+			if strings.Contains(err.Error(), "规则") || strings.Contains(err.Error(), "服务") || strings.Contains(err.Error(), "拨号") || strings.Contains(err.Error(), "需要") {
 				status = http.StatusBadRequest
 			}
 			writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -514,24 +600,27 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			return
 		case http.MethodPatch:
 			var req struct {
-				Enabled         *bool   `json:"enabled"`
-				Password        *string `json:"password"`
-				QuotaBytes      *int64  `json:"quota_bytes"`
-				CycleMode       *string `json:"cycle_mode"`
-				CycleDays       *int    `json:"cycle_days"`
-				CycleAnchor     *string `json:"cycle_anchor"`
-				UploadKbps      *int    `json:"upload_kbps"`
-				DownloadKbps    *int    `json:"download_kbps"`
-				PricePerGBCents *int64  `json:"price_per_gb_cents"`
-				BillingRuleID   *string `json:"billing_rule_id"`
+				Enabled         *bool     `json:"enabled"`
+				Password        *string   `json:"password"`
+				QuotaBytes      *int64    `json:"quota_bytes"`
+				CycleMode       *string   `json:"cycle_mode"`
+				CycleDays       *int      `json:"cycle_days"`
+				CycleAnchor     *string   `json:"cycle_anchor"`
+				UploadKbps      *int      `json:"upload_kbps"`
+				DownloadKbps    *int      `json:"download_kbps"`
+				PricePerGBCents *int64    `json:"price_per_gb_cents"`
+				BillingRuleID   *string   `json:"billing_rule_id"`
+				AllowedServices *[]string `json:"allowed_services"`
+				MaxSessions     *int      `json:"max_sessions"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 				return
 			}
 			if req.Enabled == nil && req.Password == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
-				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password 或计费字段"})
+				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil &&
+				req.AllowedServices == nil && req.MaxSessions == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password、计费或服务权限字段"})
 				return
 			}
 			if req.Password != nil && !validPassword(*req.Password) {
@@ -542,11 +631,11 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				Enabled: req.Enabled, Password: req.Password,
 				QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
 				UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
-				BillingRuleID: req.BillingRuleID,
+				BillingRuleID: req.BillingRuleID, AllowedServices: req.AllowedServices, MaxSessions: req.MaxSessions,
 			})
 			if err != nil {
 				status := userErrorStatus(err)
-				if strings.Contains(err.Error(), "格式") || strings.Contains(err.Error(), "需要") || strings.Contains(err.Error(), "只能") || strings.Contains(err.Error(), "必须") || strings.Contains(err.Error(), "不能") {
+				if strings.Contains(err.Error(), "格式") || strings.Contains(err.Error(), "需要") || strings.Contains(err.Error(), "只能") || strings.Contains(err.Error(), "必须") || strings.Contains(err.Error(), "不能") || strings.Contains(err.Error(), "服务") || strings.Contains(err.Error(), "拨号") {
 					status = http.StatusBadRequest
 				}
 				writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -616,6 +705,10 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 	switch parts[1] {
 	case "openvpn":
+		if !user.allowsService("openvpn") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "该账号未开通 OpenVPN 服务"})
+			return
+		}
 		cfg, err := openVPNClientConfig(publicHost, *user)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -625,6 +718,10 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.ovpn"`, name))
 		_, _ = io.WriteString(w, cfg)
 	case "wireguard":
+		if !user.allowsService("wireguard") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "该账号未开通 WireGuard 服务"})
+			return
+		}
 		cfg := wireGuardClientConfig(publicHost, serverWGPublic, *user, dns)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, name))
@@ -634,7 +731,14 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) addUser(username, password, billingRuleID string) (User, error) {
+func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int) (User, error) {
+	services, err := validateAllowedServices(allowedServices)
+	if err != nil {
+		return User{}, err
+	}
+	if maxSessions < 0 || maxSessions > maxSessionsLimit {
+		return User{}, fmt.Errorf("最大同时拨号数需要 0 到 %d 之间的整数", maxSessionsLimit)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, u := range a.State.Users {
@@ -663,15 +767,17 @@ func (a *App) addUser(username, password, billingRuleID string) (User, error) {
 		return User{}, err
 	}
 	user := User{
-		Username:       username,
-		Password:       password,
-		Enabled:        true,
-		WGPrivateKey:   priv,
-		WGPublicKey:    pub,
-		WGPreSharedKey: psk,
-		WGAddress:      wgAddress,
-		L2TPAddress:    l2tpAddress,
-		CreatedAt:      time.Now().Format(time.RFC3339),
+		Username:        username,
+		Password:        password,
+		Enabled:         true,
+		WGPrivateKey:    priv,
+		WGPublicKey:     pub,
+		WGPreSharedKey:  psk,
+		WGAddress:       wgAddress,
+		L2TPAddress:     l2tpAddress,
+		CreatedAt:       time.Now().Format(time.RFC3339),
+		AllowedServices: services,
+		MaxSessions:     maxSessions,
 	}
 	ruleName := ""
 	if rid := strings.TrimSpace(billingRuleID); rid != "" {
@@ -793,6 +899,8 @@ type userUpdate struct {
 	DownloadKbps    *int
 	PricePerGBCents *int64
 	BillingRuleID   *string
+	AllowedServices *[]string
+	MaxSessions     *int
 }
 
 func (a *App) updateUser(username string, patch userUpdate) (User, error) {
@@ -813,6 +921,34 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 	changed := false
 	pwChanged := false
 	billingChanged := false
+	servicesChanged := false
+	oldOpenVPN := u.allowsService("openvpn")
+	oldL2TP := u.allowsService("l2tp")
+	if patch.AllowedServices != nil {
+		services, err := validateAllowedServices(*patch.AllowedServices)
+		if err != nil {
+			a.State = snap
+			return User{}, err
+		}
+		if !sameStringSet(u.effectiveServices(), services) || len(u.AllowedServices) == 0 {
+			u.AllowedServices = services
+			changed = true
+			servicesChanged = true
+		}
+	}
+	if patch.MaxSessions != nil {
+		if *patch.MaxSessions < 0 || *patch.MaxSessions > maxSessionsLimit {
+			a.State = snap
+			return User{}, fmt.Errorf("最大同时拨号数需要 0 到 %d 之间的整数", maxSessionsLimit)
+		}
+		if u.MaxSessions != *patch.MaxSessions {
+			u.MaxSessions = *patch.MaxSessions
+			changed = true
+			servicesChanged = true
+		}
+	}
+	revokedOpenVPN := oldOpenVPN && !u.allowsService("openvpn")
+	revokedL2TP := oldL2TP && !u.allowsService("l2tp")
 	if patch.Password != nil && *patch.Password != u.Password {
 		u.Password = *patch.Password
 		changed = true
@@ -924,7 +1060,9 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 			}
 			before := *u
 			applyBillingRuleToUser(u, *rule, u.BillingRuleID != rid)
-			if *u != before {
+			if u.BillingRuleID != before.BillingRuleID || u.QuotaBytes != before.QuotaBytes ||
+				u.CycleMode != before.CycleMode || u.CycleDays != before.CycleDays || u.CycleAnchor != before.CycleAnchor ||
+				u.UploadKbps != before.UploadKbps || u.DownloadKbps != before.DownloadKbps || u.PricePerGBCents != before.PricePerGBCents {
 				changed = true
 				billingChanged = true
 			}
@@ -1005,6 +1143,17 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 				a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
 			}
 		}
+	} else if revokedOpenVPN || revokedL2TP {
+		if revokedOpenVPN {
+			if err := terminateOpenVPNSessionsForUser(username); err == nil {
+				a.appendEventLocked("info", fmt.Sprintf("用户 %s 已取消开通 OpenVPN，断开现有会话", username))
+			}
+		}
+		if revokedL2TP && u.L2TPAddress != "" {
+			if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
+				a.appendEventLocked("info", fmt.Sprintf("用户 %s 已取消开通 L2TP，断开 %d 个现有会话", username, n))
+			}
+		}
 	}
 	if billingChanged {
 		ruleLabel := ""
@@ -1015,6 +1164,15 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		}
 		a.appendEventLocked("info", fmt.Sprintf("更新用户 %s 计费设置：配额=%d bytes，周期=%s，上行=%d kbit/s，下行=%d kbit/s，单价=%d 分/GB%s",
 			username, u.QuotaBytes, normalizeCycleMode(u.CycleMode), u.UploadKbps, u.DownloadKbps, u.PricePerGBCents, ruleLabel))
+	}
+	if servicesChanged {
+		services := u.effectiveServices()
+		labels := make([]string, 0, len(services))
+		for _, svc := range services {
+			labels = append(labels, serviceLabel(svc))
+		}
+		a.appendEventLocked("info", fmt.Sprintf("更新用户 %s 服务权限：开通=%s，最大同时拨号=%d%s",
+			username, strings.Join(labels, "、"), u.MaxSessions, map[bool]string{true: "（不限制）", false: ""}[u.MaxSessions == 0]))
 	}
 	if patch.Enabled != nil {
 		a.appendEventLocked("info", fmt.Sprintf("用户 %s %s", username, map[bool]string{true: "启用", false: "停用"}[*patch.Enabled]))
@@ -1165,7 +1323,7 @@ func authFile(path string) bool {
 	}
 	normalizeState(&st)
 	for _, u := range st.Users {
-		if u.Enabled && u.Username == username &&
+		if u.Enabled && u.Username == username && u.allowsService("openvpn") &&
 			subtle.ConstantTimeCompare([]byte(u.Password), []byte(password)) == 1 {
 			return true
 		}

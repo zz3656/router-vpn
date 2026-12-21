@@ -524,6 +524,12 @@
     .usage-bar.warn > span { background: var(--amber); }
     .usage-bar.over > span { background: var(--red); }
     .billing-form .field { margin-bottom: 10px; }
+    .service-checks { display: flex; flex-wrap: wrap; gap: 8px; }
+    .service-check { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; font-weight: 500; }
+    .service-check input { width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; flex: 0 0 auto; }
+    .service-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .service-badge { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; line-height: 1.5; font-weight: 500; }
+    .service-check + .service-check { margin-top: 0; }
     .drawer-section h3#billing-section-title.focus-flash { color: var(--accent); }
     @keyframes billingPulse { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
     .usage-summary.billing-focus { animation: billingPulse 1.4s ease-out; }
@@ -1309,6 +1315,23 @@
       </div>`;
     }
 
+    const VPN_SERVICES = ['openvpn', 'l2tp', 'wireguard'];
+    const VPN_SERVICE_LABELS = { openvpn: 'OpenVPN', l2tp: 'L2TP/IPsec', wireguard: 'WireGuard' };
+
+    function userServices(u) {
+      const explicit = Array.isArray(u && u.allowed_services) ? u.allowed_services.filter((x) => VPN_SERVICE_LABELS[x]) : [];
+      return explicit.length ? explicit : VPN_SERVICES.slice();
+    }
+
+    function serviceChecksHtml(selected, inputClass) {
+      const set = new Set(selected || []);
+      return VPN_SERVICES.map((svc) => `<label class="service-check"><input type="checkbox" class="${inputClass}" value="${svc}" ${set.has(svc) ? 'checked' : ''}><span>${VPN_SERVICE_LABELS[svc]}</span></label>`).join('');
+    }
+
+    function serviceBadgesHtml(u) {
+      return userServices(u).map((svc) => `<span class="service-badge">${VPN_SERVICE_LABELS[svc]}</span>`).join('');
+    }
+
     function sessionTable(sessions) {
       if (!sessions.length) return '<div class="empty"><strong>当前没有在线会话</strong>路由器或客户端连接后会显示在这里。</div>';
       return `<div class="panel table-wrap"><table>
@@ -2007,7 +2030,7 @@
           <thead><tr><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
           <tbody id="users-body"></tbody>
         </table></div>
-        <div class="subtle" style="margin-top:12px">点击用户行的“计费”设置周期、流量配额、上/下行限速和流量单价；点击“详情”查看凭据、充值、配置和密钥。停用用户只影响后续认证，已建立的连接可能需要重拨。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
+        <div class="subtle" style="margin-top:12px">点击“计费”设置周期、流量配额、上/下行限速和流量单价；点击“详情”查看凭据、充值，并在“开通服务与拨号限制”中选择该账号可用的协议、设置最大同时拨号数（OpenVPN + L2TP，0 = 不限制）。新账号必须至少开通一项服务，未勾选的服务不可连接；旧账号未设置时保持全部服务和原有拨号行为。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
     }
 
     function userRows() {
@@ -2035,7 +2058,7 @@
         const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽'
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
         return `<tr data-open-user="${esc(u.username)}">
-          <td class="user-cell">${esc(u.username)}</td>
+          <td class="user-cell">${esc(u.username)}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
           <td><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
           <td><code>${esc(u.l2tp_address || '—')}</code></td>
           <td><code>${esc(u.wg_address || '—')}</code></td>
@@ -2420,12 +2443,17 @@
       const user = isAdd ? null : S.users.find((u) => u.username === S.drawer.username);
       if (!isAdd && !user) return closeDrawer();
       $('#drawer-title').textContent = isAdd ? '添加用户' : user.username;
-      $('#drawer-sub').textContent = isAdd ? '创建后可使用 OpenVPN、L2TP/IPsec 和 WireGuard' : '用户详情与接入配置';
+      $('#drawer-sub').textContent = isAdd ? '选择开通的服务并设置拨号限制' : '用户详情与接入配置';
       const body = $('#drawer-body');
       if (isAdd) {
         body.innerHTML = `<form class="stack" id="add-user-form">
           <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" required></div>
           <div class="field"><label for="new-user-password">初始密码</label><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required></div>
+          <div class="field"><label>开通服务（至少选择一项）</label>
+            <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
+            <div class="subtle">未勾选的服务不会写入认证或对端配置，账号无法通过该协议连接；勾选后才会生成对应凭据和配置。</div>
+          </div>
+          <div class="field"><label for="new-user-max-sessions">最大同时拨号数（OpenVPN + L2TP，0 = 不限制）</label><input id="new-user-max-sessions" type="number" min="0" max="100" step="1" value="1"><div class="subtle">同时在线超过此数量时自动断开较早建立的会话；新账号默认 1。</div></div>
           <div class="field"><label for="new-user-rule">计费规则</label><select id="new-user-rule">${billingRuleOptions('', '不套用规则（不限量 / 自定义）')}</select>
             <div class="subtle" id="new-user-rule-summary">${esc(billingRuleSummary(null))}</div>
             ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
@@ -2433,7 +2461,7 @@
           <p class="form-error" id="drawer-error" role="alert"></p>
           <div class="dialog-actions" style="justify-content:flex-start"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
         </form>
-        <div class="notice">创建用户会同时生成 L2TP/IPsec 和 WireGuard 的地址与密钥，并设置 OpenVPN 账号密码。</div>`;
+        <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
         const newRuleSelect = $('#new-user-rule');
         if (newRuleSelect) newRuleSelect.addEventListener('change', updateNewUserRuleSummary);
@@ -2463,12 +2491,28 @@
       const ruleLocked = ruleId ? ' disabled' : '';
       const currentRule = billingRuleById(ruleId);
       const ruleSummary = ruleId ? (currentRule ? billingRuleSummary(currentRule) : '规则已删除或不存在，请改选规则或切换为自定义') : '自定义：可直接修改下方周期、配额、带宽和单价。';
+      const allowed = userServices(user);
+      const openAllowed = allowed.includes('openvpn');
+      const l2tpAllowed = allowed.includes('l2tp');
+      const wgAllowed = allowed.includes('wireguard');
       body.innerHTML = `<div class="drawer-section">
           <h3>连接状态</h3>
           <div class="stack">
             <label class="switch"><input type="checkbox" id="user-enabled" ${user.enabled ? 'checked' : ''}><span class="switch-track"></span><span>${user.enabled ? '用户已启用' : '用户已停用'}</span></label>
             <div class="subtle">停用后新连接会被拒绝；OpenVPN/L2TP 的现有会话可能需要等到断开或重拨。</div>
           </div>
+        </div>
+        <div class="drawer-section">
+          <h3 id="services-section-title">开通服务与拨号限制</h3>
+          <form id="user-services-form" class="stack">
+            <div class="field"><label>开通服务（至少选择一项）</label>
+              <div class="service-checks">${serviceChecksHtml(allowed, 'user-service')}</div>
+              <div class="subtle">当前开通：${allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join('、')}。未勾选的服务会从认证/对端配置移除，正在使用的该协议会话会被断开。</div>
+            </div>
+            <div class="field"><label for="user-max-sessions">最大同时拨号数（OpenVPN + L2TP，0 = 不限制）</label><input id="user-max-sessions" type="number" min="0" max="100" step="1" value="${Number(user.max_sessions || 0)}"><div class="subtle">超过上限时系统自动断开较早建立的会话；旧账号未设置时保持原有默认。</div></div>
+            <p class="form-error" id="services-error" role="alert"></p>
+            <div class="dialog-actions" style="justify-content:flex-start"><button type="submit">保存服务权限</button></div>
+          </form>
         </div>
         <div class="drawer-section">
           <h3 id="billing-section-title">流量与计费规则</h3>
@@ -2526,9 +2570,9 @@
         <div class="drawer-section">
           <h3>接入地址</h3>
           <dl class="kv">
-            <dt>L2TP / IPsec</dt><dd><code>${esc(user.l2tp_address || '—')}</code></dd>
-            <dt>WireGuard</dt><dd><code>${esc(user.wg_address || '—')}</code></dd>
-            <dt>OpenVPN</dt><dd><code>${esc(user.username)}@${esc(S.status.public_host)}</code></dd>
+            <dt>L2TP / IPsec</dt><dd>${l2tpAllowed ? `<code>${esc(user.l2tp_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
+            <dt>WireGuard</dt><dd>${wgAllowed ? `<code>${esc(user.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
+            <dt>OpenVPN</dt><dd>${openAllowed ? `<code>${esc(user.username)}@${esc(S.status.public_host)}</code>` : '<span class="muted">未开通</span>'}</dd>
             <dt>L2TP PSK</dt><dd><code>${esc(S.status.l2tp_psk || '—')}</code></dd>
             <dt>OpenVPN CA</dt><dd><button type="button" class="link-btn" data-copy="${esc(S.status.openvpn_ca || '')}">一键复制 CA</button></dd>
           </dl>
@@ -2536,11 +2580,10 @@
         <div class="drawer-section">
           <h3>下载和密钥</h3>
           <div class="actions-inline">
-            <a class="btn" href="/api/users/${encodeURIComponent(user.username)}/openvpn">OpenVPN 配置</a>
-            <a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a>
-            <button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>
+            ${openAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/openvpn">OpenVPN 配置</a>` : '<span class="muted">OpenVPN 未开通</span>'}
+            ${wgAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a><button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>` : '<span class="muted">WireGuard 未开通</span>'}
           </div>
-          <div class="subtle">重新生成后，旧 WireGuard 配置会立即失效。</div>
+          <div class="subtle">${wgAllowed ? '重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
         </div>
         <div class="drawer-section">
           <h3>路由器配置提示</h3>
@@ -2552,7 +2595,9 @@
       $('#user-enabled').addEventListener('change', toggleUserEnabled);
       $('#toggle-password').addEventListener('click', toggleUserPassword);
       $('#reset-password-form').addEventListener('submit', resetUserPassword);
-      $('#reset-wg-btn').addEventListener('click', resetUserWG);
+      if ($('#reset-wg-btn')) $('#reset-wg-btn').addEventListener('click', resetUserWG);
+      const servicesForm = $('#user-services-form');
+      if (servicesForm) servicesForm.addEventListener('submit', saveUserServices);
       const billingForm = $('#billing-form');
       if (billingForm) billingForm.addEventListener('submit', saveUserBilling);
       const billingMode = $('#bill-cycle-mode');
@@ -2693,14 +2738,52 @@
       const username = $('#new-user-name').value.trim();
       const password = $('#new-user-password').value;
       const billing_rule_id = $('#new-user-rule') ? $('#new-user-rule').value : '';
+      const allowed_services = Array.from(document.querySelectorAll('.new-user-service:checked')).map((el) => el.value);
+      const maxSessionsRaw = $('#new-user-max-sessions') ? $('#new-user-max-sessions').value.trim() : '1';
+      const max_sessions = Number(maxSessionsRaw === '' ? '1' : maxSessionsRaw);
       drawerError('');
+      if (!allowed_services.length) {
+        drawerError('请至少选择一项开通服务（OpenVPN / L2TP / WireGuard）');
+        return;
+      }
+      if (!Number.isInteger(max_sessions) || max_sessions < 0 || max_sessions > 100) {
+        drawerError('最大同时拨号数需要 0 到 100 之间的整数');
+        return;
+      }
       try {
-        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, billing_rule_id }) });
+        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, billing_rule_id, allowed_services, max_sessions }) });
         closeDrawer();
         showToast(billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建', 'success');
         await loadData();
       } catch (err) {
         drawerError(err.message);
+      }
+    }
+
+    async function saveUserServices(ev) {
+      ev.preventDefault();
+      if (!S.drawer || !S.drawer.username) return;
+      const username = S.drawer.username;
+      const allowedServices = Array.from(document.querySelectorAll('.user-service:checked')).map((el) => el.value);
+      const maxSessionsRaw = $('#user-max-sessions') ? $('#user-max-sessions').value.trim() : '0';
+      const maxSessions = Number(maxSessionsRaw === '' ? '0' : maxSessionsRaw);
+      const err = $('#services-error');
+      if (err) err.textContent = '';
+      if (!allowedServices.length) {
+        if (err) err.textContent = '请至少选择一项开通服务（OpenVPN / L2TP / WireGuard）';
+        return;
+      }
+      if (!Number.isInteger(maxSessions) || maxSessions < 0 || maxSessions > 100) {
+        if (err) err.textContent = '最大同时拨号数需要 0 到 100 之间的整数';
+        return;
+      }
+      try {
+        await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify({ allowed_services: allowedServices, max_sessions: maxSessions }) });
+        showToast('服务权限与拨号限制已保存', 'success');
+        await loadData();
+        if (S.drawer && S.drawer.username === username) renderDrawer();
+      } catch (e) {
+        if (err) err.textContent = e.message;
       }
     }
 
