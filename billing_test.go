@@ -172,11 +172,11 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 	now := time.Now()
 	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 
-	// First sight only establishes the cursor baseline.
+	// First sight with zero counters establishes the cursor without adding bytes.
 	a.settleUsage([]VPNSession{sess}, now)
 	snap := a.usage.snapshot(a.State.Users[0], now)
 	if snap.TotalBytes != 0 {
-		t.Fatalf("baseline counted %d bytes", snap.TotalBytes)
+		t.Fatalf("zero baseline counted %d bytes", snap.TotalBytes)
 	}
 
 	// Growth is added once; identical counters on the next tick must not double count.
@@ -195,19 +195,20 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 		t.Fatalf("balance = %d, want 999", user.BalanceCents)
 	}
 
-	// A reconnect/counter reset rebaselines rather than counting negative traffic.
+	// A new connection counts its own initial counter too (50+25); it is new
+	// traffic, while the old session's totals stay intact.
 	sess2 := sess
 	sess2.Since = "2026-12-22 10:05:00"
 	sess2.BytesRx, sess2.BytesTx = 50, 25
 	a.settleUsage([]VPNSession{sess2}, now.Add(6*time.Second))
 	snap = a.usage.snapshot(a.State.Users[0], now.Add(6*time.Second))
-	if snap.TotalBytes != 1200 {
-		t.Fatalf("reset changed total to %d", snap.TotalBytes)
+	if snap.TotalBytes != 1275 {
+		t.Fatalf("new session total = %d, want 1275", snap.TotalBytes)
 	}
 
 	// Reloading the ledger from disk keeps the durable period counters.
 	reloaded := loadUsageManager(filepath.Join(tmp, "usage.json"))
-	if s2 := reloaded.snapshot(a.State.Users[0], now.Add(6*time.Second)); s2.TotalBytes != 1200 {
+	if s2 := reloaded.snapshot(a.State.Users[0], now.Add(6*time.Second)); s2.TotalBytes != 1275 {
 		t.Fatalf("reloaded total = %d", s2.TotalBytes)
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "usage.json")); err != nil {
@@ -236,6 +237,45 @@ func TestSettleUsageTracksWireGuardRoamingEndpoint(t *testing.T) {
 	snap := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second))
 	if snap.RxBytes != 600 || snap.TxBytes != 400 {
 		t.Fatalf("roaming usage = %+v", snap)
+	}
+}
+
+func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath = filepath.Join(tmp, "state.json")
+	eventsPath = filepath.Join(tmp, "events.json")
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
+	a := &App{State: State{Schema: 7, Users: []User{{Username: "live", Enabled: true}}}, skipApplyFiles: true}
+	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	now := time.Now()
+	sess := VPNSession{
+		Protocol: "openvpn", ClientID: "c1", Username: "live", TunnelIP: "10.8.0.2",
+		Since: "2026-12-21 17:00:00", BytesRx: 123456, BytesTx: 654321, Online: true,
+	}
+	// A session that predates the panel must have its whole counter included
+	// in the period total on first sight; otherwise 本期累计 < 本次连接.
+	a.settleUsage([]VPNSession{sess}, now)
+	snap := a.usage.snapshot(a.State.Users[0], now)
+	if snap.RxBytes != 123456 || snap.TxBytes != 654321 {
+		t.Fatalf("initial session usage = %+v", snap)
+	}
+	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	if snap2 := a.usage.snapshot(a.State.Users[0], now.Add(2*time.Second)); snap2.RxBytes != 123456 || snap2.TxBytes != 654321 {
+		t.Fatalf("unchanged tick double counted: %+v", snap2)
+	}
+
+	// Simulate an older ledger that stored only a small baseline: the next
+	// tick heals the shortfall once so the period covers the live session.
+	a.usage.mu.Lock()
+	periodKey, _, _ := billingPeriod(a.State.Users[0], now.Add(4*time.Second))
+	rec := ensureUsageRecord(&a.usage.store, periodKey, "live")
+	rec.RxBytes, rec.TxBytes = 10, 20
+	a.usage.mu.Unlock()
+	a.settleUsage([]VPNSession{sess}, now.Add(4*time.Second))
+	if healed := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second)); healed.RxBytes != 123456 || healed.TxBytes != 654321 {
+		t.Fatalf("short ledger not healed: %+v", healed)
 	}
 }
 

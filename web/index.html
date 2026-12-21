@@ -1312,7 +1312,7 @@
     function sessionTable(sessions) {
       if (!sessions.length) return '<div class="empty"><strong>当前没有在线会话</strong>路由器或客户端连接后会显示在这里。</div>';
       return `<div class="panel table-wrap"><table>
-        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源</th><th>连接时间</th><th>实时 / 累计流量</th><th>操作</th></tr></thead>
+        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源</th><th>连接时间</th><th>实时速率</th><th>累计流量</th><th>操作</th></tr></thead>
         <tbody>${sessions.map((s) => {
           let action = '<span class="muted">—</span>';
           if (s.protocol === 'l2tp' && s.interface) {
@@ -1326,7 +1326,8 @@
           <td><code>${esc(s.tunnel_ip || '—')}</code>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</td>
           <td><code>${esc(s.remote || '—')}</code></td>
           <td class="muted">${esc(fmtTime(s.since))}</td>
-          <td><div>↓ ${fmtRate(s.rx_rate)} · ↑ ${fmtRate(s.tx_rate)}</div><div class="subtle">本次连接 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期累计 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
+          <td><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div></td>
+          <td><div>本次连接累计 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期累计 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
           <td>${action}</td>
         </tr>`;
         }).join('')}</tbody></table></div>`;
@@ -2269,7 +2270,7 @@
           <span class="count" id="session-count">${sessions.length} 个在线连接</span>
         </div>
         <div id="sessions-live">${sessionTable(sessions)}</div>
-        <div class="subtle" style="margin-top:12px">会话来自 OpenVPN 状态文件、WireGuard 对端握手和 PPP 接口。</div>`;
+        <div class="subtle" style="margin-top:12px">会话来自 OpenVPN 状态文件、WireGuard 对端握手和 PPP 接口。实时速率是每秒流量（B/s）；“本次连接累计”从本次连接建立起算（重连归零），“本期累计”是账号当前计费周期累计（含本次连接，重连不清零）。</div>`;
     }
 
     function filteredEvents() {

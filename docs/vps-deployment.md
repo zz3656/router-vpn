@@ -153,3 +153,11 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - 新增 `cycle_mode=quarter`：按自然季度（Q1 1/1-4/1、Q2 4/1-7/1、Q3 7/1-10/1、Q4 10/1-次年 1/1，默认 Asia/Shanghai）累计，周期键 `quarter:YYYY-Qn`，跨季度重新计量。
 - schema 6→7 迁移为本机/VPS/预览补入预置规则 `包季不限量（限速）`：自然季度不限流量，上行 1024 kbit/s、下行 4096 kbit/s；规则页/规则编辑抽屉/用户计费抽屉的周期套餐下拉新增“自然季度”；表头仍为“套餐类型 / 周期”，新增规则显示“周期套餐·自然季度”。现有用户仍保持自定义/不限量，未自动套用。
 - 验证：本机、VPS、预览 GET `/api/billing/rules` 均有 4 条规则且包含 `quarter` 的包季规则；现有用户 `test`/`xunmeng`/预览 fixture 均无 `billing_rule_id`；预览 1440px 验证规则表与下拉 `周期套餐:自然周/自然月/自然季度/自然年`；单元测试覆盖 Q4/Q1 季度边界和 quarter 规则套用，`go test ./...`、`go vet`、`gofmt`、`node --check` 通过。
+
+## 2026-12-22 02:58 修正流量展示命名与本期/本次累计口径
+
+部署二进制 SHA256：`b5d2ae0127ec543458b227594be589b4668de9d42b1e1d337bcb8d7ba277332f`（本机、VPS、本地预览均已更新；本机/VPS 仅重启 `router-vpn.service`，协议服务保持 active）。
+
+- 在线连接表拆分为独立“实时速率”和“累计流量”两列，“累计流量”下明确区分“本次连接累计”和“本期累计”，并注明单位/口径。
+- 修复本期累计小于本次连接的问题：`settleUsage` 首次见到在线会话时计入其当前累计计数；旧账本若本期累计低于在线会话计数，下一轮自动补齐差额。本机/VPS/预览的 `/api/sessions` 现均满足 `period_rx_bytes`/`period_tx_bytes` 不小于对应会话的 `bytes_rx`/`bytes_tx`（VPS `xunmeng` 本次累计与本期累计已对齐为 48,312 B；预览 `alice` 本次累计与本期累计已对齐为 123,456 / 654,321 B）。
+- 新增 `TestSettleUsageCountsInitialSessionAndHealsShortLedger`；`gofmt`、`go vet ./...`、`go test -count=1 ./...`、`node --check` 通过；预览 1440px 验证表头“实时速率 | 累计流量”和两行累计口径。
