@@ -40,6 +40,7 @@ const (
 var (
 	statePath   = envOrDefault("ROUTER_VPN_STATE", dataDir+"/state.json")
 	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "0.0.0.0:8080")
+	eventsPath  = envOrDefault("ROUTER_VPN_EVENTS", filepath.Dir(statePath)+"/events.json")
 )
 
 func envOrDefault(key, fallback string) string {
@@ -138,7 +139,7 @@ func serve() {
 	a.system = newSystemSampler()
 	go a.system.run()
 	go a.runL2TPReaper()
-	_ = runSystemctl("start", "router-vpn-nat.service")
+	_ = runSystemctl("restart", "router-vpn-nat.service")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth/login", a.handleLogin)
 	mux.HandleFunc("/api/auth/logout", a.withSession(a.handleLogout))
@@ -204,7 +205,7 @@ func loadApp() (*App, error) {
 		return nil, errors.New("state is missing panel credentials")
 	}
 	changed := normalizeState(&st)
-	a := &App{State: st, sessions: make(map[string]*adminSession)}
+	a := &App{State: st, sessions: make(map[string]*adminSession), events: loadEventsFile(eventsPath)}
 	if changed {
 		if err := a.saveLocked(); err != nil {
 			log.Printf("state migration save warning: %v", err)
@@ -776,7 +777,7 @@ func (a *App) setService(name string, enabled bool) error {
 		if err := writeOpenVPNServerConfig(a.State); err != nil {
 			return err
 		}
-		if err := runSystemctl("start", "router-vpn-nat.service"); err != nil {
+		if err := runSystemctl("restart", "router-vpn-nat.service"); err != nil {
 			log.Printf("nat service warning: %v", err)
 		}
 		if enabled {
@@ -787,7 +788,7 @@ func (a *App) setService(name string, enabled bool) error {
 		if err := writeL2TPConfigs(a.State); err != nil {
 			return err
 		}
-		_ = runSystemctl("start", "router-vpn-nat.service")
+		_ = runSystemctl("restart", "router-vpn-nat.service")
 		if enabled {
 			if err := restartUnit("strongswan-starter.service"); err != nil {
 				return err
@@ -800,7 +801,7 @@ func (a *App) setService(name string, enabled bool) error {
 		if err := writeWireGuardConfig(a.State); err != nil {
 			return err
 		}
-		if err := runSystemctl("start", "router-vpn-nat.service"); err != nil {
+		if err := runSystemctl("restart", "router-vpn-nat.service"); err != nil {
 			log.Printf("nat service warning: %v", err)
 		}
 		if enabled {

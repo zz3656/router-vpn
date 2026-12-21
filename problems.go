@@ -25,6 +25,7 @@ type problemInput struct {
 	WANFound    bool
 	WANName     string
 	WANUp       bool
+	NATMissing  []string
 	DiskPercent float64
 	DiskUsed    int64
 	DiskTotal   int64
@@ -71,6 +72,13 @@ func buildProblems(in problemInput) []Problem {
 			Code: "wan.down", Level: "error",
 			Title:  "WAN 接口 " + in.WANName + " 离线",
 			Detail: "默认路由所在接口处于 down 状态，VPN 客户端无法出网",
+		})
+	}
+	if len(in.NATMissing) > 0 {
+		out = append(out, Problem{
+			Code: "nat.missing", Level: "error",
+			Title:  "NAT 转发规则缺失",
+			Detail: "缺少：" + strings.Join(in.NATMissing, "；") + "。VPN 客户端可能无法访问外网，可重启 router-vpn-nat.service 重新写入规则",
 		})
 	}
 	if in.DiskPercent >= 92 {
@@ -190,6 +198,9 @@ func (a *App) collectProblems() []Problem {
 				break
 			}
 		}
+	}
+	if missing, checked := checkNATRules(); checked {
+		in.NATMissing = missing
 	}
 	in.Sessions = a.collectSessions()
 	return buildProblems(in)
