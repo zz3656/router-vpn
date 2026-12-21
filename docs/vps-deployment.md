@@ -36,7 +36,7 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
   - UDP 1701：xl2tpd
   - UDP 51820：WireGuard
 - systemd：`router-vpn-nat`、`router-vpn`、`router-vpn-openvpn`、`wg-quick@wg0`、`strongswan-starter`、`xl2tpd` 全部 active + enabled
-- 受管配置：`/etc/router-vpn/openvpn/server.conf`（`compress migrate`、`management /var/run/router-vpn-openvpn.sock unix`、`status ... 5`）、`/etc/wireguard/wg0.conf`、`/etc/ipsec.conf`（`uniqueids=yes`）、`/etc/xl2tpd/xl2tpd.conf`、`/etc/ppp/options.xl2tpd`（`lcp-echo-interval 0`/`lcp-echo-failure 0`）、`/etc/ppp/ip-up.d/router-vpn`；state 权限 0600。
+- 受管配置：`/etc/router-vpn/openvpn/server.conf`（`keepalive 10 60`、`compress migrate`、`management /var/run/router-vpn-openvpn.sock unix`、`status ... 5`）、`/etc/wireguard/wg0.conf`、`/etc/ipsec.conf`（`uniqueids=yes`）、`/etc/xl2tpd/xl2tpd.conf`、`/etc/ppp/options.xl2tpd`（`lcp-echo-interval 0`/`lcp-echo-failure 0`）、`/etc/ppp/ip-up.d/router-vpn`；state 权限 0600。
 - IPv4 转发已开启，`10.8.0.0/24`、`10.66.0.0/24`、`10.77.0.0/24` 的 MASQUERADE 规则出接口为 `enp1s0`。
 - UFW 规则已验证包含 8080/tcp、1194/udp、1701/udp、500/udp、4500/udp、51820/udp。
 
@@ -53,6 +53,10 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
    - ping `10.66.0.1`：2/2 成功；经 WireGuard 访问 `223.5.5.5`：3/3 成功；`10.66.0.0/24` MASQUERADE 计数增加。
 5. **会话管理**：删除临时用户 `e2etest` 后面板日志出现 `MANAGEMENT: CMD 'kill e2etest'`，OpenVPN 会话被清理；最终 `/api/users`、`/api/sessions`、`/api/problems` 均为空，`wg0` 无 peer、`/etc/ppp/chap-secrets` 无测试用户条目。
 6. **L2TP/IPsec**：strongSwan 已加载 `routervpn-l2tp`（IKEv1、PSK、MODP3072 等提议），`xl2tpd` 监听 1701，500/4500/1701 UDP 已放行；本轮尚未用独立 L2TP 客户端完成实际拨号数据面测试（需要 iKuai 或第二台客户端对接）。
+7. **OpenVPN 保活/失效会话清理（2026-12-22 追加）**：服务端改为 `keepalive 10 60`，`PUSH_REPLY` 向客户端下发 `ping 10, ping-restart 60`；用 `comp-lzo adaptive` 的 network namespace 客户端实测：
+   - 空闲 135 秒后会话仍在线（期间客户端按 `ping 10` 发送保活，`Bytes Received` 从 0 增至 3237，未触发 `Inactivity timeout`）。
+   - 对客户端 `kill -9` 模拟异常掉线后，约 131 秒服务端记录 `Inactivity timeout (--ping-restart)` 并移除会话，面板不再长期显示假在线。
+   - 该配置必须与 `compress migrate` 同时启用；早期数据通道压缩不兼容时会误踢 iKuai 空闲会话。
 
 ## 本轮修复
 
@@ -63,6 +67,6 @@ systemctl enable --now router-vpn-nat.service router-vpn.service \
 ## 已知限制 / 后续
 
 - 面板当前为明文 HTTP，公网长期使用建议加域名和 HTTPS 反向代理。
-- OpenVPN 为兼容 iKuai 保留 `ping 10`（不设 `ping-restart`），异常断线会话可能暂留在状态文件/地址池；可用面板连接页逐条“断开”（management `client-kill`），停用/删除/改密用户也会触发清理，重启 `router-vpn-openvpn.service` 可清空全部会话。
+- OpenVPN 服务端通过 `keepalive 10 60` 下发客户端保活并在约 120 秒后清理异常断线会话；已用 `comp-lzo adaptive` 客户端验证空闲 135 秒不掉、`kill -9` 后约 131 秒自动清理。仍需用真实 iKuai 客户端在线复测确认其处理推送的 `ping 10`/`ping-restart 60`。
 - 真实 L2TP 客户端的端到端拨号数据面测试待补（当前仅验证服务配置、监听和端口放行）。
 - 本机默认经过 Clash TUN，外部探测需绑定源地址（如 `curl --interface 172.16.0.2`）；VPS 镜像自带的 UFW 若不打开 8080 会表现为面板公网超时。
