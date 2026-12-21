@@ -1,0 +1,389 @@
+package main
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	sessionCookie = "rv_session"
+
+	// loginFailureLimit failed logins from one IP inside loginFailureWindow
+	// temporarily lock that IP out for loginLockoutPeriod.
+	loginFailureLimit  = 10
+	loginFailureWindow = 5 * time.Minute
+	loginLockoutPeriod = 5 * time.Minute
+)
+
+var defaultDNS = []string{"223.5.5.5", "119.29.29.29"}
+
+type adminSession struct {
+	Token    string
+	Username string
+	CSRF     string
+	Expires  time.Time
+}
+
+type loginAttempt struct {
+	failures     int
+	windowStart  time.Time
+	blockedUntil time.Time
+}
+
+// loginLimiter throttles password guessing per client IP. It lives in panel
+// memory only, matching the in-memory admin session model.
+type loginLimiter struct {
+	mu       sync.Mutex
+	attempts map[string]*loginAttempt
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{attempts: make(map[string]*loginAttempt)}
+}
+
+// allow reports whether ip may try to log in at now; when denied it also
+// returns how long the caller should wait.
+func (l *loginLimiter) allow(ip string, now time.Time) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a, ok := l.attempts[ip]
+	if !ok {
+		return true, 0
+	}
+	if now.Before(a.blockedUntil) {
+		return false, a.blockedUntil.Sub(now)
+	}
+	if now.Sub(a.windowStart) > loginFailureWindow {
+		delete(l.attempts, ip)
+	}
+	return true, 0
+}
+
+// fail records one failed attempt and reports whether this attempt triggered
+// a lockout.
+func (l *loginLimiter) fail(ip string, now time.Time) (locked bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.attempts) > 512 {
+		for key, old := range l.attempts {
+			if now.After(old.blockedUntil) && now.Sub(old.windowStart) > 2*loginFailureWindow {
+				delete(l.attempts, key)
+			}
+		}
+	}
+	a := l.attempts[ip]
+	if a == nil || (!a.blockedUntil.IsZero() && !now.Before(a.blockedUntil)) ||
+		(a.blockedUntil.IsZero() && now.Sub(a.windowStart) > loginFailureWindow) {
+		a = &loginAttempt{windowStart: now}
+		l.attempts[ip] = a
+	}
+	a.failures++
+	if a.failures >= loginFailureLimit {
+		a.failures = 0
+		a.windowStart = now
+		a.blockedUntil = now.Add(loginLockoutPeriod)
+		return true
+	}
+	return false
+}
+
+func (l *loginLimiter) succeed(ip string) {
+	l.mu.Lock()
+	delete(l.attempts, ip)
+	l.mu.Unlock()
+}
+
+// clientIP returns the remote address of the direct TCP peer. Forwarded
+// headers are deliberately ignored because any client can spoof them.
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func (a *App) loginLimits() *loginLimiter {
+	a.limiterOnce.Do(func() {
+		if a.limiter == nil {
+			a.limiter = newLoginLimiter()
+		}
+	})
+	return a.limiter
+}
+
+type Event struct {
+	Time    string `json:"time"`
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+func normalizeState(st *State) bool {
+	changed := false
+	if st.Schema < 2 {
+		for i := range st.Users {
+			st.Users[i].Enabled = true
+		}
+		st.Schema = 2
+		changed = true
+	}
+	if len(st.DNS) == 0 {
+		st.DNS = append([]string(nil), defaultDNS...)
+		changed = true
+	}
+	if st.Schema < 3 {
+		st.Schema = 3
+		changed = true
+	}
+	return changed
+}
+
+func (a *App) appendEvent(level, message string) {
+	a.mu.Lock()
+	a.appendEventLocked(level, message)
+	a.mu.Unlock()
+}
+
+func (a *App) appendEventLocked(level, message string) {
+	a.events = append(a.events, Event{
+		Time:    time.Now().Format(time.RFC3339),
+		Level:   level,
+		Message: message,
+	})
+	if len(a.events) > 200 {
+		a.events = append([]Event(nil), a.events[len(a.events)-200:]...)
+	}
+}
+
+func (a *App) currentSession(r *http.Request) (*adminSession, bool) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil || cookie.Value == "" {
+		return nil, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sessions == nil {
+		a.sessions = make(map[string]*adminSession)
+	}
+	s, ok := a.sessions[cookie.Value]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(s.Expires) {
+		delete(a.sessions, cookie.Value)
+		return nil, false
+	}
+	return s, true
+}
+
+func (a *App) withSession(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s, ok := a.currentSession(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			csrf := r.Header.Get("X-CSRF-Token")
+			if subtle.ConstantTimeCompare([]byte(csrf), []byte(s.CSRF)) != 1 {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "CSRF 校验失败"})
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	ip := clientIP(r)
+	now := time.Now()
+	if allowed, wait := a.loginLimits().allow(ip, now); !allowed {
+		retryAfter := int(wait/time.Second) + 1
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("登录失败次数过多，请在 %d 秒后重试", retryAfter)})
+		return
+	}
+	a.mu.Lock()
+	adminUser, adminPass := a.State.AdminUser, a.State.AdminPassword
+	ok := subtle.ConstantTimeCompare([]byte(req.Username), []byte(adminUser)) == 1 &&
+		subtle.ConstantTimeCompare([]byte(req.Password), []byte(adminPass)) == 1
+	if !ok {
+		a.appendEventLocked("warn", "管理员登录失败："+req.Username)
+		a.mu.Unlock()
+		if locked := a.loginLimits().fail(ip, now); locked {
+			a.appendEvent("warn", "登录失败次数过多，暂时拒绝客户端 "+ip)
+			w.Header().Set("Retry-After", strconv.Itoa(int(loginLockoutPeriod/time.Second)))
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "登录失败次数过多，请 5 分钟后再试"})
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
+		return
+	}
+	a.loginLimits().succeed(ip)
+	for token, old := range a.sessions {
+		if now.After(old.Expires) {
+			delete(a.sessions, token)
+		}
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		a.mu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建会话"})
+		return
+	}
+	csrf, err := randomToken(24)
+	if err != nil {
+		a.mu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建会话"})
+		return
+	}
+	if a.sessions == nil {
+		a.sessions = make(map[string]*adminSession)
+	}
+	a.sessions[token] = &adminSession{
+		Token:    token,
+		Username: adminUser,
+		CSRF:     csrf,
+		Expires:  time.Now().Add(12 * time.Hour),
+	}
+	a.appendEventLocked("info", "管理员登录")
+	a.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   12 * 60 * 60,
+	})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"user": adminUser, "csrf": csrf})
+}
+
+// isHTTPSRequest reports whether the browser reached the panel over HTTPS,
+// either directly or through a TLS-terminating reverse proxy (Caddy/Nginx).
+func isHTTPSRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		a.mu.Lock()
+		delete(a.sessions, cookie.Value)
+		a.appendEventLocked("info", "管理员退出登录")
+		a.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	s, ok := a.currentSession(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"user": s.Username, "csrf": s.CSRF})
+}
+
+func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if !validPassword(req.NewPassword) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "新密码长度 4-64，且不能含空白、引号或反斜杠"})
+		return
+	}
+	s, _ := a.currentSession(r)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if subtle.ConstantTimeCompare([]byte(req.OldPassword), []byte(a.State.AdminPassword)) != 1 {
+		a.appendEventLocked("warn", "修改管理员密码失败")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "当前密码错误"})
+		return
+	}
+	a.State.AdminPassword = req.NewPassword
+	if err := a.saveLocked(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
+		return
+	}
+	for token, other := range a.sessions {
+		if s != nil && token == s.Token {
+			continue
+		}
+		delete(a.sessions, token)
+		_ = other
+	}
+	a.appendEventLocked("info", "管理员修改密码")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	a.mu.Lock()
+	events := append([]Event(nil), a.events...)
+	a.mu.Unlock()
+	if len(events) > limit {
+		events = events[len(events)-limit:]
+	}
+	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
+		events[i], events[j] = events[j], events[i]
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"events": events})
+}

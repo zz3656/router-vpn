@@ -1,0 +1,16 @@
+{
+  "schema": 3,
+  "admin_user": "admin",
+  "admin_password": "smoke-pass-123",
+  "public_host": "172.16.0.2",
+  "dns": ["223.5.5.5", "119.29.29.29"],
+  "l2tp_psk": "smoke-test-psk",
+  "wg_server_private_key": "cPrivSmokeTestKey000000000000000000000000000=",
+  "wg_server_public_key": "cPubSmokeTestKey0000000000000000000000000000=",
+  "wg_next_ip": 4,
+  "l2tp_next_ip": 4,
+  "users": [
+    {"username": "alice", "password": "pw", "enabled": true, "wg_private_key": "k1", "wg_public_key": "pub1", "wg_preshared_key": "psk1", "wg_address": "10.66.0.2", "l2tp_address": "10.77.0.2", "created_at": "2026-12-20T10:00:00+08:00"},
+    {"username": "bob", "password": "pw", "enabled": false, "wg_private_key": "k2", "wg_public_key": "pub2", "wg_preshared_key": "psk2", "wg_address": "10.66.0.3", "l2tp_address": "10.77.0.3", "created_at": "2026-12-20T10:00:00+08:00"}
+  ]
+}

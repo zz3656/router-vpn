@@ -1,0 +1,143 @@
+# RouterVPN
+
+一个面向爱快、RouterOS 等路由器客户端的轻量 VPN 服务端。
+
+当前 MVP 支持：
+
+- **OpenVPN**：UDP 1194，CA + 用户名/密码认证，不要求 tls-crypt（兼容爱快 OpenVPN 客户端）。
+- **L2TP/IPsec**：UDP 1701 + IKEv1/500/4500，PSK + 用户名/密码，IKE 提议包含 `modp3072`（兼容爱快）。
+- **WireGuard**：UDP 51820，每个用户独立密钥和 IP。
+- 管理面板 V2：登录会话、概览、用户管理（新增/编辑/停用/重置密码/WG 密钥）、服务启停与重启、独立连接/日志页、公网地址/DNS 设置、路由器接入指南。
+- 概览实时仪表：接口吞吐曲线（默认全部接口合计，可切换 WAN / WireGuard / OpenVPN / L2TP）、CPU/内存/Swap/存储趋势卡、TCP/UDP 连接趋势、主机与面板信息、接口状态表。
+
+尚未包含的协议：IKEv2、PPTP、SSTP。PPTP 已过时且在 Ubuntu 26.04 官方源中不可用。
+
+## 当前实验环境
+
+- 服务端：`172.16.0.2`（局域网 Ubuntu）
+- 面板：`http://172.16.0.2:8080/`
+- 面板认证：管理员账号 `admin` + 密码登录，Cookie 会话（12 小时），状态变更带 CSRF 校验
+- 运行方式：systemd 管理
+
+## 代码与运行结构
+
+- 源码：`/home/ceasar/projects/router-vpn`（旧路径 `/home/ceasar/router-vpn` 保留为符号链接）
+- 运行二进制：`/opt/router-vpn/router-vpn`
+- 状态文件：`/var/lib/router-vpn/state.json`（含管理员密码、用户密码和密钥，权限 0600）
+- OpenVPN 配置：`/etc/router-vpn/openvpn/`
+- WireGuard 配置：`/etc/wireguard/wg0.conf`
+- L2TP/IPsec 配置：`/etc/ipsec.conf`、`/etc/ipsec.secrets`、`/etc/xl2tpd/xl2tpd.conf`、`/etc/ppp/options.xl2tpd`、`/etc/ppp/chap-secrets`
+
+systemd 单元：
+
+- `router-vpn.service`：面板
+- `router-vpn-nat.service`：IP 转发和 NAT
+- `router-vpn-openvpn.service`：OpenVPN
+- `wg-quick@wg0.service`：WireGuard
+- `strongswan-starter.service` / `xl2tpd.service`：L2TP/IPsec
+
+## 路由器侧配置
+
+### OpenVPN
+
+1. 下载用户对应的 `.ovpn` 配置（面板中的 “OpenVPN 配置”）。
+2. 认证方式选择账号认证。
+3. 不要填写 tls-crypt / tls-auth 密钥。
+4. CA 使用配置内附带的，或者面板的 “下载 OpenVPN CA”。
+5. 服务端不推送默认路由。爱快 OpenVPN 客户端需要在“添加路由”里至少加入 `10.8.0.0/24`，再按需要加入目标网段或配置策略路由。
+
+### L2TP/IPsec
+
+- 服务器：`172.16.0.2`
+- 预共享密钥（PSK）：在面板“用户详情 → 接入地址”或“设置”页内查看
+- 用户名/密码：面板用户列表中的账号
+- IKE 提议已包含 `AES128/SHA256/MODP3072`、`AES128/SHA256/MODP2048` 等常用组合。
+
+### WireGuard
+
+导入面板下载的 `.conf`。客户端 AllowedIPs 默认是 `0.0.0.0/0`，在路由器上按需要改成策略路由使用的网段。
+
+## 开发说明
+
+纯 Go 标准库实现，无第三方 Go 依赖；前端是单个嵌入式 HTML 文件。
+
+当前 UI 设计约束见 `PRODUCT.md` 与 `DESIGN.md`。V2 的页面为：
+
+- 概览：顶部运行状态与快捷操作（管理服务/历史趋势/日志/设置/重启全部 VPN）、问题横幅、资源趋势（CPU/RAM/Swap/存储）、接口吞吐、TCP/UDP 连接、主机/面板摘要、接口表、在线会话、最近事件
+- 问题横幅：每个页面顶部显示 `/api/problems` 汇总的待关注项（协议服务停止/异常、WAN 缺失或离线、存储/内存阈值、同一用户重复 L2TP 会话、地址池将满），带跳转入口，全部正常时隐藏
+- 历史趋势弹窗：`/api/system/history?range=5m|30m|1h|6h|24h`，展示 CPU、内存/Swap、网络吞吐、TCP/UDP 连接、存储、系统负载、面板内存 7 张图；2 秒原始序列保留 1 小时，1 分钟平均序列保留 24 小时（内存内，进程重启后重新开始）
+- 用户：搜索/筛选、新增、停用、重置密码、重新生成 WG 密钥、删除、配置下载
+- 服务：OpenVPN / L2TP/IPsec / WireGuard 的启停、重启与故障提示
+- 连接：在线隧道协议筛选、接口与流量
+- 日志：按级别和关键词筛选内存事件
+- 设置：公网访问地址、DNS、L2TP PSK、WireGuard 公钥、CA、管理员密码和路由器接入指南
+
+概览的 `/api/system` 每 2 秒采样一次，保留最近 90 个采样点（约 3 分钟）；资源卡、吞吐/连接图、实时速率、主机摘要和接口表随页面停留在线刷新。服务状态、用户、会话和事件列表每 10 秒静默刷新一次；吞吐和连接图支持悬停查看采样点时间与数值。接口流量监控只展示 WAN 与在线接口，不展示 Linux 残留的 down VPN 接口；采样来自 `/proc/stat`、`/proc/meminfo`、`/proc/net/sockstat`、`/proc/net/dev`、`/sys/class/net`，磁盘占用通过 Linux `statfs` 获取，面板内存/协程来自 Go runtime。
+
+在线会话的采集方式：OpenVPN 读取状态文件并兼容 status-version 1/2/3（新生成的 `server.conf` 写入 `status-version 3`，需 OpenVPN 重启后生效；v1 只有用户名、来源地址和流量，没有虚拟 IP；v2/v3 的 `HEADER`/`CLIENT_LIST` 前缀行会按表头列名解析，并支持制表符和逗号两种分隔）；WireGuard 取 `wg show wg0 dump` 中 180 秒内握手的对端；L2TP 取 `ip -4 -o addr show` 的 `ppp*` 接口，隧道 IP 用对端分配的地址，来源地址来自 `ip l2tp show session/tunnel`（面板以 root 运行时可取到，否则显示 —）。
+
+首页信息架构参考并整合了 W-UI 的概览优点（资源卡 + 迷你趋势、跨接口吞吐与累计/峰值、TCP/UDP 连接曲线、主机/面板摘要、接口表），保留 RouterVPN 的浅色蓝色运维风格。详细调研与取舍见 `docs/w-ui-research/RESEARCH.md`。
+
+界面支持 **浅色 / 深色 / 纯黑** 三套主题，顶栏主题按钮循环切换并写入 `localStorage`；默认浅色。主题会同步覆盖导航、表格、表单、抽屉、弹窗、状态徽标以及 Canvas 图表配色。
+
+V2 设置保存说明：
+
+- 公网地址或 DNS 变更会写入 state（schema 3）并重写 OpenVPN/L2TP/WireGuard 配置。
+- DNS 变更会重启运行中的 OpenVPN；公网地址变更会重启运行中的 L2TP/IPsec，现有客户端需要重连。
+- 公网地址变更不会自动重新签发 OpenVPN 服务端证书。
+- 即使设置值未变化，保存也会重写受管配置文件（幂等），用于修复上次写入部分失败后的配置漂移。
+
+用户地址分配说明：
+
+- WireGuard（`10.66.0.0/24`）和 L2TP（`10.77.0.0/24`）从 `.2` 到 `.254` 分配，永远选择当前最低的空闲地址；删除用户后会立即释放并复用地址，不再只增不减。
+- `wg_next_ip` / `l2tp_next_ip` 仅作为兼容旧 state 的高水位记录保留，不再作为分配依据。
+
+登录与会话安全：
+
+- 同一客户端 IP 在 5 分钟内连续失败 10 次会触发 5 分钟锁定，期间返回 HTTP 429 和 `Retry-After`（错误信息里也会显示等待秒数）；成功登录会清除失败计数；锁定状态保存在面板内存中，重启后清空。
+- 限流按 TCP 直连对端 IP 计算，不信任 `X-Forwarded-For`。若面板挂在反向代理后面，所有请求会共享代理 IP，需要按代理层限流或调整部署。
+- 面板 HTTP 服务设置读头/读/写/空闲超时，收到 SIGTERM/SIGINT 会优雅关闭；响应头包含 CSP、`Permissions-Policy`，HTTPS（含 `X-Forwarded-Proto: https`）时追加 HSTS。
+- `state.json` 写入会 `fsync` 临时文件并原子重命名；用户配置写入失败时会回滚内存和磁盘状态，避免“状态已改、配置未生效”。
+
+本地构建（macOS 交叉编译 Linux；本机 Ubuntu 可直接用项目内的用户态 Go 工具链 `.toolchain/go/bin`，无需 sudo）：
+
+```sh
+export PATH="$PWD/.toolchain/go/bin:$PATH"
+go vet ./...
+go test ./...
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dist/router-vpn .
+```
+
+测试覆盖 OpenVPN 状态文件（status-version 1/2/3，含 v2/v3 的 `HEADER,CLIENT_LIST` 真实前缀格式）解析、L2TP 会话地址与远端
+地址、设置与主机名校验、状态迁移、配置生成、安全响应头（CSP/Permissions-Policy/HSTS）与登录 Cookie、登录限流与锁定、地址池回收复用。
+
+本地预览（不写系统目录，以当前用户运行 `dist/router-vpn`，用 `dev/` 下的假数据）：
+
+```sh
+./dev/run-preview.sh
+```
+
+默认监听 `http://127.0.0.1:18080/`（管理员 `admin` / `smoke-pass-123`，仅限本地预览），
+可用 `ROUTER_VPN_LISTEN` 覆盖。非 root 启动时 `systemctl start router-vpn-nat.service`
+会等待 polkit 约 15 秒后才继续，属预期现象。说明见 `dev/README.md`。
+
+初始化生成 CA、WireGuard 密钥、PSK、管理员账号：
+
+```sh
+sudo /opt/router-vpn/router-vpn init
+```
+
+启动面板：
+
+```sh
+sudo systemctl enable --now router-vpn.service
+```
+
+## 安全说明
+
+这是内网测试/早期版本：
+
+- 面板已使用登录会话、HttpOnly Cookie 与 CSRF 校验；当前仍走 HTTP，面向公网前应加 HTTPS（Caddy/Nginx）。
+- 密码协议需要明文保存密码（L2TP/CHAP 需要）；状态文件权限为 0600，仅 root 可读。
+- 管理员会话保存在进程内存中，面板重启后需要重新登录。
+- 公网部署前请在“设置”页修改 `public_host`/DNS，并按需要重新签发 OpenVPN 服务端证书；当前默认是局域网地址 `172.16.0.2`。

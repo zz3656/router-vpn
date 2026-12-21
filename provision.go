@@ -1,0 +1,516 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	openVPNDir     = "/etc/router-vpn/openvpn"
+	openVPNServer  = "/etc/router-vpn/openvpn/server.conf"
+	openVPNAuthSh  = "/opt/router-vpn/openvpn-auth.sh"
+	wireGuardConf  = "/etc/wireguard/wg0.conf"
+	ipsecConf      = "/etc/ipsec.conf"
+	ipsecSecrets   = "/etc/ipsec.secrets"
+	xl2tpdConf     = "/etc/xl2tpd/xl2tpd.conf"
+	pppOptions     = "/etc/ppp/options.xl2tpd"
+	pppChapSecrets = "/etc/ppp/chap-secrets"
+	l2tpSecrets    = "/etc/xl2tpd/l2tp-secrets"
+)
+
+func initInstall() error {
+	if _, err := os.Stat(statePath); err == nil {
+		return fmt.Errorf("state already exists at %s", statePath)
+	}
+	publicHost := strings.TrimSpace(os.Getenv("ROUTER_VPN_PUBLIC_HOST"))
+	if publicHost == "" {
+		publicHost = "172.16.0.2"
+	}
+	for _, d := range []string{baseDir, dataDir, etcDir, openVPNDir, "/etc/wireguard", filepath.Join(etcDir, "backup")} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			return err
+		}
+	}
+	backupOnce(ipsecConf)
+	backupOnce(ipsecSecrets)
+	backupOnce(xl2tpdConf)
+	backupOnce(pppChapSecrets)
+	if err := generateOpenVPNCerts(publicHost); err != nil {
+		return err
+	}
+	wgPriv, err := wgGenKey()
+	if err != nil {
+		return err
+	}
+	wgPub, err := wgPubKey(wgPriv)
+	if err != nil {
+		return err
+	}
+	psk, err := randomToken(24)
+	if err != nil {
+		return err
+	}
+	adminPass, err := randomToken(12)
+	if err != nil {
+		return err
+	}
+	st := State{
+		Schema:             3,
+		AdminUser:          "admin",
+		AdminPassword:      adminPass,
+		PublicHost:         publicHost,
+		DNS:                append([]string(nil), defaultDNS...),
+		L2TPPSK:            psk,
+		WGServerPrivateKey: wgPriv,
+		WGServerPublicKey:  wgPub,
+		WGNextIP:           2,
+		L2TPNextIP:         2,
+		Users:              []User{},
+	}
+	a := &App{State: st}
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	if err := writeOpenVPNAuthScript(); err != nil {
+		return err
+	}
+	if err := writeOpenVPNServerConfig(st); err != nil {
+		return err
+	}
+	if err := writeL2TPConfigs(st); err != nil {
+		return err
+	}
+	if err := writeWireGuardConfig(st); err != nil {
+		return err
+	}
+	if err := writeNATScript(); err != nil {
+		return err
+	}
+	if err := writeSystemdUnits(); err != nil {
+		return err
+	}
+	if err := runCmdOK("systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	_ = runCmdOK("systemctl", "disable", "--now", "strongswan-starter.service")
+	_ = runCmdOK("systemctl", "disable", "--now", "xl2tpd.service")
+	_ = runCmdOK("systemctl", "enable", "--now", "router-vpn-nat.service")
+	fmt.Printf("RouterVPN initialized\n")
+	fmt.Printf("Panel:      http://%s:8080/\n", publicHost)
+	fmt.Printf("Admin:      %s\n", st.AdminUser)
+	fmt.Printf("Password:   %s\n", st.AdminPassword)
+	fmt.Printf("L2TP PSK:   %s\n", st.L2TPPSK)
+	fmt.Printf("WG public:  %s\n", st.WGServerPublicKey)
+	return nil
+}
+
+func backupOnce(path string) {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	dst := filepath.Join(etcDir, "backup", filepath.Base(path)+".orig")
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	_ = os.WriteFile(dst, src, 0600)
+}
+
+func execute(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func runCmdOK(name string, args ...string) error {
+	_, err := execute(name, args...)
+	return err
+}
+
+func generateOpenVPNCerts(publicHost string) error {
+	if err := os.MkdirAll(openVPNDir, 0700); err != nil {
+		return err
+	}
+	caKey := filepath.Join(openVPNDir, "ca.key")
+	caCert := filepath.Join(openVPNDir, "ca.crt")
+	srvKey := filepath.Join(openVPNDir, "server.key")
+	srvCSR := filepath.Join(openVPNDir, "server.csr")
+	srvCert := filepath.Join(openVPNDir, "server.crt")
+	if _, err := runCmdOK2("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650",
+		"-keyout", caKey, "-out", caCert, "-subj", "/CN=RouterVPN-CA",
+		"-addext", "basicConstraints=critical,CA:TRUE",
+		"-addext", "keyUsage=critical,keyCertSign,cRLSign"); err != nil {
+		return err
+	}
+	if _, err := runCmdOK2("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-sha256",
+		"-keyout", srvKey, "-out", srvCSR, "-subj", "/CN=router-vpn"); err != nil {
+		return err
+	}
+	san := "IP:172.16.0.2"
+	if ip := net.ParseIP(publicHost); ip != nil {
+		if publicHost != "172.16.0.2" {
+			san += ",IP:" + publicHost
+		}
+	} else {
+		san += ",DNS:" + publicHost
+	}
+	extPath := filepath.Join(openVPNDir, "server.ext")
+	ext := "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=" + san + "\n"
+	if err := os.WriteFile(extPath, []byte(ext), 0600); err != nil {
+		return err
+	}
+	if _, err := runCmdOK2("openssl", "x509", "-req", "-in", srvCSR, "-CA", caCert, "-CAkey", caKey,
+		"-CAcreateserial", "-out", srvCert, "-days", "3650", "-sha256", "-extfile", extPath); err != nil {
+		return err
+	}
+	return nil
+}
+
+func runCmdOK2(name string, args ...string) (string, error) {
+	return execute(name, args...)
+}
+
+func writeOpenVPNAuthScript() error {
+	script := "#!/bin/sh\nexec /opt/router-vpn/router-vpn auth-file \"$1\"\n"
+	if err := os.WriteFile(openVPNAuthSh, []byte(script), 0755); err != nil {
+		return err
+	}
+	return nil
+}
+
+func writeOpenVPNServerConfig(st State) error {
+	return os.WriteFile(openVPNServer, []byte(openVPNServerConfigText(st)), 0644)
+}
+
+func openVPNServerConfigText(st State) string {
+	var dnsPushes strings.Builder
+	for _, dns := range st.DNS {
+		fmt.Fprintf(&dnsPushes, "push \"dhcp-option DNS %s\"\n", dns)
+	}
+	return fmt.Sprintf(`port %d
+proto udp
+dev tun
+disable-dco
+topology subnet
+server 10.8.0.0 255.255.255.0
+ca %s/ca.crt
+cert %s/server.crt
+key %s/server.key
+dh none
+tls-server
+tls-version-min 1.2
+verify-client-cert none
+username-as-common-name
+duplicate-cn
+auth-user-pass-verify %s via-file
+script-security 3
+%s
+ping 10
+persist-key
+persist-tun
+status /var/lib/router-vpn/openvpn-status.txt
+status-version 3
+verb 3
+`, openVPNPort, openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, dnsPushes.String())
+}
+
+func openVPNClientConfig(publicHost string, user User) (string, error) {
+	ca, err := os.ReadFile(filepath.Join(openVPNDir, "ca.crt"))
+	if err != nil {
+		return "", err
+	}
+	return openVPNClientConfigText(publicHost, string(ca), user), nil
+}
+
+func openVPNClientConfigText(publicHost, ca string, user User) string {
+	return fmt.Sprintf(`client
+dev tun
+proto udp
+remote %s %d
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+remote-cert-tls server
+tls-version-min 1.2
+auth-user-pass
+cipher AES-256-GCM
+auth SHA256
+verb 3
+<ca>
+%s
+</ca>
+`, publicHost, openVPNPort, strings.TrimSpace(ca))
+}
+
+func writeL2TPConfigs(st State) error {
+	ipsec := fmt.Sprintf(`# Managed by RouterVPN
+config setup
+    uniqueids=no
+    charondebug="ike 1, cfg 1, net 1"
+
+conn %%default
+    keyexchange=ikev1
+    authby=secret
+    type=transport
+    left=%s
+    leftprotoport=17/%d
+    right=%%any
+    rightprotoport=17/%%any
+    rekey=no
+    dpdaction=clear
+    dpddelay=300s
+    dpdtimeout=120s
+    fragmentation=yes
+    forceencaps=yes
+
+conn routervpn-l2tp
+    auto=add
+    ike=aes128-sha256-modp3072,aes256-sha256-modp3072,aes128-sha256-modp2048,aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha1-modp2048,3des-sha1-modp1024!
+    esp=aes256-sha256,aes128-sha256,aes256-sha1,aes128-sha1,3des-sha1!
+`, st.PublicHost, l2tpPort)
+	if err := os.WriteFile(ipsecConf, []byte(ipsec), 0644); err != nil {
+		return err
+	}
+	secrets := fmt.Sprintf("# Managed by RouterVPN\n: PSK \"%s\"\n", st.L2TPPSK)
+	if err := os.WriteFile(ipsecSecrets, []byte(secrets), 0600); err != nil {
+		return err
+	}
+	l2tpAuth := fmt.Sprintf("* * %s\n", st.L2TPPSK)
+	if err := os.WriteFile(l2tpSecrets, []byte(l2tpAuth), 0600); err != nil {
+		return err
+	}
+	xl2tpd := fmt.Sprintf(`[global]
+port = %d
+access control = no
+auth file = %s
+max retries = 100
+
+[lns default]
+challenge = no
+assign ip = no
+require chap = yes
+refuse pap = yes
+require authentication = yes
+name = router-vpn
+pppoptfile = %s
+length bit = yes
+`, l2tpPort, l2tpSecrets, pppOptions)
+	if err := os.WriteFile(xl2tpdConf, []byte(xl2tpd), 0644); err != nil {
+		return err
+	}
+	var dnsLines strings.Builder
+	for _, dns := range st.DNS {
+		fmt.Fprintf(&dnsLines, "ms-dns %s\n", dns)
+	}
+	pppOpt := fmt.Sprintf(`name router-vpn
+10.77.0.1:
+auth
+require-mschap-v2
+require-chap
+refuse-pap
+refuse-mschap
+refuse-eap
+noccp
+nodefaultroute
+noipdefault
+mtu 1400
+mru 1400
+%s
+lcp-echo-interval 30
+lcp-echo-failure 4
+connect-delay 5000
+`, dnsLines.String())
+	if err := os.WriteFile(pppOptions, []byte(pppOpt), 0644); err != nil {
+		return err
+	}
+	return os.WriteFile(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
+}
+
+func l2tpChapSecretsText(st State) string {
+	var b strings.Builder
+	b.WriteString("# Managed by RouterVPN\n")
+	for _, u := range st.Users {
+		if !u.Enabled {
+			continue
+		}
+		if u.L2TPAddress == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "%s * \"%s\" %s\n", u.Username, u.Password, u.L2TPAddress)
+	}
+	return b.String()
+}
+
+func writeWireGuardConfig(st State) error {
+	if err := os.MkdirAll("/etc/wireguard", 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(wireGuardConf, []byte(wireGuardConfigText(st)), 0600)
+}
+
+func wireGuardConfigText(st State) string {
+	var b strings.Builder
+	b.WriteString("# Managed by RouterVPN\n")
+	b.WriteString("[Interface]\n")
+	b.WriteString("Address = 10.66.0.1/24\n")
+	fmt.Fprintf(&b, "ListenPort = %d\n", wireGuardPort)
+	fmt.Fprintf(&b, "PrivateKey = %s\n", st.WGServerPrivateKey)
+	b.WriteString("SaveConfig = false\n\n")
+	for _, u := range st.Users {
+		if !u.Enabled {
+			continue
+		}
+		if u.WGPublicKey == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "# user: %s\n[Peer]\n", u.Username)
+		fmt.Fprintf(&b, "PublicKey = %s\n", u.WGPublicKey)
+		if u.WGPreSharedKey != "" {
+			fmt.Fprintf(&b, "PresharedKey = %s\n", u.WGPreSharedKey)
+		}
+		fmt.Fprintf(&b, "AllowedIPs = %s/32\n\n", u.WGAddress)
+	}
+	return b.String()
+}
+
+func syncWireGuard() error {
+	if err := exec.Command("wg", "show", "wg0").Run(); err != nil {
+		return nil
+	}
+	strip := exec.Command("wg-quick", "strip", "wg0")
+	data, err := strip.Output()
+	if err != nil {
+		return fmt.Errorf("wg-quick strip wg0: %v", err)
+	}
+	cmd := exec.Command("wg", "syncconf", "wg0", "/dev/stdin")
+	cmd.Stdin = bytes.NewReader(data)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("wg syncconf wg0: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func wireGuardClientConfig(publicHost, serverPub string, user User, dns []string) string {
+	var b strings.Builder
+	b.WriteString("[Interface]\n")
+	fmt.Fprintf(&b, "PrivateKey = %s\n", user.WGPrivateKey)
+	fmt.Fprintf(&b, "Address = %s/24\n", user.WGAddress)
+	if len(dns) == 0 {
+		dns = defaultDNS
+	}
+	fmt.Fprintf(&b, "DNS = %s\n\n", strings.Join(dns, ", "))
+	b.WriteString("[Peer]\n")
+	fmt.Fprintf(&b, "PublicKey = %s\n", serverPub)
+	if user.WGPreSharedKey != "" {
+		fmt.Fprintf(&b, "PresharedKey = %s\n", user.WGPreSharedKey)
+	}
+	fmt.Fprintf(&b, "Endpoint = %s:%d\n", publicHost, wireGuardPort)
+	b.WriteString("AllowedIPs = 0.0.0.0/0\n")
+	b.WriteString("PersistentKeepalive = 25\n")
+	return b.String()
+}
+
+func wgGenKey() (string, error) {
+	return execute("wg", "genkey")
+}
+
+func wgPubKey(privateKey string) (string, error) {
+	cmd := exec.Command("wg", "pubkey")
+	cmd.Stdin = strings.NewReader(privateKey + "\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("wg pubkey: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func wgGenPSK() (string, error) {
+	return execute("wg", "genpsk")
+}
+
+func writeNATScript() error {
+	script := `#!/bin/sh
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+WAN=$(ip -4 route show default | awk '{print $5}' | head -n1)
+if [ -z "${WAN:-}" ]; then
+    echo "RouterVPN: no default route; NAT skipped" >&2
+    exit 0
+fi
+sysctl -w net.ipv4.ip_forward=1 >/dev/null
+iptables -w -C FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+    iptables -w -I FORWARD 1 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+for net in 10.8.0.0/24 10.66.0.0/24 10.77.0.0/24; do
+    iptables -w -C FORWARD -s "$net" -j ACCEPT 2>/dev/null || \
+        iptables -w -I FORWARD 1 -s "$net" -j ACCEPT
+    iptables -w -t nat -C POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE 2>/dev/null || \
+        iptables -w -t nat -A POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE
+done
+`
+	return os.WriteFile(filepath.Join(baseDir, "nat.sh"), []byte(script), 0755)
+}
+
+func writeSystemdUnits() error {
+	natUnit := `[Unit]
+Description=RouterVPN NAT and forwarding
+After=network-online.target
+Wants=network-online.target
+Before=router-vpn-openvpn.service wg-quick@wg0.service strongswan-starter.service xl2tpd.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/router-vpn/nat.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+`
+	panelUnit := `[Unit]
+Description=RouterVPN panel
+After=network-online.target router-vpn-nat.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/router-vpn/router-vpn serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+`
+	ovpnUnit := `[Unit]
+Description=RouterVPN OpenVPN server
+After=network-online.target router-vpn-nat.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/openvpn --config /etc/router-vpn/openvpn/server.conf
+Restart=on-failure
+RestartSec=2
+LimitNPROC=100
+
+[Install]
+WantedBy=multi-user.target
+`
+	for path, content := range map[string]string{
+		"/etc/systemd/system/router-vpn-nat.service":     natUnit,
+		"/etc/systemd/system/router-vpn.service":         panelUnit,
+		"/etc/systemd/system/router-vpn-openvpn.service": ovpnUnit,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}

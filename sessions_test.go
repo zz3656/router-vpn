@@ -1,0 +1,251 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseOpenVPNSessionsVersion1(t *testing.T) {
+	status := `OpenVPN CLIENT LIST
+Updated,Sun Dec 20 15:00:00 2026
+Common Name,Real Address,Bytes Received,Bytes Sent,Connected Since
+alice,203.0.113.10:51622,123456,654321,Sun Dec 20 14:40:00 2026
+ROUTING TABLE
+Virtual Address,Common Name,Real Address,Last Ref
+10.8.0.2,alice,203.0.113.10:51622,Sun Dec 20 15:00:00 2026
+GLOBAL STATS
+Max bcast/mcast queue length,0
+END
+`
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(sessions))
+	}
+	s := sessions[0]
+	if s.Protocol != "openvpn" || s.Username != "alice" {
+		t.Fatalf("unexpected protocol/username: %+v", s)
+	}
+	if s.Remote != "203.0.113.10:51622" {
+		t.Errorf("remote = %q", s.Remote)
+	}
+	if s.TunnelIP != "" {
+		t.Errorf("v1 has no virtual address, got %q", s.TunnelIP)
+	}
+	if s.BytesRx != 123456 || s.BytesTx != 654321 {
+		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
+	}
+	wantSince, _ := time.ParseInLocation("2006-01-02 15:04:05", "2026-12-20 14:40:00", time.Local)
+	if s.Since != wantSince.Format(time.RFC3339) {
+		t.Errorf("since = %q, want %q", s.Since, wantSince.Format(time.RFC3339))
+	}
+	if !s.Online {
+		t.Error("session should be online")
+	}
+}
+
+func TestParseOpenVPNSessionsVersion2(t *testing.T) {
+	status := `OpenVPN CLIENT LIST
+Updated,Sun Dec 20 15:00:00 2026
+Common Name,Real Address,Bytes Received,Bytes Sent,Connected Since
+CLIENT_LIST,Common Name,Real Address,Virtual Address,Virtual IPv6 Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher
+CLIENT_LIST,bob,198.51.100.7:40000,10.8.0.3,,111,222,Sun Dec 20 14:00:00 2026,1766210400,bob,0,0,AES-256-GCM
+ROUTING TABLE
+Virtual Address,Common Name,Real Address,Last Ref
+10.8.0.3,bob,198.51.100.7:40000,Sun Dec 20 15:00:00 2026
+GLOBAL STATS
+Max bcast/mcast queue length,0
+END
+`
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(sessions))
+	}
+	s := sessions[0]
+	if s.Username != "bob" || s.TunnelIP != "10.8.0.3" || s.Remote != "198.51.100.7:40000" {
+		t.Fatalf("unexpected session: %+v", s)
+	}
+	if s.BytesRx != 111 || s.BytesTx != 222 {
+		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
+	}
+	want := time.Unix(1766210400, 0).Format(time.RFC3339)
+	if s.Since != want {
+		t.Errorf("since = %q, want %q", s.Since, want)
+	}
+}
+
+func TestParseOpenVPNSessionsVersion2RealHeaderPrefix(t *testing.T) {
+	// OpenVPN 2.6 writes typed rows: HEADER,CLIENT_LIST,... and CLIENT_LIST,...
+	status := `TITLE,OpenVPN 2.7.0 x86_64-pc-linux-gnu
+TIME,Mon Dec 21 21:00:00 2026,1766322000
+HEADER,CLIENT_LIST,Common Name,Real Address,Virtual Address,Virtual IPv6 Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher
+CLIENT_LIST,erin,198.51.100.20:41000,10.8.0.10,,1000,2000,Mon Dec 21 20:00:00 2026,1766318400,erin,1,2,AES-256-GCM
+HEADER,ROUTING_TABLE,Virtual Address,Common Name,Real Address,Last Ref,Last Ref (time_t)
+ROUTING_TABLE,10.8.0.10,erin,198.51.100.20:41000,Mon Dec 21 21:00:00 2026,1766322000
+GLOBAL_STATS,Max bcast/mcast queue length,0
+END
+`
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d: %+v", len(sessions), sessions)
+	}
+	s := sessions[0]
+	if s.Username != "erin" || s.TunnelIP != "10.8.0.10" || s.Remote != "198.51.100.20:41000" {
+		t.Fatalf("unexpected session: %+v", s)
+	}
+	if s.BytesRx != 1000 || s.BytesTx != 2000 {
+		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
+	}
+	if s.Since != time.Unix(1766318400, 0).Format(time.RFC3339) {
+		t.Errorf("since = %q", s.Since)
+	}
+}
+
+func TestParseOpenVPNSessionsVersion3RealHeaderPrefix(t *testing.T) {
+	status := "TITLE\tOpenVPN 2.7.0 x86_64-pc-linux-gnu\n" +
+		"TIME\tMon Dec 21 21:00:00 2026,1766322000\n" +
+		"HEADER\tCLIENT_LIST\tCommon Name\tReal Address\tVirtual Address\tVirtual IPv6 Address\tBytes Received\tBytes Sent\tConnected Since\tConnected Since (time_t)\tUsername\tClient ID\tPeer ID\tData Channel Cipher\n" +
+		"CLIENT_LIST\tfrank\t192.0.2.30:50000\t10.8.0.11\t\t55\t66\tMon Dec 21 20:30:00 2026\t1766320200\tfrank\t3\t4\tAES-256-GCM\n" +
+		"HEADER\tROUTING_TABLE\tVirtual Address\tCommon Name\tReal Address\tLast Ref\tLast Ref (time_t)\n" +
+		"ROUTING_TABLE\t10.8.0.11\tfrank\t192.0.2.30:50000\tMon Dec 21 21:00:00 2026\t1766322000\n" +
+		"GLOBAL_STATS\tMax bcast/mcast queue length\t0\n" +
+		"END\n"
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d: %+v", len(sessions), sessions)
+	}
+	s := sessions[0]
+	if s.Username != "frank" || s.TunnelIP != "10.8.0.11" || s.Remote != "192.0.2.30:50000" {
+		t.Fatalf("unexpected session: %+v", s)
+	}
+	if s.BytesRx != 55 || s.BytesTx != 66 {
+		t.Errorf("bytes = %d/%d", s.BytesRx, s.BytesTx)
+	}
+}
+
+func TestParseOpenVPNSessionsVersion3Tabs(t *testing.T) {
+	status := "OpenVPN CLIENT LIST\n" +
+		"Updated,Sun Dec 20 15:00:00 2026\n" +
+		"CLIENT_LIST\tCommon Name\tReal Address\tVirtual Address\tVirtual IPv6 Address\tBytes Received\tBytes Sent\tConnected Since\tConnected Since (time_t)\tUsername\tClient ID\tPeer ID\tData Channel Cipher\n" +
+		"CLIENT_LIST\tcarol\t192.0.2.9:33333\t10.8.0.4\t\t10\t20\tSun Dec 20 15:00:00 2026\t1766223600\tcarol\t0\t0\tAES-256-GCM\n" +
+		"CLIENT_LIST\tdave\t192.0.2.10:33334\t10.8.0.5\t\t30\t40\tSun Dec 20 15:01:00 2026\t1766223660\tdave\t1\t1\tAES-256-GCM\n" +
+		"ROUTING TABLE\n" +
+		"10.8.0.4\tcarol\t192.0.2.9:33333\tSun Dec 20 15:00:00 2026\n" +
+		"GLOBAL STATS\n"
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %d: %+v", len(sessions), sessions)
+	}
+	if sessions[0].Username != "carol" || sessions[0].TunnelIP != "10.8.0.4" {
+		t.Errorf("first session = %+v", sessions[0])
+	}
+	if sessions[1].Username != "dave" || sessions[1].BytesTx != 40 {
+		t.Errorf("second session = %+v", sessions[1])
+	}
+	for _, s := range sessions {
+		if strings.Contains(s.TunnelIP, "\t") || strings.Contains(s.Username, "\t") {
+			t.Errorf("tab leaked into parsed values: %+v", s)
+		}
+	}
+}
+
+func TestParseOpenVPNSessionsEmpty(t *testing.T) {
+	status := `OpenVPN CLIENT LIST
+Updated,Sun Dec 20 15:00:00 2026
+Common Name,Real Address,Bytes Received,Bytes Sent,Connected Since
+ROUTING TABLE
+Virtual Address,Common Name,Real Address,Last Ref
+GLOBAL STATS
+Max bcast/mcast queue length,0
+END
+`
+	if sessions := parseOpenVPNSessions(strings.NewReader(status)); len(sessions) != 0 {
+		t.Fatalf("expected no sessions, got %+v", sessions)
+	}
+}
+
+func TestParseL2TPSessionsUsesClientAddress(t *testing.T) {
+	users := []User{
+		{Username: "alice", L2TPAddress: "10.77.0.2", Enabled: true},
+		{Username: "bob", L2TPAddress: "10.77.0.3", Enabled: true},
+	}
+	addrOut := "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n" +
+		"83: ppp1    inet 10.77.0.1 peer 10.77.0.2/32 scope global ppp1\\       valid_lft forever\n" +
+		"84: ppp2    inet 10.77.0.1 peer 10.77.0.3/32 scope global ppp2\\       valid_lft forever\n"
+	remotes := map[string]string{"ppp1": "203.0.113.10"}
+	sessions := parseL2TPSessions(addrOut, users, remotes)
+	if len(sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %d", len(sessions))
+	}
+	s := sessions[0]
+	if s.Protocol != "l2tp" || s.Username != "alice" || s.Interface != "ppp1" {
+		t.Fatalf("unexpected session: %+v", s)
+	}
+	if s.TunnelIP != "10.77.0.2" {
+		t.Errorf("tunnel IP = %q, want client address 10.77.0.2 (not server 10.77.0.1)", s.TunnelIP)
+	}
+	if s.Remote != "203.0.113.10" {
+		t.Errorf("remote = %q, want public endpoint", s.Remote)
+	}
+	if sessions[1].Username != "bob" || sessions[1].TunnelIP != "10.77.0.3" {
+		t.Errorf("second session = %+v", sessions[1])
+	}
+}
+
+func TestParseL2TPSessionsHandlesReversedAddressOrder(t *testing.T) {
+	users := []User{{Username: "alice", L2TPAddress: "10.77.0.2", Enabled: true}}
+	addrOut := "83: ppp1    inet 10.77.0.2 peer 10.77.0.1/32 scope global ppp1\\       valid_lft forever\n"
+	sessions := parseL2TPSessions(addrOut, users, nil)
+	if len(sessions) != 1 || sessions[0].Username != "alice" || sessions[0].TunnelIP != "10.77.0.2" {
+		t.Fatalf("unexpected sessions: %+v", sessions)
+	}
+}
+
+func TestParseL2TPSessionsIgnoresNonPPP(t *testing.T) {
+	addrOut := "2: enp2s0    inet 172.16.0.2/16 brd 172.16.255.255 scope global enp2s0\\       valid_lft forever\n"
+	if sessions := parseL2TPSessions(addrOut, []User{{Username: "a", L2TPAddress: "10.77.0.2"}}, nil); len(sessions) != 0 {
+		t.Fatalf("unexpected sessions: %+v", sessions)
+	}
+}
+
+func TestParseL2TPSessionIfacesAndTunnelRemotes(t *testing.T) {
+	sessionOut := `Session 18832
+ in tunnel 39012
+  Peer session 4981, tunnel 51837
+  interface name: ppp1
+  offset 0, peer offset 0
+Session 18833
+ in tunnel 39013
+  Peer session 4982, tunnel 51838
+  interface name: ppp2
+  offset 0, peer offset 0
+`
+	tunnelOut := `Tunnel 39012, encap UDP
+  From 172.16.0.2 to 203.0.113.5
+  Peer tunnel 51837
+  UDP source / dest ports: 1701/1701
+  UDP checksum: disabled
+Tunnel 39013, encap UDP
+  From 172.16.0.2 to 198.51.100.20
+  Peer tunnel 51838
+  UDP source / dest ports: 1701/1701
+  UDP checksum: disabled
+`
+	ifaces := parseL2TPSessionIfaces(sessionOut)
+	if ifaces["ppp1"] != "39012" || ifaces["ppp2"] != "39013" {
+		t.Fatalf("ifaces = %+v", ifaces)
+	}
+	remotes := parseL2TPTunnelRemotes(tunnelOut)
+	if remotes["39012"] != "203.0.113.5" || remotes["39013"] != "198.51.100.20" {
+		t.Fatalf("remotes = %+v", remotes)
+	}
+}
+
+func TestParseL2TPEmptyAndGarbage(t *testing.T) {
+	if got := parseL2TPSessionIfaces(""); len(got) != 0 {
+		t.Fatalf("expected empty, got %+v", got)
+	}
+	if got := parseL2TPTunnelRemotes("garbage\n  From nowhere\n"); len(got) != 0 {
+		t.Fatalf("expected empty, got %+v", got)
+	}
+}

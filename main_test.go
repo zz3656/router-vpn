@@ -1,0 +1,323 @@
+package main
+
+import (
+	"crypto/tls"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestValidPassword(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"abcd", true},
+		{"pass-word_123", true},
+		{"abc", false},
+		{strings.Repeat("a", 64), true},
+		{strings.Repeat("a", 65), false},
+		{"has space", false},
+		{"quote\"x", false},
+		{"semi;colon", true},
+		{"back\\slash", false},
+		{"ctrl\x01char", false},
+	}
+	for _, c := range cases {
+		if got := validPassword(c.in); got != c.want {
+			t.Errorf("validPassword(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestUsernamePattern(t *testing.T) {
+	for _, name := range []string{"ab", "alice", "a.b-c_d", "User_01"} {
+		if !usernameRE.MatchString(name) {
+			t.Errorf("username %q should be valid", name)
+		}
+	}
+	for _, name := range []string{"a", "", "has space", "中文", "a/b", strings.Repeat("a", 33)} {
+		if usernameRE.MatchString(name) {
+			t.Errorf("username %q should be invalid", name)
+		}
+	}
+}
+
+func TestValidPublicHost(t *testing.T) {
+	for _, host := range []string{"172.16.0.2", "vpn.example.com", "a", "my-host.internal"} {
+		if !validPublicHost(host) {
+			t.Errorf("host %q should be valid", host)
+		}
+	}
+	for _, host := range []string{"", " ", "172.16.0.2:8080", "host:1194", "-bad.example", "bad-.example", "::1", "host/path", strings.Repeat("a", 254)} {
+		if validPublicHost(host) {
+			t.Errorf("host %q should be invalid", host)
+		}
+	}
+}
+
+func TestNormalizeDNS(t *testing.T) {
+	out, err := normalizeDNS([]string{" 223.5.5.5 ", "223.5.5.5", "", "1.1.1.1"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(out) != 2 || out[0] != "223.5.5.5" || out[1] != "1.1.1.1" {
+		t.Fatalf("out = %v", out)
+	}
+	if _, err := normalizeDNS(nil); err == nil {
+		t.Error("expected error for empty DNS list")
+	}
+	if _, err := normalizeDNS([]string{"not-an-ip"}); err == nil {
+		t.Error("expected error for invalid DNS")
+	}
+	if _, err := normalizeDNS([]string{"2001:db8::1"}); err == nil {
+		t.Error("expected error for IPv6 DNS")
+	}
+	if _, err := normalizeDNS([]string{"1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9"}); err == nil {
+		t.Error("expected error for more than 4 DNS servers")
+	}
+}
+
+func TestNormalizeStateMigration(t *testing.T) {
+	st := State{Schema: 1, Users: []User{{Username: "old", Enabled: false}}}
+	if !normalizeState(&st) {
+		t.Fatal("expected state to change")
+	}
+	if st.Schema != 3 {
+		t.Errorf("schema = %d, want 3", st.Schema)
+	}
+	if !st.Users[0].Enabled {
+		t.Error("legacy users should be enabled during migration")
+	}
+	if len(st.DNS) != len(defaultDNS) || st.DNS[0] != defaultDNS[0] {
+		t.Errorf("dns = %v", st.DNS)
+	}
+	if normalizeState(&st) {
+		t.Error("normalized state should be stable")
+	}
+}
+
+func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
+	st := State{Schema: 3, DNS: []string{"1.1.1.1"}}
+	if normalizeState(&st) {
+		t.Error("no changes expected")
+	}
+	if len(st.DNS) != 1 || st.DNS[0] != "1.1.1.1" {
+		t.Errorf("dns = %v", st.DNS)
+	}
+}
+
+func TestOpenVPNServerConfigText(t *testing.T) {
+	st := State{
+		Schema: 3,
+		DNS:    []string{"223.5.5.5", "119.29.29.29"},
+		Users:  []User{{Username: "alice", Password: "secret", Enabled: true}},
+	}
+	cfg := openVPNServerConfigText(st)
+	for _, want := range []string{
+		"port 1194",
+		"server 10.8.0.0 255.255.255.0",
+		"status /var/lib/router-vpn/openvpn-status.txt",
+		"status-version 3",
+		`push "dhcp-option DNS 223.5.5.5"`,
+		`push "dhcp-option DNS 119.29.29.29"`,
+		"auth-user-pass-verify /opt/router-vpn/openvpn-auth.sh via-file",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("server config missing %q", want)
+		}
+	}
+	if strings.Contains(cfg, "tls-crypt") || strings.Contains(cfg, "tls-auth") {
+		t.Error("server config must stay compatible with iKuai (no tls-crypt/tls-auth)")
+	}
+}
+
+func TestOpenVPNClientConfigText(t *testing.T) {
+	user := User{Username: "alice", Password: "secret", Enabled: true}
+	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", user)
+	for _, want := range []string{
+		"remote vpn.example.com 1194",
+		"auth-user-pass",
+		"remote-cert-tls server",
+		"cipher AES-256-GCM",
+		"<ca>\n-----BEGIN CERTIFICATE-----",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("client config missing %q", want)
+		}
+	}
+	if strings.Contains(cfg, "tls-crypt") || strings.Contains(cfg, "tls-auth") {
+		t.Error("client config must not require tls-crypt/tls-auth")
+	}
+}
+
+func TestWireGuardConfigTextOnlyEnabledUsers(t *testing.T) {
+	st := State{
+		WGServerPrivateKey: "SERVERPRIVATE",
+		Users: []User{
+			{Username: "alice", Enabled: true, WGPublicKey: "ALICEPUB", WGPreSharedKey: "ALICEPSK", WGAddress: "10.66.0.2"},
+			{Username: "bob", Enabled: false, WGPublicKey: "BOBPUB", WGPreSharedKey: "BOBPSK", WGAddress: "10.66.0.3"},
+		},
+	}
+	cfg := wireGuardConfigText(st)
+	for _, want := range []string{"PrivateKey = SERVERPRIVATE", "PublicKey = ALICEPUB", "PresharedKey = ALICEPSK", "AllowedIPs = 10.66.0.2/32"} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("wg config missing %q", want)
+		}
+	}
+	if strings.Contains(cfg, "BOBPUB") || strings.Contains(cfg, "bob") {
+		t.Error("disabled user should not be present in wg config")
+	}
+}
+
+func TestL2TPChapSecretsTextOnlyEnabledUsers(t *testing.T) {
+	st := State{Users: []User{
+		{Username: "alice", Password: "pw1", Enabled: true, L2TPAddress: "10.77.0.2"},
+		{Username: "bob", Password: "pw2", Enabled: false, L2TPAddress: "10.77.0.3"},
+	}}
+	text := l2tpChapSecretsText(st)
+	if !strings.Contains(text, `alice * "pw1" 10.77.0.2`) {
+		t.Errorf("missing enabled user: %q", text)
+	}
+	if strings.Contains(text, "bob") {
+		t.Errorf("disabled user leaked: %q", text)
+	}
+}
+
+func TestWithSecurityHeaders(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := withSecurityHeaders(next)
+
+	for _, path := range []string{"/api/status", "/"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h := rec.Header()
+		if h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: missing nosniff", path)
+		}
+		if h.Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s: missing X-Frame-Options", path)
+		}
+		if h.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: missing Referrer-Policy", path)
+		}
+		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Errorf("%s: unexpected CSP %q", path, csp)
+		}
+		if h.Get("Permissions-Policy") == "" {
+			t.Errorf("%s: missing Permissions-Policy", path)
+		}
+		if h.Get("Strict-Transport-Security") != "" {
+			t.Errorf("%s: HSTS should only be sent over HTTPS", path)
+		}
+	}
+	httpsReq := httptest.NewRequest(http.MethodGet, "https://example/", nil)
+	httpsReq.TLS = &tls.ConnectionState{}
+	httpsRec := httptest.NewRecorder()
+	handler.ServeHTTP(httpsRec, httpsReq)
+	if httpsRec.Header().Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Errorf("HTTPS response missing HSTS: %q", httpsRec.Header().Get("Strict-Transport-Security"))
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/users", nil))
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("api Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Header().Get("Cache-Control") == "no-store" {
+		t.Error("index should not inherit API no-store header")
+	}
+}
+
+func TestIsHTTPSRequest(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "http://example/", nil)
+	if isHTTPSRequest(req) {
+		t.Error("plain HTTP should not be HTTPS")
+	}
+	req.Header.Set("X-Forwarded-Proto", "https")
+	if !isHTTPSRequest(req) {
+		t.Error("X-Forwarded-Proto: https should be detected")
+	}
+	req2 := httptest.NewRequest(http.MethodGet, "https://example/", nil)
+	req2.TLS = &tls.ConnectionState{}
+	if !isHTTPSRequest(req2) {
+		t.Error("TLS connection should be detected")
+	}
+}
+
+func TestLoginCookieSecureFlag(t *testing.T) {
+	newApp := func() *App {
+		return &App{
+			State:    State{Schema: 3, AdminUser: "admin", AdminPassword: "pass"},
+			sessions: make(map[string]*adminSession),
+		}
+	}
+	body := `{"username":"admin","password":"pass"}`
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://example/api/auth/login", strings.NewReader(body))
+	newApp().handleLogin(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		User string `json:"user"`
+		CSRF string `json:"csrf"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload.CSRF == "" {
+		t.Fatalf("unexpected login body: %s", rec.Body.String())
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Secure {
+		t.Fatalf("http cookie should not be Secure: %+v", cookies)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "https://example/api/auth/login", strings.NewReader(body))
+	req.TLS = &tls.ConnectionState{}
+	newApp().handleLogin(rec, req)
+	cookies = rec.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("https cookie should be Secure+HttpOnly: %+v", cookies)
+	}
+}
+
+func TestWithSessionRejectsMissingCSRF(t *testing.T) {
+	app := &App{
+		State:    State{AdminUser: "admin", AdminPassword: "pass"},
+		sessions: map[string]*adminSession{},
+	}
+	called := false
+	h := app.withSession(func(w http.ResponseWriter, r *http.Request) { called = true })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{}`))
+	h(rec, req)
+	if rec.Code != http.StatusUnauthorized || called {
+		t.Fatalf("expected 401 without session, got %d", rec.Code)
+	}
+
+	session := &adminSession{Token: "tok", Username: "admin", CSRF: "csrf", Expires: time.Now().Add(time.Hour)}
+	app.sessions["tok"] = session
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{}`))
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "tok"})
+	h(rec, req)
+	if rec.Code != http.StatusForbidden || called {
+		t.Fatalf("expected 403 without CSRF header, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{}`))
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "tok"})
+	req.Header.Set("X-CSRF-Token", "csrf")
+	h(rec, req)
+	if rec.Code != http.StatusOK || !called {
+		t.Fatalf("expected handler to run with valid CSRF, got %d", rec.Code)
+	}
+}
