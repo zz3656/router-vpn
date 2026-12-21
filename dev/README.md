@@ -21,3 +21,11 @@
 sudo ./dev/deploy.sh
 # 或在桌面授权：pkexec ./dev/deploy.sh
 ```
+
+忘记管理员密码时只重置 state 里的管理员凭据并重启面板服务（需要 root）：
+
+```sh
+sudo ./dev/reset-password.sh '新密码'
+# 或随机生成密码并打印
+sudo ./dev/reset-password.sh
+```

@@ -141,3 +141,4 @@ sudo systemctl enable --now router-vpn.service
 - 密码协议需要明文保存密码（L2TP/CHAP 需要）；状态文件权限为 0600，仅 root 可读。
 - 管理员会话保存在进程内存中，面板重启后需要重新登录。
 - 公网部署前请在“设置”页修改 `public_host`/DNS，并按需要重新签发 OpenVPN 服务端证书；当前默认是局域网地址 `172.16.0.2`。
+- 管理员初始密码是 `init` 时随机生成的，没有固定默认值。忘记密码时用 `sudo ./dev/reset-password.sh [新密码]` 重置（只重启面板服务，不影响 VPN 客户端）；不给参数会生成随机密码并打印。
