@@ -109,6 +109,34 @@ func killPPPInterface(iface string) bool {
 	return syscall.Kill(pid, syscall.SIGTERM) == nil
 }
 
+// terminateL2TPSessionsForPeer closes every active L2TP/PPP session assigned
+// to one client tunnel address (used when a user is disabled, deleted or gets
+// a new password).
+func terminateL2TPSessionsForPeer(peer string) int {
+	if peer == "" {
+		return 0
+	}
+	killed := 0
+	for iface, remote := range l2tpRemoteEndpoints() {
+		if remote == peer && killPPPInterface(iface) {
+			killed++
+		}
+	}
+	return killed
+}
+
+// terminateL2TPSession closes one specific L2TP ppp interface. It returns
+// false when the interface is not an active L2TP session or cannot be killed.
+func terminateL2TPSession(iface string) bool {
+	if !pppInterfaceRE.MatchString(iface) {
+		return false
+	}
+	if _, ok := l2tpRemoteEndpoints()[iface]; !ok {
+		return false
+	}
+	return killPPPInterface(iface)
+}
+
 // runL2TPReaper periodically removes ppp interfaces whose IPsec SA is gone
 // (for example after DPD cleared a vanished client). Server-side LCP echo
 // failure is disabled for iKuai compatibility, so this is the dead-session
