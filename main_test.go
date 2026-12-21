@@ -123,6 +123,7 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		"status /var/lib/router-vpn/openvpn-status.txt 5",
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
+		"compress migrate",
 		"ping 10",
 		`push "dhcp-option DNS 223.5.5.5"`,
 		`push "dhcp-option DNS 119.29.29.29"`,

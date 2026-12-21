@@ -214,6 +214,7 @@ duplicate-cn
 auth-user-pass-verify %s via-file
 script-security 3
 data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
+compress migrate
 %s
 ping 10
 persist-key
