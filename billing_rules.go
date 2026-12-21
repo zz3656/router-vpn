@@ -36,6 +36,10 @@ func defaultBillingRules() []BillingRule {
 			ID: "r_unlimited_month", Name: "包月不限量（限速）", Description: "自然月不限流量，按带宽上限限速，可按需调整带宽",
 			CycleMode: "month", UploadKbps: 1024, DownloadKbps: 4096, CreatedAt: now, UpdatedAt: now,
 		},
+		{
+			ID: "r_unlimited_quarter", Name: "包季不限量（限速）", Description: "自然季度不限流量，按带宽上限限速，可按需调整带宽",
+			CycleMode: "quarter", UploadKbps: 1024, DownloadKbps: 4096, CreatedAt: now, UpdatedAt: now,
+		},
 	}
 }
 
@@ -64,8 +68,8 @@ func validateBillingRule(in billingRuleInput) (billingRuleInput, error) {
 	if mode == "" {
 		mode = "month"
 	}
-	if mode != "month" && mode != "custom" && mode != "none" && mode != "package" && mode != "week" && mode != "year" {
-		return in, errors.New("套餐周期格式错误：流量套餐用 none，周期套餐可用 week/month/year 或 custom")
+	if mode != "month" && mode != "custom" && mode != "none" && mode != "package" && mode != "week" && mode != "quarter" && mode != "year" {
+		return in, errors.New("套餐周期格式错误：流量套餐用 none，周期套餐可用 week/quarter/month/year 或 custom")
 	}
 	mode = normalizeCycleMode(mode)
 	in.CycleMode = mode
@@ -111,11 +115,10 @@ func applyBillingRuleToUser(u *User, rule BillingRule, resetAnchor bool) {
 		u.CycleAnchor = ""
 	default:
 		mode := normalizeCycleMode(rule.CycleMode)
-		if mode == "week" || mode == "year" {
-			u.CycleMode = mode
-		} else {
-			u.CycleMode = "month"
+		if mode != "month" && mode != "week" && mode != "quarter" && mode != "year" {
+			mode = "month"
 		}
+		u.CycleMode = mode
 		u.CycleDays = 0
 		u.CycleAnchor = ""
 	}

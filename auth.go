@@ -159,6 +159,18 @@ func normalizeState(st *State) bool {
 		}
 		changed = true
 	}
+	if st.Schema < 7 {
+		st.Schema = 7
+		if findBillingRule(st.BillingRules, "r_unlimited_quarter") == nil {
+			for _, r := range defaultBillingRules() {
+				if r.ID == "r_unlimited_quarter" {
+					st.BillingRules = append(st.BillingRules, r)
+					break
+				}
+			}
+		}
+		changed = true
+	}
 	return changed
 }
 

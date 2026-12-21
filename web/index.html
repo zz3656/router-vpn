@@ -2056,13 +2056,14 @@
     }
 
     function normalizeBillingCycleMode(mode) {
-      if (mode === 'custom' || mode === 'none' || mode === 'week' || mode === 'year' || mode === 'month') return mode;
+      if (mode === 'custom' || mode === 'none' || mode === 'week' || mode === 'quarter' || mode === 'year' || mode === 'month') return mode;
       return 'month';
     }
 
     function billingCycleText(mode, days) {
       if (mode === 'none') return '流量套餐（不限时间）';
       if (mode === 'week') return '周期套餐·自然周';
+      if (mode === 'quarter') return '周期套餐·自然季度';
       if (mode === 'year') return '周期套餐·自然年';
       if (mode === 'custom') return `自定义 ${Number(days || 0)} 天（旧）`;
       return '周期套餐·自然月';
@@ -2072,7 +2073,7 @@
       const sel = normalizeBillingCycleMode(selectedMode);
       const opt = (value, label) => `<option value="${value}" ${sel === value ? 'selected' : ''}>${label}</option>`;
       let html = `<optgroup label="流量套餐">${opt('none', '不限时间（用完为止）')}</optgroup>`;
-      html += `<optgroup label="周期套餐">${opt('week', '自然周')}${opt('month', '自然月')}${opt('year', '自然年')}`;
+      html += `<optgroup label="周期套餐">${opt('week', '自然周')}${opt('month', '自然月')}${opt('quarter', '自然季度')}${opt('year', '自然年')}`;
       if (sel === 'custom') html += opt('custom', '自定义天数（旧）');
       html += '</optgroup>';
       return html;
