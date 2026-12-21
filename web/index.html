@@ -2055,17 +2055,34 @@
       return (S.billingRules || []).find((r) => r.id === id) || null;
     }
 
+    function normalizeBillingCycleMode(mode) {
+      if (mode === 'custom' || mode === 'none' || mode === 'week' || mode === 'year' || mode === 'month') return mode;
+      return 'month';
+    }
+
     function billingCycleText(mode, days) {
-      if (mode === 'none') return '流量包（不限时间）';
-      if (mode === 'custom') return `自定义 ${Number(days || 0)} 天`;
-      return '自然月';
+      if (mode === 'none') return '流量套餐（不限时间）';
+      if (mode === 'week') return '周期套餐·自然周';
+      if (mode === 'year') return '周期套餐·自然年';
+      if (mode === 'custom') return `自定义 ${Number(days || 0)} 天（旧）`;
+      return '周期套餐·自然月';
+    }
+
+    function billingCycleOptions(selectedMode) {
+      const sel = normalizeBillingCycleMode(selectedMode);
+      const opt = (value, label) => `<option value="${value}" ${sel === value ? 'selected' : ''}>${label}</option>`;
+      let html = `<optgroup label="流量套餐">${opt('none', '不限时间（用完为止）')}</optgroup>`;
+      html += `<optgroup label="周期套餐">${opt('week', '自然周')}${opt('month', '自然月')}${opt('year', '自然年')}`;
+      if (sel === 'custom') html += opt('custom', '自定义天数（旧）');
+      html += '</optgroup>';
+      return html;
     }
 
     function billingRuleSummary(rule) {
-      if (!rule) return '不套用规则：不限量、不限速、不按金额扣费（可在用户详情中单独设置）';
+      if (!rule) return '不套用规则：流量不限量、不限速、不按金额扣费（可在用户计费中单独设置）';
       const parts = [];
       if (rule.cycle_mode === 'none') {
-        parts.push(rule.quota_bytes > 0 ? `流量包 ${fmtBytes(rule.quota_bytes)}（不限时间）` : '流量包（不限量、不限时间）');
+        parts.push(rule.quota_bytes > 0 ? `流量套餐 ${fmtBytes(rule.quota_bytes)}（不限时间）` : '流量套餐（不限量、不限时间）');
       } else {
         parts.push(billingCycleText(rule.cycle_mode, rule.cycle_days));
         parts.push(rule.quota_bytes > 0 ? `配额 ${fmtBytes(rule.quota_bytes)}/周期` : '流量不限量');
@@ -2111,7 +2128,7 @@
           <button class="primary" type="button" id="add-rule-btn">新建计费规则</button>
         </div>
         ${rules.length ? `<div class="panel table-wrap"><table class="rules-table">
-          <thead><tr><th>规则名称</th><th>计费周期</th><th>流量配额</th><th>带宽限制</th><th>流量单价</th><th>套用用户</th><th>操作</th></tr></thead>
+          <thead><tr><th>规则名称</th><th>套餐类型 / 周期</th><th>流量配额</th><th>带宽限制</th><th>流量单价</th><th>套用用户</th><th>操作</th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>` : `<div class="panel"><div class="empty"><strong>还没有计费规则</strong>点击“新建计费规则”设置周期、流量配额、带宽限制和流量单价，然后在添加用户时选择套用。</div></div>`}
         <div class="subtle" style="margin-top:12px">规则只定义周期/配额/带宽/单价，不包含余额；余额仍在“用户 → 计费”里手工充值。删除规则前需要先把使用它的用户改派为其它规则或取消套用。</div>
@@ -2133,7 +2150,7 @@
       if (isEdit && !rule) return closeDrawer();
       $('#drawer-title').textContent = isEdit ? '编辑计费规则' : '新建计费规则';
       $('#drawer-sub').textContent = '设置周期、流量配额、带宽限制和流量单价';
-      const mode = rule ? (rule.cycle_mode === 'custom' ? 'custom' : rule.cycle_mode === 'none' ? 'none' : 'month') : 'month';
+      const mode = rule ? normalizeBillingCycleMode(rule.cycle_mode) : 'month';
       const days = rule && rule.cycle_days ? rule.cycle_days : 30;
       const quotaGB = rule && rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
       const priceYuan = rule ? (Number(rule.price_per_gb_cents || 0) / 100).toFixed(2) : '0.00';
@@ -2142,10 +2159,8 @@
         <div class="field"><label for="rule-name">规则名称</label><input id="rule-name" type="text" maxlength="40" placeholder="例如：标准 100G / 月" value="${esc(rule ? rule.name : '')}" required></div>
         <div class="field"><label for="rule-description">说明（可选）</label><input id="rule-description" type="text" maxlength="200" placeholder="例如：适合普通办公用户" value="${esc(rule ? rule.description || '' : '')}"></div>
         <div class="field-row">
-          <div class="field"><label for="rule-cycle-mode">计费周期</label><select id="rule-cycle-mode">
-            <option value="month" ${mode === 'month' ? 'selected' : ''}>自然月</option>
-            <option value="custom" ${mode === 'custom' ? 'selected' : ''}>自定义天数</option>
-            <option value="none" ${mode === 'none' ? 'selected' : ''}>流量包（不限时间）</option>
+          <div class="field"><label for="rule-cycle-mode">套餐类型 / 周期</label><select id="rule-cycle-mode">
+            ${billingCycleOptions(mode)}
           </select></div>
           <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数（1-366）</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"></div>
         </div>
@@ -2468,10 +2483,8 @@
               <div class="subtle" id="bill-rule-summary">${esc(ruleSummary)}</div>
             </div>
             <div class="field-row">
-              <div class="field"><label for="bill-cycle-mode">计费周期</label><select id="bill-cycle-mode"${ruleLocked}>
-                <option value="month" ${cycleMode === 'month' ? 'selected' : ''}>自然月</option>
-                <option value="custom" ${cycleMode === 'custom' ? 'selected' : ''}>自定义天数</option>
-                <option value="none" ${cycleMode === 'none' ? 'selected' : ''}>流量包（不限时间）</option>
+              <div class="field"><label for="bill-cycle-mode">套餐类型 / 周期</label><select id="bill-cycle-mode"${ruleLocked}>
+                ${billingCycleOptions(cycleMode)}
               </select></div>
               <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数（1-366）</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}></div>
             </div>
@@ -2568,7 +2581,7 @@
       });
       const summary = $('#bill-rule-summary');
       if (rule) {
-        const mode = rule.cycle_mode === 'custom' ? 'custom' : rule.cycle_mode === 'none' ? 'none' : 'month';
+        const mode = normalizeBillingCycleMode(rule.cycle_mode);
         if ($('#bill-cycle-mode')) $('#bill-cycle-mode').value = mode;
         if ($('#bill-cycle-days')) $('#bill-cycle-days').value = rule.cycle_days || 30;
         if ($('#bill-quota')) $('#bill-quota').value = rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
