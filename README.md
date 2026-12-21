@@ -99,7 +99,7 @@ V2 设置保存说明：
 - 面板 HTTP 服务设置读头/读/写/空闲超时，收到 SIGTERM/SIGINT 会优雅关闭；响应头包含 CSP、`Permissions-Policy`，HTTPS（含 `X-Forwarded-Proto: https`）时追加 HSTS。
 - `state.json` 写入会 `fsync` 临时文件并原子重命名；用户配置写入失败时会回滚内存和磁盘状态，避免“状态已改、配置未生效”。
 - 面板以 root 启动时会按 state 幂等重写受管守护进程配置（OpenVPN/L2TP/IPsec/WireGuard），用于把模板修复同步到已有安装；不会主动重启 VPN 守护进程。启动时还会重启一次 `router-vpn-nat.service` 以重新确保 NAT 规则存在。
-- OpenVPN 服务端配置保留 `ping 10`（不设 `keepalive`/`ping-restart`）：实测爱快 OpenVPN 2.4.7 客户端空闲时不回复服务端 ping，`keepalive 10 60` 会在约 2 分钟后触发 `Inactivity timeout (--ping-restart)` 把正常会话踢掉；仅保留 `ping 10` 时旧日志显示会话可持续约 2 小时。服务端仍会输出 `--keepalive option is missing` 警告，属兼容性取舍。`data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC` 已显式配置。服务端同时启用 `compress migrate`：爱快 OpenVPN 2.4.7 默认带 LZO 压缩帧（`IV_LZO=1`、`IV_COMP_STUBv2=1`），不开这项时服务端会把它发来的数据包判为 `IP packet with unknown IP version=15 seen` 并丢弃，表现为隧道能连上但无法传数据；`migrate` 会自动向客户端推送 `compress stub-v2` 帧兼容，不做实际压缩。
+- OpenVPN 服务端配置 `keepalive 10 60`（服务端 ping 10 / ping-restart 120，并向客户端推送 `ping 10` 与 `ping-restart 60`）与 `compress migrate` 配合：`migrate` 解决爱快 OpenVPN 2.4.7 默认 LZO 压缩帧导致 `IP packet with unknown IP version=15 seen`、数据不通的问题；数据通道正常后，客户端会按推送的 `ping 10` 发送保活包，服务端即可在客户端异常断线约 120 秒后通过 `Inactivity timeout (--ping-restart)` 清理会话，面板不再长期显示“假连接”。此前在数据通道未修复时单独开 `keepalive 10 60`，iKuai 的 ping 数据会被丢弃，导致约 2 分钟被服务端踢掉，因此曾回退为裸 `ping 10`；两项目前必须同时启用。`data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC` 已显式配置。
 - 问题检测会读取 `iptables -t nat -S POSTROUTING` 与 `iptables -S FORWARD`，NAT/转发规则被清掉时给出 `nat.missing` 错误；重新部署/重启面板会重跑 NAT 服务。`/opt/router-vpn/nat.sh` 在检测到 UFW 处于 active 时会自动放行面板 8080/tcp 与 OpenVPN 1194/udp、L2TP 1701/udp、IKE 500/udp 与 4500/udp、WireGuard 51820/udp；面板以 root 启动时会同步重写该脚本并重启 `router-vpn-nat.service`。
 
 L2TP 兼容与清理说明：

@@ -216,7 +216,7 @@ script-security 3
 data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
 compress migrate
 %s
-ping 10
+keepalive 10 60
 persist-key
 persist-tun
 management /var/run/router-vpn-openvpn.sock unix
