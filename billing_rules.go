@@ -21,6 +21,24 @@ type billingRuleInput struct {
 	PricePerGBCents int64  `json:"price_per_gb_cents"`
 }
 
+func defaultBillingRules() []BillingRule {
+	now := time.Now().Format(time.RFC3339)
+	return []BillingRule{
+		{
+			ID: "r_100g", Name: "100G 流量包", Description: "100 GB 流量，不限使用时间，用完自动停用",
+			QuotaBytes: 100 * bytesPerGiB, CycleMode: "none", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "r_500g", Name: "500G 流量包", Description: "500 GB 流量，不限使用时间，用完自动停用",
+			QuotaBytes: 500 * bytesPerGiB, CycleMode: "none", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "r_unlimited_month", Name: "包月不限量（限速）", Description: "自然月不限流量，按带宽上限限速，可按需调整带宽",
+			CycleMode: "month", UploadKbps: 1024, DownloadKbps: 4096, CreatedAt: now, UpdatedAt: now,
+		},
+	}
+}
+
 func findBillingRule(rules []BillingRule, id string) *BillingRule {
 	for i := range rules {
 		if rules[i].ID == id {
@@ -46,9 +64,10 @@ func validateBillingRule(in billingRuleInput) (billingRuleInput, error) {
 	if mode == "" {
 		mode = "month"
 	}
-	if mode != "month" && mode != "custom" {
-		return in, errors.New("周期模式格式错误：只能是 month 或 custom")
+	if mode != "month" && mode != "custom" && mode != "none" && mode != "package" {
+		return in, errors.New("周期模式格式错误：只能是 month、custom 或 none")
 	}
+	mode = normalizeCycleMode(mode)
 	in.CycleMode = mode
 	if mode == "custom" {
 		if in.CycleDays < 1 || in.CycleDays > 366 {
@@ -79,13 +98,18 @@ func applyBillingRuleToUser(u *User, rule BillingRule, resetAnchor bool) {
 	u.UploadKbps = rule.UploadKbps
 	u.DownloadKbps = rule.DownloadKbps
 	u.PricePerGBCents = rule.PricePerGBCents
-	if normalizeCycleMode(rule.CycleMode) == "custom" {
+	switch normalizeCycleMode(rule.CycleMode) {
+	case "custom":
 		u.CycleMode = "custom"
 		u.CycleDays = rule.CycleDays
 		if resetAnchor || !validCycleDate(strings.TrimSpace(u.CycleAnchor)) {
 			u.CycleAnchor = billingToday()
 		}
-	} else {
+	case "none":
+		u.CycleMode = "none"
+		u.CycleDays = 0
+		u.CycleAnchor = ""
+	default:
 		u.CycleMode = "month"
 		u.CycleDays = 0
 		u.CycleAnchor = ""

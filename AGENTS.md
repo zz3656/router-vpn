@@ -11,7 +11,7 @@
 - 纯 Go 标准库单二进制，无第三方 Go 依赖
 - 前端是内嵌在 Go 二进制里的单文件 `web/index.html`，原生 JS/CSS，不引入 React/Vue
 - 主要文件：`main.go`（HTTP/API/用户与状态）、`auth.go`（会话/CSRF/状态迁移）、`system.go`（`/api/system` 采样）、`sessions.go`（在线连接）、`billing.go`（流量账本/周期/配额/余额/充值）、`billing_rules.go`（计费规则模板 CRUD/用户套用同步）、`bandwidth.go`（tc 限速脚本）、`session_watch.go`、`settings.go`、`provision.go`、`web/index.html`
-- 持久化文件：`/var/lib/router-vpn/state.json`（schema 5，含用户套用的计费规则，0600）、`/var/lib/router-vpn/usage.json`（流量账本，0600）、`/var/lib/router-vpn/events.json`（事件，0600）；均由运行面板以 root 维护，禁止写入仓库或提交
+- 持久化文件：`/var/lib/router-vpn/state.json`（schema 6，含计费规则与用户套用关系，0600）、`/var/lib/router-vpn/usage.json`（流量账本，0600）、`/var/lib/router-vpn/events.json`（事件，0600）；均由运行面板以 root 维护，禁止写入仓库或提交
 - 带宽限速由面板生成并执行 `/opt/router-vpn/bandwidth.sh`；只有 root 运行面板时才会实际下发 `tc` 规则
 
 ## 构建

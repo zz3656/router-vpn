@@ -124,3 +124,15 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - 后端：新增 `BillingRule` 与 `User.billing_rule_id`，state schema 升到 5；新增 `/api/billing/rules` CRUD；添加用户可带 `billing_rule_id` 套用规则；编辑规则同步所有套用用户（保留自定义周期起始日）；仍有用户套用时拒绝删除（409）；单个用户字段直接 PATCH 会自动脱离规则。
 - 前端：左侧导航新增独立“计费”页，可新建/编辑/删除规则并显示套用人数；添加用户抽屉新增计费规则下拉框和摘要；用户“计费”抽屉可切换规则或切回自定义，套用规则时字段锁定；预览模式 `ROUTER_VPN_PREVIEW=1` 跳过写 `/etc`/systemd，可在预览中完整操作增删规则与添加测试用户。
 - 验证：`go test ./...`（新增规则 CRUD/同步/套用/脱离测试）、`go vet`、`gofmt`、`node --check` 全部通过；本机 API 实测规则创建、带规则创建用户、编辑规则同步、409 删除保护、脱离规则、删除规则与清理；预览 1440px 实测新建规则、添加用户时选择规则并看到摘要、用户计费抽屉显示规则并锁定字段、编辑规则同步用户；测试后已恢复预览 fixture 并重启，预览当前为 `alice`/`bob`、规则 0 条的干净状态。
+
+## 2026-12-22 02:33 预置流量包规则与不限时间周期（schema 6）
+
+部署二进制 SHA256：`3a9c426c4f097aac4777b9a6b86a8122c4fa83ba37fd444ed182cb722dc1611a`（本机、VPS、本地预览均已更新；本机/VPS 仅重启 `router-vpn.service`，协议服务保持 active）。
+
+- 新增 `cycle_mode=none`“流量包（不限时间）”：流量永久累计、不按自然月重置，配额用尽自动停用；提高配额或改派更大流量包后恢复。`billingPeriod` 返回固定键 `total`，不再生成周期起止。
+- schema 5→6 迁移自动预置 3 条规则（已有规则的状态不追加）：
+  - `100G 流量包`：100 GiB，`none`，不限时间、不限速、用完自动停用；
+  - `500G 流量包`：500 GiB，`none`，不限时间、不限速、用完自动停用；
+  - `包月不限量（限速）`：自然月，流量不限量，上行 1024 kbit/s、下行 4096 kbit/s。
+- 规则页、规则编辑抽屉、用户“计费”抽屉和 `billingRuleSummary` 均支持显示/选择“流量包（不限时间）”；100G/500G 用户计费面板显示“流量包（不限时间）· 长期有效（不按周期清零）”。现有用户仍为自定义/不限量，未自动套用预置规则。
+- 验证：本机/VPS/预览 GET `/api/billing/rules` 均为 3 条预置规则、现有用户无 `billing_rule_id`；预览 1440px 截图确认规则表和添加用户下拉摘要；新增 `TestBillingPeriodNoCycleTrafficPackage`、`TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised` 和 `TestNormalizeStateMigration` 预置断言全部通过，`gofmt`/`go vet`/`node --check` 通过。

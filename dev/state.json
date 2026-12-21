@@ -1,16 +1,69 @@
 {
-  "schema": 5,
+  "schema": 6,
   "admin_user": "admin",
   "admin_password": "smoke-pass-123",
   "public_host": "172.16.0.2",
-  "dns": ["223.5.5.5", "119.29.29.29"],
+  "dns": [
+    "223.5.5.5",
+    "119.29.29.29"
+  ],
   "l2tp_psk": "smoke-test-psk",
   "wg_server_private_key": "cPrivSmokeTestKey000000000000000000000000000=",
   "wg_server_public_key": "cPubSmokeTestKey0000000000000000000000000000=",
   "wg_next_ip": 4,
   "l2tp_next_ip": 4,
   "users": [
-    {"username": "alice", "password": "pw", "enabled": true, "wg_private_key": "k1", "wg_public_key": "pub1", "wg_preshared_key": "psk1", "wg_address": "10.66.0.2", "l2tp_address": "10.77.0.2", "created_at": "2026-12-20T10:00:00+08:00"},
-    {"username": "bob", "password": "pw", "enabled": false, "wg_private_key": "k2", "wg_public_key": "pub2", "wg_preshared_key": "psk2", "wg_address": "10.66.0.3", "l2tp_address": "10.77.0.3", "created_at": "2026-12-20T10:00:00+08:00"}
+    {
+      "username": "alice",
+      "password": "pw",
+      "enabled": true,
+      "wg_private_key": "k1",
+      "wg_public_key": "pub1",
+      "wg_preshared_key": "psk1",
+      "wg_address": "10.66.0.2",
+      "l2tp_address": "10.77.0.2",
+      "created_at": "2026-12-20T10:00:00+08:00"
+    },
+    {
+      "username": "bob",
+      "password": "pw",
+      "enabled": false,
+      "wg_private_key": "k2",
+      "wg_public_key": "pub2",
+      "wg_preshared_key": "psk2",
+      "wg_address": "10.66.0.3",
+      "l2tp_address": "10.77.0.3",
+      "created_at": "2026-12-20T10:00:00+08:00"
+    }
+  ],
+  "billing_rules": [
+    {
+      "id": "r_100g",
+      "name": "100G 流量包",
+      "description": "100 GB 流量，不限使用时间，用完自动停用",
+      "quota_bytes": 107374182400,
+      "cycle_mode": "none",
+      "created_at": "2026-12-22T02:32:56+08:00",
+      "updated_at": "2026-12-22T02:32:56+08:00"
+    },
+    {
+      "id": "r_500g",
+      "name": "500G 流量包",
+      "description": "500 GB 流量，不限使用时间，用完自动停用",
+      "quota_bytes": 536870912000,
+      "cycle_mode": "none",
+      "created_at": "2026-12-22T02:32:56+08:00",
+      "updated_at": "2026-12-22T02:32:56+08:00"
+    },
+    {
+      "id": "r_unlimited_month",
+      "name": "包月不限量（限速）",
+      "description": "自然月不限流量，按带宽上限限速，可按需调整带宽",
+      "cycle_mode": "month",
+      "upload_kbps": 1024,
+      "download_kbps": 4096,
+      "created_at": "2026-12-22T02:32:56+08:00",
+      "updated_at": "2026-12-22T02:32:56+08:00"
+    }
   ]
 }
