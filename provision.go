@@ -213,8 +213,9 @@ username-as-common-name
 duplicate-cn
 auth-user-pass-verify %s via-file
 script-security 3
+data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
 %s
-ping 10
+keepalive 10 60
 persist-key
 persist-tun
 status /var/lib/router-vpn/openvpn-status.txt

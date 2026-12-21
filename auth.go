@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -150,14 +152,53 @@ func (a *App) appendEvent(level, message string) {
 	a.mu.Unlock()
 }
 
+const maxEventLog = 200
+
 func (a *App) appendEventLocked(level, message string) {
 	a.events = append(a.events, Event{
 		Time:    time.Now().Format(time.RFC3339),
 		Level:   level,
 		Message: message,
 	})
-	if len(a.events) > 200 {
-		a.events = append([]Event(nil), a.events[len(a.events)-200:]...)
+	if len(a.events) > maxEventLog {
+		a.events = append([]Event(nil), a.events[len(a.events)-maxEventLog:]...)
+	}
+	a.saveEventsLocked()
+}
+
+// loadEventsFile reads the persisted event log. Corrupt or missing files are
+// treated as an empty log; the panel keeps running with in-memory events.
+func loadEventsFile(path string) []Event {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var events []Event
+	if err := json.Unmarshal(data, &events); err != nil {
+		return nil
+	}
+	if len(events) > maxEventLog {
+		events = events[len(events)-maxEventLog:]
+	}
+	return events
+}
+
+// saveEventsLocked persists the in-memory event ring across panel restarts.
+// Failure is non-fatal: logging must never break a panel operation.
+func (a *App) saveEventsLocked() {
+	data, err := json.Marshal(a.events)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(eventsPath), 0700); err != nil {
+		return
+	}
+	tmp := eventsPath + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, eventsPath); err != nil {
+		_ = os.Remove(tmp)
 	}
 }
 

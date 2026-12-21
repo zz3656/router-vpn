@@ -122,6 +122,8 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		"server 10.8.0.0 255.255.255.0",
 		"status /var/lib/router-vpn/openvpn-status.txt",
 		"status-version 3",
+		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
+		"keepalive 10 60",
 		`push "dhcp-option DNS 223.5.5.5"`,
 		`push "dhcp-option DNS 119.29.29.29"`,
 		"auth-user-pass-verify /opt/router-vpn/openvpn-auth.sh via-file",
@@ -129,6 +131,9 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("server config missing %q", want)
 		}
+	}
+	if strings.Contains(cfg, "\nping 10\n") {
+		t.Error("server config should use keepalive 10 60 instead of bare ping 10")
 	}
 	if strings.Contains(cfg, "tls-crypt") || strings.Contains(cfg, "tls-auth") {
 		t.Error("server config must stay compatible with iKuai (no tls-crypt/tls-auth)")

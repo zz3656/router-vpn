@@ -64,12 +64,12 @@ systemd 单元：
 当前 UI 设计约束见 `PRODUCT.md` 与 `DESIGN.md`。V2 的页面为：
 
 - 概览：顶部运行状态与快捷操作（管理服务/历史趋势/日志/设置/重启全部 VPN）、问题横幅、资源趋势（CPU/RAM/Swap/存储）、接口吞吐、TCP/UDP 连接、主机/面板摘要、接口表、在线会话、最近事件
-- 问题横幅：每个页面顶部显示 `/api/problems` 汇总的待关注项（协议服务停止/异常、WAN 缺失或离线、存储/内存阈值、同一用户重复 L2TP 会话、地址池将满），带跳转入口，全部正常时隐藏
+- 问题横幅：每个页面顶部显示 `/api/problems` 汇总的待关注项（协议服务停止/异常、WAN 缺失或离线、NAT 转发规则缺失、存储/内存阈值、同一用户重复 L2TP 会话、地址池将满），带跳转入口，全部正常时隐藏
 - 历史趋势弹窗：`/api/system/history?range=5m|30m|1h|6h|24h`，展示 CPU、内存/Swap、网络吞吐、TCP/UDP 连接、存储、系统负载、面板内存 7 张图；2 秒原始序列保留 1 小时，1 分钟平均序列保留 24 小时（内存内，进程重启后重新开始）
 - 用户：搜索/筛选、新增、停用、重置密码、重新生成 WG 密钥、删除、配置下载
 - 服务：OpenVPN / L2TP/IPsec / WireGuard 的启停、重启与故障提示
 - 连接：在线隧道协议筛选、接口与流量
-- 日志：按级别和关键词筛选内存事件
+- 日志：按级别和关键词筛选事件；事件持久化到 `/var/lib/router-vpn/events.json`（0600，最多保留 200 条，面板重启后仍在）
 - 设置：公网访问地址、DNS、L2TP PSK、WireGuard 公钥、CA、管理员密码和路由器接入指南
 
 概览的 `/api/system` 每 2 秒采样一次，保留最近 90 个采样点（约 3 分钟）；资源卡、吞吐/连接图、实时速率、主机摘要和接口表随页面停留在线刷新。服务状态、用户、会话和事件列表每 10 秒静默刷新一次；吞吐和连接图支持悬停查看采样点时间与数值。接口流量监控只展示 WAN 与在线接口，不展示 Linux 残留的 down VPN 接口；采样来自 `/proc/stat`、`/proc/meminfo`、`/proc/net/sockstat`、`/proc/net/dev`、`/sys/class/net`，磁盘占用通过 Linux `statfs` 获取，面板内存/协程来自 Go runtime。
@@ -98,7 +98,9 @@ V2 设置保存说明：
 - 限流按 TCP 直连对端 IP 计算，不信任 `X-Forwarded-For`。若面板挂在反向代理后面，所有请求会共享代理 IP，需要按代理层限流或调整部署。
 - 面板 HTTP 服务设置读头/读/写/空闲超时，收到 SIGTERM/SIGINT 会优雅关闭；响应头包含 CSP、`Permissions-Policy`，HTTPS（含 `X-Forwarded-Proto: https`）时追加 HSTS。
 - `state.json` 写入会 `fsync` 临时文件并原子重命名；用户配置写入失败时会回滚内存和磁盘状态，避免“状态已改、配置未生效”。
-- 面板以 root 启动时会按 state 幂等重写受管守护进程配置（OpenVPN/L2TP/IPsec/WireGuard），用于把模板修复同步到已有安装；不会主动重启 VPN 守护进程。
+- 面板以 root 启动时会按 state 幂等重写受管守护进程配置（OpenVPN/L2TP/IPsec/WireGuard），用于把模板修复同步到已有安装；不会主动重启 VPN 守护进程。启动时还会重启一次 `router-vpn-nat.service` 以重新确保 NAT 规则存在。
+- OpenVPN 服务端配置使用 `keepalive 10 60` 与 `data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC`，不再出现裸 `ping 10` 和未设置 cipher 的启动警告；iKuai 客户端仍可用 AES-256-GCM。
+- 问题检测会读取 `iptables -t nat -S POSTROUTING` 与 `iptables -S FORWARD`，NAT/转发规则被清掉时给出 `nat.missing` 错误；重新部署/重启面板会重跑 NAT 服务。
 
 L2TP 兼容与清理说明：
 
