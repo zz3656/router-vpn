@@ -459,27 +459,18 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 		key := usageCursorKey(s)
 		seen[key] = true
 		cur := usageCursor{Rx: s.BytesRx, Tx: s.BytesTx, LastSeen: now.Unix()}
-		prev, exists := a.usage.store.Cursors[key]
-		if !exists {
-			a.usage.store.Cursors[key] = cur
-			dirty = true
-			continue
-		}
-		if cur.Rx < prev.Rx || cur.Tx < prev.Tx {
-			// Counter reset/reconnect: rebaseline instead of negative usage.
-			prev.Rx, prev.Tx, prev.LastSeen = cur.Rx, cur.Tx, now.Unix()
-			a.usage.store.Cursors[key] = prev
-			dirty = true
-			continue
-		}
-		dx := cur.Rx - prev.Rx
-		dy := cur.Tx - prev.Tx
-		prev.LastSeen = now.Unix()
-		if dx > 0 || dy > 0 {
-			periodKey, _, _ := billingPeriod(u, now)
-			rec := ensureUsageRecord(&a.usage.store, periodKey, u.Username)
-			rec.RxBytes += dx
-			rec.TxBytes += dy
+		periodKey, _, _ := billingPeriod(u, now)
+		rec := ensureUsageRecord(&a.usage.store, periodKey, u.Username)
+		addBytes := func(dx, dy int64) {
+			if dx <= 0 && dy <= 0 {
+				return
+			}
+			if dx > 0 {
+				rec.RxBytes += dx
+			}
+			if dy > 0 {
+				rec.TxBytes += dy
+			}
 			rec.UpdatedAt = now.UTC().Format(time.RFC3339)
 			if u.PricePerGBCents > 0 {
 				total := rec.RxBytes + rec.TxBytes
@@ -490,13 +481,44 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 					balanceDeltas[u.Username] += delta
 				}
 			}
-			prev.Rx, prev.Tx = cur.Rx, cur.Tx
+			dirty = true
+		}
+		prev, exists := a.usage.store.Cursors[key]
+		if !exists {
+			// First sight of a live session: count everything it has already
+			// transferred so the account period total can never be smaller
+			// than the current connection's cumulative bytes — even when the
+			// session predates the panel (or usage.json).
+			a.usage.store.Cursors[key] = cur
+			addBytes(cur.Rx, cur.Tx)
+			dirty = true
+		} else if cur.Rx < prev.Rx || cur.Tx < prev.Tx {
+			// Counter reset/reconnect: rebaseline instead of negative usage.
+			prev.Rx, prev.Tx, prev.LastSeen = cur.Rx, cur.Tx, now.Unix()
 			a.usage.store.Cursors[key] = prev
 			dirty = true
 		} else {
-			// Update LastSeen only in memory; avoid writing usage.json every
-			// tick when there is no traffic.
-			a.usage.store.Cursors[key] = prev
+			dx := cur.Rx - prev.Rx
+			dy := cur.Tx - prev.Tx
+			prev.LastSeen = now.Unix()
+			if dx > 0 || dy > 0 {
+				addBytes(dx, dy)
+				prev.Rx, prev.Tx = cur.Rx, cur.Tx
+				a.usage.store.Cursors[key] = prev
+			} else {
+				// Update LastSeen only in memory; avoid writing usage.json every
+				// tick when there is no traffic.
+				a.usage.store.Cursors[key] = prev
+			}
+		}
+		// Heal ledgers written by older builds that only established a cursor
+		// baseline on first sight: a period total must include the live
+		// session, so top up any shortfall once (subsequent ticks are deltas).
+		if rec.RxBytes < cur.Rx {
+			addBytes(cur.Rx-rec.RxBytes, 0)
+		}
+		if rec.TxBytes < cur.Tx {
+			addBytes(0, cur.Tx-rec.TxBytes)
 		}
 	}
 	cutoff := now.Unix() - usageCursorStaleSec

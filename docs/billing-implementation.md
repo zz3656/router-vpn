@@ -31,7 +31,7 @@
 - 账本 `/var/lib/router-vpn/usage.json`，权限 0600，原子写入；按 `periodKey -> username -> usageRecord` 保存周期累计和 `cursors`（每会话上一次协议字节计数）。
   - 自然月周期键：`month:YYYY-MM`，时区默认 `Asia/Shanghai`，可用 `ROUTER_VPN_BILLING_TZ` 覆盖。
   - 自定义周期键：`custom:YYYY-MM-DD`，从 `cycle_anchor` 起每 `cycle_days` 天滚动。
-- 会话采样仍由 `session_watch.go` 每 2 秒执行：以非负增量更新账本；计数器回退或重连时重建基线，不产生负流量。WireGuard 游标只按用户和隧道 IP，避免对端端口变化导致计数重置。
+- 会话采样仍由 `session_watch.go` 每 2 秒执行：以非负增量更新账本；首次见到会话时把其当前累计计数计入本期账本（而非只建立基线），旧账本若本期累计低于在线会话的本次连接累计则自动补齐差额；计数器回退或重连时重建基线，不产生负流量。WireGuard 游标只按用户和隧道 IP，避免对端端口变化导致计数重置。因此“本期累计”始终不小于任一在线会话的“本次连接累计”。
 - 状态文件仍为 `/var/lib/router-vpn/state.json`（0600），schema 升到 4；旧用户新字段为零值，即保持不限量。
 
 ## 结算与执行
