@@ -257,7 +257,7 @@ async function main() {
         await sleep(100);
       }
       await sleep(650);
-      await cdp.eval(`showLogin = () => {}; showApp = () => { document.querySelector('#login-view').hidden = true; document.querySelector('#app').hidden = false; document.querySelector('#account-name').textContent = S.user || 'admin'; }; 'ok'`);
+      await cdp.eval(`loadVersion = async () => {}; showLogin = () => {}; showApp = () => { document.querySelector('#login-view').hidden = true; document.querySelector('#app').hidden = false; document.querySelector('#account-name').textContent = S.user || 'admin'; }; 'ok'`);
       await cdp.eval(fixture);
       const renderExpr = `(() => {
         document.documentElement.dataset.theme = ${JSON.stringify(item.theme === 'light' ? '' : item.theme)};
