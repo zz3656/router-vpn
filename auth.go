@@ -189,6 +189,14 @@ func normalizeState(st *State) bool {
 		st.OpenVPNPort = defaultOpenVPNPort
 		changed = true
 	}
+	if st.L2TPPort < 1 || st.L2TPPort > 65535 {
+		st.L2TPPort = defaultL2TPPort
+		changed = true
+	}
+	if st.WireGuardPort < 1 || st.WireGuardPort > 65535 {
+		st.WireGuardPort = defaultWireGuardPort
+		changed = true
+	}
 	if st.Schema < 3 {
 		st.Schema = 3
 		changed = true
