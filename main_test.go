@@ -578,3 +578,20 @@ func TestPanelPortSetting(t *testing.T) {
 		t.Fatalf("NAT script should not hardcode 8080 when panel port is custom")
 	}
 }
+
+func TestInitPanelPortFromEnv(t *testing.T) {
+	t.Setenv("ROUTER_VPN_PANEL_PORT", "")
+	if port, err := initPanelPortFromEnv(); err != nil || port != 8080 {
+		t.Fatalf("default init panel port = %d, err=%v; want 8080", port, err)
+	}
+	t.Setenv("ROUTER_VPN_PANEL_PORT", "28473")
+	if port, err := initPanelPortFromEnv(); err != nil || port != 28473 {
+		t.Fatalf("custom init panel port = %d, err=%v; want 28473", port, err)
+	}
+	for _, bad := range []string{"80", "500", "4500", "1194", "1701", "51820", "70000", "abc"} {
+		t.Setenv("ROUTER_VPN_PANEL_PORT", bad)
+		if _, err := initPanelPortFromEnv(); err == nil {
+			t.Errorf("ROUTER_VPN_PANEL_PORT=%q should be rejected", bad)
+		}
+	}
+}
