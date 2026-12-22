@@ -1,0 +1,323 @@
+    const S = {
+      user: '', csrf: '', page: 'overview', theme: 'light',
+      status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [],
+      system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
+      history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
+      loading: true, userQuery: '', userFilter: 'all',
+      sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
+      drawer: null, confirmResolve: null
+    };
+    const pageMeta = {
+      overview: { title: '概览', sub: 'RouterVPN 运行状态' },
+      users: { title: '用户', sub: '创建和管理 VPN 接入账号' },
+      billing: { title: '计费', sub: '设置计费规则，添加用户时选择套用' },
+      services: { title: '服务', sub: '协议守护进程的启停与健康状态' },
+      connections: { title: '连接', sub: '当前在线隧道' },
+      logs: { title: '日志', sub: '客户端上下线、最近操作与认证事件' },
+      settings: { title: '设置', sub: '公网地址、DNS 与接入指南' }
+    };
+    const THEME_MODES = ['light', 'dark', 'ultra'];
+    const THEME_LABELS = { light: '浅色', dark: '深色', ultra: '纯黑' };
+    const serviceDefs = {
+      openvpn: {
+        name: 'OpenVPN', desc: 'UDP 1194 · 账号认证 · 无 tls-crypt',
+        note: '爱快客户端需在“添加路由”中填写 10.8.0.0/24。'
+      },
+      l2tp: {
+        name: 'L2TP / IPsec', desc: 'UDP 1701 + 500/4500 · IKEv1 · PSK + 账号',
+        note: '爱快客户端可能因 keepalive 周期性重拨，服务端已提高重试上限。'
+      },
+      wireguard: {
+        name: 'WireGuard', desc: 'UDP 51820 · 每人独立密钥和 IP',
+        note: '爱快免费版不支持 WireGuard 客户端；请使用支持 WG 的路由器或电脑。'
+      }
+    };
+    const protocolName = { openvpn: 'OpenVPN', l2tp: 'L2TP / IPsec', wireguard: 'WireGuard' };
+
+    const $ = (sel) => document.querySelector(sel);
+    const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmtBytes = (n) => {
+      n = Number(n) || 0;
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+      return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    };
+    const fmtTime = (value) => {
+      if (!value) return '—';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return value;
+      return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    };
+    const stateLabel = (svc) => {
+      if (!svc) return '已停止';
+      if (svc.state === 'running' || svc.active) return '运行中';
+      if (svc.state === 'failed' || svc.failed) return '异常';
+      return '已停止';
+    };
+    const stateClass = (svc) => {
+      if (svc && (svc.state === 'running' || svc.active)) return 'running';
+      if (svc && (svc.state === 'failed' || svc.failed)) return 'failed';
+      return 'stopped';
+    };
+    const onlineUsers = () => new Set(S.sessions.filter((x) => x.online && x.username).map((x) => x.username));
+
+    function showToast(message, kind = 'info') {
+      const node = document.createElement('div');
+      node.className = 'toast ' + kind;
+      node.textContent = message;
+      $('#toasts').appendChild(node);
+      const ttl = kind === 'error' ? 7000 : 4000;
+      setTimeout(() => node.remove(), ttl);
+    }
+
+    async function copyText(text) {
+      if (window.isSecureContext && navigator.clipboard) {
+        try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+      }
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) {}
+      area.remove();
+      return ok;
+    }
+
+    async function api(path, opts = {}) {
+      const method = opts.method || 'GET';
+      const headers = { ...(opts.headers || {}) };
+      if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+      if (method !== 'GET' && method !== 'HEAD' && S.csrf) headers['X-CSRF-Token'] = S.csrf;
+      const res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
+      let data = null;
+      const text = await res.text();
+      if (text) {
+        try { data = JSON.parse(text); } catch (_) { data = { error: text }; }
+      }
+      if (res.status === 401) {
+        if (path !== '/api/auth/login') showLogin();
+        throw new Error((data && data.error) || '登录已过期');
+      }
+      if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
+      return data;
+    }
+
+    async function authRequest(path, body) {
+      const res = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      let data = null;
+      const text = await res.text();
+      if (text) { try { data = JSON.parse(text); } catch (_) { data = {}; } }
+      if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
+      return data;
+    }
+
+    function showLogin() {
+      S.user = ''; S.csrf = ''; S.loading = false; S.drawer = null;
+      S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false; S.sessionBusy = false;
+      S.problems = []; S.history.points = []; S.history.error = ''; S.history.loading = false;
+      const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
+      renderProblems();
+      $('#app').hidden = true;
+      $('#login-view').hidden = false;
+      closeDrawer();
+      $('#login-error').textContent = '';
+      $('#sidebar-host').textContent = '—';
+      setTimeout(() => $('#login-username').focus(), 0);
+    }
+
+    function showApp() {
+      $('#login-view').hidden = true;
+      $('#app').hidden = false;
+      $('#account-name').textContent = S.user;
+      $('#avatar').textContent = (S.user || 'A').slice(0, 1).toUpperCase();
+      const initial = location.hash.replace(/^#\/?/, '');
+      if (!initial || !pageMeta[initial]) { S.page = 'overview'; location.hash = '#/overview'; }
+      else S.page = initial;
+      S.loading = !S.status;
+      if (S.loading) render();
+    }
+
+    async function boot() {
+      try {
+        const res = await fetch('/api/me', { credentials: 'same-origin' });
+        if (res.status === 401) { showLogin(); return; }
+        if (!res.ok) throw new Error('无法读取登录状态');
+        const data = await res.json();
+        S.user = data.user; S.csrf = data.csrf;
+        showApp();
+        await loadData();
+      } catch (err) {
+        showLogin();
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function loadData(quiet = false) {
+      try {
+        const [status, users, sessions, events, system, problems, usage, rules] = await Promise.all([
+          api('/api/status'), api('/api/users'), api('/api/sessions'), api('/api/events?limit=500'),
+          api('/api/system').catch(() => null), api('/api/problems').catch(() => null),
+          api('/api/usage').catch(() => null), api('/api/billing/rules').catch(() => null)
+        ]);
+        S.status = status;
+        S.users = users.users || [];
+        S.sessions = sessions.sessions || [];
+        S.events = events.events || [];
+        S.usage = {};
+        if (usage && Array.isArray(usage.items)) {
+          usage.items.forEach((item) => { if (item && item.username) S.usage[item.username] = item; });
+        }
+        S.billingRules = rules && Array.isArray(rules.rules) ? rules.rules : [];
+        if (system) S.system = system;
+        if (problems) S.problems = problems.items || [];
+        S.loading = false;
+        render();
+        if (S.drawer) renderDrawer();
+      } catch (err) {
+        S.loading = false;
+        render();
+        if (!quiet) showToast(err.message, 'error');
+      }
+    }
+
+    async function refreshOverviewData() {
+      if (!S.user || S.page !== 'overview' || S.autoBusy || document.visibilityState === 'hidden') return;
+      if (document.querySelector('dialog[open]')) return;
+      const active = document.activeElement;
+      if (active && ['INPUT', 'TEXTAREA'].includes(active.tagName) && !active.closest('#login-view') && active.getClientRects().length) return;
+      S.autoBusy = true;
+      try {
+        await loadData(true);
+      } finally {
+        S.autoBusy = false;
+      }
+    }
+
+    function liveSessions() {
+      return S.page === 'connections' ? filteredSessions() : S.sessions.filter((s) => s.online);
+    }
+
+    function syncSessionsUI() {
+      const box = $('#sessions-live');
+      if (box) box.innerHTML = sessionTable(liveSessions());
+      const online = S.sessions.filter((s) => s.online);
+      const badge = $('#online-count-badge');
+      if (badge) badge.textContent = `${online.length} 个连接`;
+      const summary = $('#summary-online-count');
+      if (summary) summary.textContent = `${online.length} 个`;
+      const count = $('#session-count');
+      if (count) count.textContent = `${filteredSessions().length} 个在线连接`;
+    }
+
+    async function refreshSessions() {
+      if (!S.user || (S.page !== 'overview' && S.page !== 'connections')) return;
+      if (document.visibilityState === 'hidden' || S.sessionBusy) return;
+      if (document.querySelector('dialog[open]')) return;
+      const active = document.activeElement;
+      if (active && ['INPUT', 'TEXTAREA'].includes(active.tagName) && active.getClientRects().length) return;
+      S.sessionBusy = true;
+      try {
+        const res = await api('/api/sessions');
+        S.sessions = res.sessions || [];
+        syncSessionsUI();
+      } catch (_) {
+        // 登录过期由 api() 统一处理；其它瞬时失败等待下一轮刷新。
+      } finally {
+        S.sessionBusy = false;
+      }
+    }
+
+    function goPage(page) {
+      if (!pageMeta[page]) page = 'overview';
+      S.page = page;
+      if (location.hash !== '#/' + page) location.hash = '#/' + page;
+      render();
+    }
+
+    function render() {
+      if (!S.user) return;
+      const page = pageMeta[S.page] || pageMeta.overview;
+      $('#page-title').textContent = page.title;
+      $('#page-sub').textContent = page.sub;
+      document.querySelectorAll('[data-nav]').forEach((el) => {
+        if (el.dataset.nav === S.page) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      });
+      $('#sidebar-host').textContent = (S.status && S.status.public_host) || '—';
+      renderProblems();
+      if (S.loading) {
+        $('#view').innerHTML = renderSkeleton();
+        return;
+      }
+      if (S.page === 'users') { $('#view').innerHTML = renderUsers(); syncUserRows(); }
+      else if (S.page === 'billing') $('#view').innerHTML = renderBilling();
+      else if (S.page === 'services') $('#view').innerHTML = renderServices();
+      else if (S.page === 'connections') $('#view').innerHTML = renderConnections();
+      else if (S.page === 'logs') { $('#view').innerHTML = renderLogs(); syncEventRows(); }
+      else if (S.page === 'settings') { $('#view').innerHTML = renderSettings(); bindSettingsPage(); }
+      else { $('#view').innerHTML = renderOverview(); syncDashboardUI(); }
+    }
+
+    const DISMISSED_PROBLEMS_KEY = 'rv_dismissed_problems_v1';
+    function problemKey(p) {
+      return `${(p && p.code) || ''}:${(p && p.protocol) || ''}`;
+    }
+    function dismissedProblemKeys() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(DISMISSED_PROBLEMS_KEY) || '[]');
+        return new Set(Array.isArray(raw) ? raw : []);
+      } catch (_) { return new Set(); }
+    }
+    function saveDismissedProblemKeys(keys) {
+      try { localStorage.setItem(DISMISSED_PROBLEMS_KEY, JSON.stringify(Array.from(keys))); } catch (_) {}
+    }
+    function dismissProblems(items) {
+      const keys = dismissedProblemKeys();
+      (items || S.problems || []).forEach((p) => keys.add(problemKey(p)));
+      saveDismissedProblemKeys(keys);
+      renderProblems();
+    }
+    function resetDismissedProblems() {
+      try { localStorage.removeItem(DISMISSED_PROBLEMS_KEY); } catch (_) {}
+      renderProblems();
+    }
+
+    function renderProblems() {
+      const el = $('#problem-banner');
+      if (!el) return;
+      const dismissed = dismissedProblemKeys();
+      const items = (S.problems || []).filter((p) => !dismissed.has(problemKey(p)));
+      if (!S.user || !items.length) { el.hidden = true; el.innerHTML = ''; return; }
+      el.hidden = false;
+      el.innerHTML = `<svg class="problem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4M12 17h.01"/></svg>
+        <div class="problem-body">
+          <div class="problem-summary">发现 ${items.length} 项需要关注</div>
+          <ul class="problem-list">${items.map((p) => `<li class="problem-item ${esc(p.level)}">
+            <span class="problem-dot" aria-hidden="true"></span>
+            <div><strong>${esc(p.title)}</strong>${p.detail ? `<span class="problem-detail">${esc(p.detail)}</span>` : ''}</div>
+            ${p.action ? `<a class="link problem-action" href="${esc(p.action)}">${esc(p.action_label || '查看')}</a>` : ''}
+          </li>`).join('')}</ul>
+        </div>
+        <button type="button" class="problem-dismiss" data-dismiss-problems title="不再提示同类问题">不再提示</button>`;
+    }
+
+    const historyCharts = [
+      { key: 'cpu', title: 'CPU', unit: 'percent', max: 100, lines: [{ metric: 'cpu', color: 'var(--accent)', label: 'CPU' }] },
+      { key: 'mem', title: '内存 / Swap', unit: 'percent', max: 100, lines: [{ metric: 'mem', color: 'var(--accent)', label: 'RAM' }, { metric: 'swap', color: 'var(--amber)', label: 'Swap' }] },
+      { key: 'net', title: '网络吞吐', unit: 'rate', lines: [{ metric: 'tx', color: 'var(--green)', label: '上行 TX' }, { metric: 'rx', color: 'var(--accent)', label: '下行 RX' }] },
+      { key: 'conn', title: '主机连接', unit: 'count', lines: [{ metric: 'tcp', color: 'var(--accent)', label: 'TCP' }, { metric: 'udp', color: 'var(--amber)', label: 'UDP' }] },
+      { key: 'disk', title: '存储', unit: 'percent', max: 100, lines: [{ metric: 'disk', color: 'var(--amber)', label: '存储' }] },
+      { key: 'load', title: '系统负载', unit: 'decimal', lines: [{ metric: 'load1', color: 'var(--accent)', label: '1 分钟' }, { metric: 'load5', color: 'var(--amber)', label: '5 分钟' }, { metric: 'load15', color: 'var(--green)', label: '15 分钟' }] },
+      { key: 'panel', title: '面板内存', unit: 'bytes', lines: [{ metric: 'panel_memory', color: 'var(--accent)', label: 'RAM' }] }
+    ];
+
