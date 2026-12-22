@@ -128,7 +128,13 @@ async function main() {
       await sleep(150);
     }
     if (!loggedIn) throw new Error('panel did not reach authenticated view');
-    await cdp.eval(`document.title = document.title`).catch(() => {});
+    let dataReady = false;
+    for (let i = 0; i < 100; i++) {
+      dataReady = await cdp.eval(`!!(S.status && S.system && !S.loading)`);
+      if (dataReady) break;
+      await sleep(150);
+    }
+    if (!dataReady) throw new Error('panel data did not finish loading');
     for (const mode of [
       { label: 'desktop', width: 1440, height: 1000, mobile: false },
       { label: 'mobile', width: 390, height: 844, mobile: true }
@@ -155,6 +161,73 @@ async function main() {
         if (cdp.errors.length) fail(`${mode.label}/${page}: JS errors: ${cdp.errors.slice(0, 2).join(' | ')}`);
         if (parsed.hasView && parsed.check && parsed.overflow <= 1 && !cdp.errors.length) console.log(`ok   ${mode.label}/${page} (${parsed.title})`);
       }
+    }
+    // Desktop interactive checks: drawers, command palette, history dialog, rule drawer, confirm dialog.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    const interactions = [
+      ['user-detail-tabs', `(async () => {
+        goPage('users'); await new Promise(r => setTimeout(r, 350));
+        const btn = document.querySelector('[data-open-user]');
+        if (!btn) return JSON.stringify({ ok: true, skipped: 'no users on this panel' });
+        btn.click(); await new Promise(r => setTimeout(r, 150));
+        const open = document.querySelector('#drawer').classList.contains('open');
+        document.querySelector('[data-drawer-tab="billing"]').click();
+        const billing = !document.querySelector('[data-drawer-panel="billing"]').hidden;
+        document.querySelector('[data-drawer-tab="credentials"]').click();
+        const creds = !document.querySelector('[data-drawer-panel="credentials"]').hidden;
+        closeDrawer();
+        const closed = !document.querySelector('#drawer').classList.contains('open');
+        return JSON.stringify({ ok: open && billing && creds && closed, open, billing, creds, closed });
+      })()`],
+      ['add-user-drawer', `(async () => {
+        goPage('users'); await new Promise(r => setTimeout(r, 250));
+        document.querySelector('#add-user-btn').click(); await new Promise(r => setTimeout(r, 150));
+        const ok = document.querySelector('#drawer').classList.contains('open') && !!document.querySelector('#new-user-name') && !!document.querySelector('#new-user-l2tp-psk') && document.querySelector('#new-user-l2tp-psk').type === 'password';
+        closeDrawer();
+        return JSON.stringify({ ok, closed: !document.querySelector('#drawer').classList.contains('open') });
+      })()`],
+      ['command-palette', `(async () => {
+        document.querySelector('#command-btn').click(); await new Promise(r => setTimeout(r, 150));
+        const open = document.querySelector('#command-dialog').open;
+        const input = document.querySelector('#command-input');
+        input.value = '用户'; input.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 100));
+        const results = document.querySelectorAll('#command-results .command-item').length;
+        document.querySelector('#command-close').click();
+        return JSON.stringify({ ok: open && results > 0 && !document.querySelector('#command-dialog').open, open, results });
+      })()`],
+      ['history-dialog', `(async () => {
+        goPage('overview'); await new Promise(r => setTimeout(r, 350));
+        document.querySelector('#open-history-btn').click();
+        for (let i = 0; i < 50 && S.history.loading; i++) await new Promise(r => setTimeout(r, 100));
+        const open = document.querySelector('#history-dialog').open;
+        const loading = !!S.history.loading;
+        document.querySelector('#history-close').click();
+        return JSON.stringify({ ok: open && !loading && !document.querySelector('#history-dialog').open, open, loading });
+      })()`],
+      ['billing-rule-drawer', `(async () => {
+        goPage('billing'); await new Promise(r => setTimeout(r, 300));
+        document.querySelector('#add-rule-btn').click(); await new Promise(r => setTimeout(r, 150));
+        const open = document.querySelector('#drawer').classList.contains('open') && !!document.querySelector('#rule-name');
+        closeDrawer();
+        return JSON.stringify({ ok: open && !document.querySelector('#drawer').classList.contains('open'), open });
+      })()`],
+      ['confirm-dialog', `(async () => {
+        confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');
+        await new Promise(r => setTimeout(r, 120));
+        const open = document.querySelector('#confirm-dialog').open;
+        document.querySelector('#confirm-cancel').click();
+        await new Promise(r => setTimeout(r, 80));
+        return JSON.stringify({ ok: open && !document.querySelector('#confirm-dialog').open, open });
+      })()`]
+    ];
+    for (const [name, script] of interactions) {
+      cdp.errors.length = 0;
+      const raw = await cdp.eval(script);
+      const parsed = JSON.parse(raw);
+      if (!parsed.ok) fail(`interaction/${name}: ${raw}`);
+      else console.log(`ok   interaction/${name}${parsed.skipped ? ' (' + parsed.skipped + ')' : ''}`);
+      if (cdp.errors.length) fail(`interaction/${name}: JS errors: ${cdp.errors.slice(0, 2).join(' | ')}`);
     }
   } finally {
     chrome.kill('SIGKILL');
