@@ -75,7 +75,7 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
-//go:embed web/index.html
+//go:embed web
 var webFS embed.FS
 
 var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{2,32}$`)
@@ -424,6 +424,31 @@ func (a *App) saveLocked() error {
 }
 
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/assets/") {
+		rel := strings.TrimPrefix(r.URL.Path, "/")
+		if strings.Contains(rel, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		data, err := webFS.ReadFile("web/" + rel)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ctype := "application/octet-stream"
+		switch filepath.Ext(rel) {
+		case ".css":
+			ctype = "text/css; charset=utf-8"
+		case ".js":
+			ctype = "application/javascript; charset=utf-8"
+		case ".svg":
+			ctype = "image/svg+xml"
+		}
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(data)
+		return
+	}
 	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 		http.NotFound(w, r)
 		return
@@ -447,7 +472,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		if isHTTPSRequest(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
