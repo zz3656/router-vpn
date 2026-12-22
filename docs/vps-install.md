@@ -80,18 +80,17 @@ curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/inst
 
 可选设置 `GITHUB_TOKEN` 仅用于提高 GitHub API 速率限制（未认证 API 为每小时 60 次），不是必需。
 
-### 发布带二进制的 Release
+### 发布流程（GitHub Actions 自动）
 
-在线安装依赖最新 Release 中的 `router-vpn-linux-amd64` 资产。每次发布新版本前：
+不需要手动创建 Release。推送代码到 `main` 后，`.github/workflows/release.yml` 会自动：
 
-```sh
-cd ~/projects/router-vpn
-# 修改 version.go，运行测试并构建
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dist/router-vpn .
-git add -A && git commit -m 'Release vX.Y.Z: ...' && git push origin main
-cp dist/router-vpn dist/router-vpn-linux-amd64
-gh release create vX.Y.Z dist/router-vpn-linux-amd64 --title vX.Y.Z --generate-notes
-```
+1. 根据上一个 tag 以来的提交计算新版本（破坏性 → major，新增功能 → minor，修复/其他 → patch）
+2. 更新 `version.go` 并运行测试
+3. 构建 Linux amd64 二进制
+4. 创建 `vX.Y.Z` GitHub Release，上传 `router-vpn-linux-amd64` 和 `router-vpn-linux-amd64.sha256`
+5. Release Notes 只写本次实际存在的分类：`破坏性变更`、`新增功能`、`修复 Bug`、`其他更新`
+
+在线安装脚本会读取最新 Release 的 `router-vpn-linux-amd64` 资产，因此推送合并后等待 Actions 完成即可。
 
 如果后续将仓库重新改为私有，可在命令中设置 `GITHUB_TOKEN`，脚本会自动携带 `Authorization: Bearer` 请求头。
 

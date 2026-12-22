@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""计算下一次发布版本和分类 Release Notes，供 GitHub Actions 使用。
+
+版本规则（基于上一个 vX.Y.Z tag 以来的 commit）：
+- 破坏性变更（BREAKING CHANGE / 类型后带 ! / 提到“破坏性”）：major +1
+- 新增功能（feat: 或包含 新增/增加/支持、add/feature 等）：minor +1
+- 其他更新（fix:、docs:、chore: 等）：patch +1
+
+生成的 Release Notes 只包含有内容的分类（破坏性变更 / 新增功能 / 修复 Bug / 其他更新）；
+没有变更的分类不会写入。
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SEMVER_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+VERSION_GO_RE = re.compile(r'var version = "(\d+\.\d+\.\d+)"')
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True)
+
+
+def latest_release_tag():
+    tags = git("tag", "--list", "v*.*.*", "--sort=-v:refname").splitlines()
+    for tag in tags:
+        if SEMVER_RE.match(tag.strip()):
+            return tag.strip()
+    return ""
+
+
+def base_version_from_go():
+    text = Path("version.go").read_text(encoding="utf-8")
+    m = VERSION_GO_RE.search(text)
+    if not m:
+        raise SystemExit("version.go 中找不到 var version = \"x.y.z\"")
+    return m.group(1)
+
+
+def classify(subject, body):
+    full = subject + "\n" + body
+    breaking = bool(re.search(r"BREAKING[ -]CHANGE", full, re.I)) or "破坏性" in full
+    m = re.match(r"^([A-Za-z]+)(?:\([^)]*\))?(!)?:\s*(.+)$", subject.strip())
+    if m:
+        typ = m.group(1).lower()
+        breaking = breaking or bool(m.group(2))
+        desc = m.group(3).strip()
+    else:
+        desc = subject.strip()
+        low = desc.lower()
+        if re.search(r"(^|\s)(fix|fixes|fixed|bug|bugfix)(\s|:|$)", low) or "修复" in desc or "修正" in desc:
+            typ = "fix"
+        elif re.search(r"(^|\s)(feat|feature|add|added|support)(\s|:|$)", low) or any(k in desc for k in ("新增", "增加", "支持")):
+            typ = "feat"
+        else:
+            typ = "other"
+    if breaking:
+        return "breaking", desc
+    if typ == "feat":
+        return "feat", desc
+    if typ == "fix":
+        return "fix", desc
+    return "other", desc
+
+
+def collect_commits(range_spec):
+    raw = git("log", "--no-merges", "--pretty=format:%H%x1f%s%x1f%b%x1e", range_spec)
+    commits = []
+    for chunk in raw.split("\x1e"):
+        chunk = chunk.strip("\n")
+        if not chunk:
+            continue
+        parts = chunk.split("\x1f")
+        if len(parts) < 2:
+            continue
+        sha = parts[0].strip()
+        subject = parts[1].strip()
+        body = parts[2] if len(parts) > 2 else ""
+        if not subject:
+            continue
+        category, desc = classify(subject, body)
+        commits.append((category, desc, sha[:7]))
+    return commits
+
+
+def bump(base, commits):
+    x, y, z = map(int, base.split("."))
+    if any(c[0] == "breaking" for c in commits):
+        return f"{x + 1}.0.0"
+    if any(c[0] == "feat" for c in commits):
+        return f"{x}.{y + 1}.0"
+    return f"{x}.{y}.{z + 1}"
+
+
+def build_notes(commits):
+    sections = [
+        ("breaking", "破坏性变更"),
+        ("feat", "新增功能"),
+        ("fix", "修复 Bug"),
+        ("other", "其他更新"),
+    ]
+    lines = []
+    for key, title in sections:
+        items = [f"- {desc} ({sha})" for cat, desc, sha in commits if cat == key]
+        if not items:
+            continue
+        lines.append(f"## {title}")
+        lines.extend(items)
+        lines.append("")
+    return "\n".join(lines).strip() + ("\n" if lines else "")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", default="dist/release")
+    parser.add_argument("--write-version", action="store_true")
+    args = parser.parse_args()
+
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    latest = latest_release_tag()
+    range_spec = f"{latest}..HEAD" if latest else "HEAD"
+    commits = collect_commits(range_spec)
+
+    skip = not commits
+    if skip:
+        version = latest[1:] if latest else base_version_from_go()
+        notes = ""
+    else:
+        if latest:
+            next_version = bump(latest[1:], commits)
+        else:
+            # 首次发布使用 version.go 中的基准版本，不额外递增
+            next_version = base_version_from_go()
+        version = next_version
+        notes = build_notes(commits)
+        if args.write_version:
+            p = Path("version.go")
+            text = p.read_text(encoding="utf-8")
+            new_text = VERSION_GO_RE.sub(f'var version = "{version}"', text, count=1)
+            p.write_text(new_text, encoding="utf-8")
+
+    (output_dir / "notes.md").write_text(notes, encoding="utf-8")
+    (output_dir / "version.txt").write_text(version + "\n", encoding="utf-8")
+    print(f"version={version}")
+    print(f"tag=v{version}")
+    print(f"skip={'true' if skip else 'false'}")
+    print("----- release notes -----")
+    print(notes, end="")
+
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as fh:
+            fh.write(f"version={version}\n")
+            fh.write(f"tag=v{version}\n")
+            fh.write(f"skip={'true' if skip else 'false'}\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
