@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -24,9 +25,28 @@ const (
 	pppUpHook      = "/etc/ppp/ip-up.d/router-vpn"
 )
 
+func initPanelPortFromEnv() (int, error) {
+	raw := strings.TrimSpace(os.Getenv("ROUTER_VPN_PANEL_PORT"))
+	if raw == "" {
+		return 8080, nil
+	}
+	port, err := strconv.Atoi(raw)
+	if err != nil || port < 1024 || port > 65535 {
+		return 0, fmt.Errorf("ROUTER_VPN_PANEL_PORT 需为 1024-65535 之间的整数")
+	}
+	if port == 500 || port == 4500 || port == defaultOpenVPNPort || port == defaultL2TPPort || port == defaultWireGuardPort {
+		return 0, fmt.Errorf("ROUTER_VPN_PANEL_PORT 不能与 VPN 服务端口或 500/4500 冲突")
+	}
+	return port, nil
+}
+
 func initInstall() error {
 	if _, err := os.Stat(statePath); err == nil {
 		return fmt.Errorf("state already exists at %s", statePath)
+	}
+	panelPort, err := initPanelPortFromEnv()
+	if err != nil {
+		return err
 	}
 	publicHost := strings.TrimSpace(os.Getenv("ROUTER_VPN_PUBLIC_HOST"))
 	if publicHost == "" {
@@ -68,6 +88,7 @@ func initInstall() error {
 		OpenVPNPort:        defaultOpenVPNPort,
 		L2TPPort:           defaultL2TPPort,
 		WireGuardPort:      defaultWireGuardPort,
+		PanelPort:          panelPort,
 		DNS:                append([]string(nil), defaultDNS...),
 		L2TPPSK:            psk,
 		WGServerPrivateKey: wgPriv,

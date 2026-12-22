@@ -164,6 +164,14 @@ sudo ./dev/install-admin-helper.sh
 可用 `ROUTER_VPN_LISTEN` 覆盖。非 root 启动时 `systemctl start router-vpn-nat.service`
 会等待 polkit 约 15 秒后才继续，属预期现象。说明见 `dev/README.md`。
 
+一键安装到全新 VPS（本地执行，自动构建/上传二进制、安装依赖、init、启用服务）：
+
+```sh
+./scripts/install-vps.sh root@VPS_IP --host VPS_IP [--panel-port 28473]
+```
+
+已有安装再次执行会自动进入升级模式，只替换二进制并重启面板，不重启 VPN 守护进程。详见 `docs/vps-install.md`。
+
 初始化生成 CA、WireGuard 密钥、PSK、管理员账号：
 
 ```sh
