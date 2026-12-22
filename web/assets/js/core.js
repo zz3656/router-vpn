@@ -5,7 +5,7 @@
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
-      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, confirmResolve: null
+      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, selectedUsers: new Set(), confirmResolve: null
     };
     const pageMeta = {
       overview: { title: '概览', sub: 'RouterVPN 运行状态' },

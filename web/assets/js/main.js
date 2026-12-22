@@ -111,6 +111,68 @@
       }
     }
 
+    function renderCommandResults() {
+      const q = ($('#command-input') && $('#command-input').value.trim().toLowerCase()) || '';
+      const items = [];
+      Object.entries(pageMeta).forEach(([key, meta]) => {
+        if (!q || meta.title.toLowerCase().includes(q) || meta.sub.toLowerCase().includes(q) || key.includes(q)) {
+          items.push({ type: 'page', key, label: meta.title, sub: meta.sub });
+        }
+      });
+      if (q) {
+        (S.users || []).filter((u) => u.username.toLowerCase().includes(q) || (u.note || '').toLowerCase().includes(q)).slice(0, 8)
+          .forEach((u) => items.push({ type: 'user', key: u.username, label: u.username, sub: '用户' + (u.note ? ' · ' + u.note : '') }));
+      }
+      const actions = [
+        { label: '新建用户', sub: '打开添加用户弹窗', run: () => openDrawer('add') },
+        { label: '服务配置', sub: '打开服务页：端口、开机自启、LZO', run: () => goPage('services') },
+        { label: '系统监控与接口状态', sub: '概览页展开系统监控', run: () => { goPage('overview'); setTimeout(() => { const d = document.querySelector('.section-fold'); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }, 50); } }
+      ].filter((a) => !q || a.label.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
+      actions.forEach((a) => items.push({ type: 'action', ...a }));
+      S.commandItems = items;
+      const box = $('#command-results');
+      if (!box) return;
+      box.innerHTML = items.length ? items.map((it, i) => `<button type="button" class="command-item" role="option" data-command-index="${i}"><span><strong>${esc(it.label)}</strong><small>${esc(it.sub)}</small></span><span class="muted">${it.type === 'page' ? '页面' : it.type === 'user' ? '用户' : '操作'}</span></button>`).join('') : '<div class="empty">没有匹配的页面、用户或操作</div>';
+    }
+
+    function openCommand() {
+      const dialog = $('#command-dialog');
+      if (!dialog) return;
+      $('#command-input').value = '';
+      renderCommandResults();
+      dialog.showModal();
+      setTimeout(() => $('#command-input').focus(), 20);
+    }
+
+    function runCommandIndex(index) {
+      const item = (S.commandItems || [])[index];
+      if (!item) return;
+      const dialog = $('#command-dialog');
+      if (dialog && dialog.open) dialog.close();
+      if (item.type === 'page') goPage(item.key);
+      else if (item.type === 'user') { if (S.page !== 'users') goPage('users'); openDrawer('edit', item.key); }
+      else if (typeof item.run === 'function') item.run();
+    }
+
+    async function bulkUserAction(action) {
+      const names = Array.from(S.selectedUsers || []);
+      if (!names.length) return;
+      const labels = { enable: '启用', disable: '停用', delete: '删除' };
+      const label = labels[action] || action;
+      const ok = await confirmDialog(`${label}选中的 ${names.length} 个用户？`, action === 'delete' ? '批量删除会移除这些用户的全部凭据、配置和在线会话，无法恢复。' : `将${label}选中的 ${names.length} 个用户，状态变更立即生效。`, `批量${label}`);
+      if (!ok) return;
+      let failed = 0;
+      for (const name of names) {
+        try {
+          if (action === 'delete') await api('/api/users/' + encodeURIComponent(name), { method: 'DELETE' });
+          else await api('/api/users/' + encodeURIComponent(name), { method: 'PATCH', body: JSON.stringify({ enabled: action === 'enable' }) });
+        } catch (_) { failed++; }
+      }
+      S.selectedUsers.clear();
+      showToast(failed ? `批量${label}完成，${failed} 个失败` : `已${label} ${names.length} 个用户`, failed ? 'error' : 'success');
+      await loadData();
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
       S.theme = readTheme();
       applyTheme(S.theme);
@@ -177,6 +239,14 @@
         }
       });
       document.addEventListener('click', (ev) => {
+        if (ev.target.closest('#command-btn')) { openCommand(); return; }
+        if (ev.target.closest('#command-close')) { const d = $('#command-dialog'); if (d) d.close(); return; }
+        const cmdItem = ev.target.closest('[data-command-index]');
+        if (cmdItem) { runCommandIndex(Number(cmdItem.dataset.commandIndex)); return; }
+        if (ev.target.closest('#bulk-enable')) { bulkUserAction('enable'); return; }
+        if (ev.target.closest('#bulk-disable')) { bulkUserAction('disable'); return; }
+        if (ev.target.closest('#bulk-delete')) { bulkUserAction('delete'); return; }
+        if (ev.target.closest('#bulk-clear')) { S.selectedUsers.clear(); syncUserRows(); return; }
         if (ev.target.closest('#discard-service-settings')) {
           S.status = S.status; render(); showToast('已放弃未保存的服务设置', 'success'); return;
         }
@@ -275,6 +345,20 @@
         }
       });
       document.addEventListener('change', (ev) => {
+        if (ev.target.id === 'users-select-all') {
+          document.querySelectorAll('.user-select').forEach((box) => {
+            box.checked = ev.target.checked;
+            if (box.checked) S.selectedUsers.add(box.dataset.selectUser); else S.selectedUsers.delete(box.dataset.selectUser);
+          });
+          syncUserSelectionUI();
+          return;
+        }
+        if (ev.target.classList && ev.target.classList.contains('user-select')) {
+          const name = ev.target.dataset.selectUser;
+          if (ev.target.checked) S.selectedUsers.add(name); else S.selectedUsers.delete(name);
+          syncUserSelectionUI();
+          return;
+        }
         if (ev.target.id === 'user-filter') {
           S.userFilter = ev.target.value;
           syncUserRows();
@@ -297,6 +381,17 @@
         }
       });
 
+      const commandDialog = $('#command-dialog');
+      if (commandDialog) {
+        commandDialog.addEventListener('click', (ev) => { if (ev.target === commandDialog) commandDialog.close(); });
+        $('#command-input').addEventListener('input', renderCommandResults);
+        $('#command-input').addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); runCommandIndex(0); }
+        });
+        document.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openCommand(); }
+        });
+      }
       const historyDialog = $('#history-dialog');
       if (historyDialog) {
         $('#history-close').addEventListener('click', () => historyDialog.close());
@@ -315,9 +410,6 @@
           });
         });
       }
-      document.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape' && S.drawer) closeDrawer();
-      });
       document.addEventListener('mousemove', updateChartTip);
       document.documentElement.addEventListener('mouseleave', hideChartTips);
       window.addEventListener('scroll', hideChartTips, { passive: true });

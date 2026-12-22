@@ -58,8 +58,17 @@
           <button class="primary" type="button" id="add-user-btn">添加用户</button>
           <span class="count" id="users-count">${count} 个用户</span>
         </div>
+        <div class="bulk-bar" id="bulk-bar" hidden>
+          <span id="bulk-count">已选择 0 个用户</span>
+          <div class="row-actions">
+            <button type="button" id="bulk-enable">批量启用</button>
+            <button type="button" id="bulk-disable">批量停用</button>
+            <button type="button" class="danger" id="bulk-delete">批量删除</button>
+            <button type="button" id="bulk-clear">取消选择</button>
+          </div>
+        </div>
         <div class="panel table-wrap"><table class="users-table">
-          <thead><tr><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
+          <thead><tr><th class="col-select"><input type="checkbox" id="users-select-all" aria-label="选择当前筛选下的全部用户"></th><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
           <tbody id="users-body"></tbody>
         </table></div>
         <div class="subtle" style="margin-top:12px">点击“详情”查看状态、开通服务、拨号限制与备注，并在计费标签中设置周期/配额/限速或充值。新账号必须至少开通一项服务；未勾选的服务不可连接。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
@@ -76,7 +85,7 @@
         if (S.userFilter === 'offline' && !(u.enabled && !online.has(u.username))) return false;
         return true;
       });
-      if (!rows.length) return `<tr><td colspan="6"><div class="empty"><strong>没有匹配的用户</strong>${S.users.length ? '调整搜索条件或筛选条件。' : '点击“添加用户”创建第一个账号。'}</div></td></tr>`;
+      if (!rows.length) return `<tr><td colspan="7"><div class="empty"><strong>没有匹配的用户</strong>${S.users.length ? '调整搜索条件或筛选条件。' : '点击“添加用户”创建第一个账号。'}</div></td></tr>`;
       return rows.map((u) => {
         let state = '离线', cls = 'offline';
         const uu = S.usage[u.username] || {};
@@ -90,6 +99,7 @@
         const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽'
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
         return `<tr>
+          <td class="col-select"><input type="checkbox" class="user-select" data-select-user="${esc(u.username)}" aria-label="选择用户 ${esc(u.username)}" ${S.selectedUsers.has(u.username) ? 'checked' : ''}></td>
           <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle">备注：${esc(u.note)}</div>` : ''}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
           <td><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
           <td><code>${esc(u.l2tp_address || '—')}</code></td>
@@ -105,6 +115,22 @@
       if (body) body.innerHTML = userRows();
       const count = $('#users-count');
       if (count) count.textContent = S.users.length + ' 个用户';
+      syncUserSelectionUI();
+    }
+
+    function syncUserSelectionUI() {
+      const existing = new Set((S.users || []).map((u) => u.username));
+      Array.from(S.selectedUsers).forEach((name) => { if (!existing.has(name)) S.selectedUsers.delete(name); });
+      const n = S.selectedUsers.size;
+      const bar = $('#bulk-bar');
+      if (bar) bar.hidden = n === 0;
+      const label = $('#bulk-count');
+      if (label) label.textContent = `已选择 ${n} 个用户`;
+      const all = $('#users-select-all');
+      if (all) {
+        const boxes = Array.from(document.querySelectorAll('.user-select'));
+        all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+      }
     }
 
     function billingRuleById(id) {
