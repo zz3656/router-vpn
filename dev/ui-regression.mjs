@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+// Dependency-free visual regression smoke test for the RouterVPN panel.
+// Requires google-chrome/chromium and a running panel (default http://127.0.0.1:8080/).
+// Usage:
+//   node dev/ui-regression.mjs                 # compare against docs/ui-baseline
+//   UPDATE_UI_BASELINE=1 node dev/ui-regression.mjs   # create/update baseline
+//   UI_BASE_URL=http://host:8080/ node dev/ui-regression.mjs
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const baseUrl = process.env.UI_BASE_URL || 'http://127.0.0.1:8080/';
+const update = process.env.UPDATE_UI_BASELINE === '1';
+const baselineDir = path.join(root, 'docs', 'ui-baseline');
+const actualDir = path.join(here, 'ui-actual');
+const fixture = fs.readFileSync(path.join(here, 'ui-fixture.js'), 'utf8');
+const fixedNow = 1766456400000;
+const fixedNowSec = Math.floor(fixedNow / 1000);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function jsonRequest(url, method = 'GET') {
+  const res = await fetch(url, { method });
+  if (!res.ok) throw new Error(`${method} ${url} -> ${res.status}`);
+  return res.json();
+}
+
+class CDP {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.seq = 1;
+    this.pending = new Map();
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.onopen = () => resolve();
+      this.ws.onerror = () => reject(new Error('CDP websocket error'));
+    });
+    this.ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (!msg.id) return;
+      const pending = this.pending.get(msg.id);
+      if (!pending) return;
+      this.pending.delete(msg.id);
+      if (msg.error) pending.reject(new Error(msg.error.message));
+      else pending.resolve(msg.result);
+    };
+  }
+  send(method, params = {}) {
+    const id = this.seq++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression) {
+    const result = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text || 'evaluation failed');
+    return result.result ? result.result.value : undefined;
+  }
+}
+
+function mockSystem() {
+  const history = [];
+  for (let i = 0; i < 60; i++) {
+    history.push({
+      time: fixedNowSec - (59 - i) * 2,
+      cpu_percent: 18 + (i % 9),
+      mem_percent: 42 + (i % 4) * 0.5,
+      swap_percent: 2.5,
+      disk_percent: 37.2,
+      tcp_connections: 88 + (i % 5),
+      udp_connections: 14 + (i % 3),
+      interfaces: { eth0: { rx_bps: 120000 + i * 800, tx_bps: 45000 + i * 300 } }
+    });
+  }
+  return {
+    time: fixedNowSec,
+    hostname: 'vps-test',
+    uptime_seconds: 421000,
+    load: [0.31, 0.24, 0.18],
+    cpu_cores: 2,
+    cpu_percent: 24.5,
+    mem_total: 1017118720,
+    mem_used: 431227904,
+    mem_percent: 42.4,
+    swap_total: 0,
+    swap_used: 0,
+    swap_percent: 0,
+    disk_total: 12884901888,
+    disk_used: 4792193024,
+    disk_percent: 37.2,
+    tcp_connections: 91,
+    udp_connections: 16,
+    panel_uptime_seconds: 38400,
+    panel_memory_bytes: 48234496,
+    goroutines: 41,
+    ipv4: ['66.245.217.150'],
+    ipv6: [],
+    interfaces: [{
+      name: 'eth0', role: 'WAN', state: 'up', up: true, ipv4: ['66.245.217.150/24'],
+      mac: '52:54:00:12:34:56', speed_mbps: 1000, rx_bps: 168000, tx_bps: 63000,
+      rx_bytes: 734003200, tx_bytes: 241172480
+    }],
+    history
+  };
+}
+
+const system = mockSystem();
+const pages = ['overview', 'users', 'billing', 'services', 'connections', 'logs', 'settings'];
+const cases = pages.map((page) => ({ name: `desktop-light-${page}`, width: 1440, height: 1000, theme: 'light', page }));
+cases.push({ name: 'desktop-dark-overview', width: 1440, height: 1000, theme: 'dark', page: 'overview' });
+cases.push({ name: 'desktop-ultra-overview', width: 1440, height: 1000, theme: 'ultra', page: 'overview' });
+cases.push({ name: 'mobile-light-users', width: 390, height: 844, mobile: true, theme: 'light', page: 'users' });
+cases.push({ name: 'mobile-light-overview', width: 390, height: 844, mobile: true, theme: 'light', page: 'overview' });
+
+async function main() {
+  fs.mkdirSync(baselineDir, { recursive: true });
+  fs.mkdirSync(actualDir, { recursive: true });
+  const port = await freePort();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'rv-ui-regression-'));
+  const chrome = spawn(process.env.CHROME_BIN || 'google-chrome', [
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
+    '--disable-dev-shm-usage', '--force-device-scale-factor=1',
+    `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'
+  ], { stdio: 'ignore' });
+
+  try {
+    let version = null;
+    for (let i = 0; i < 80; i++) {
+      try { version = await jsonRequest(`http://127.0.0.1:${port}/json/version`); break; } catch (_) { await sleep(100); }
+    }
+    if (!version) throw new Error('Chrome did not start');
+    const target = await jsonRequest(`http://127.0.0.1:${port}/json/new?about:blank`, 'PUT');
+    const cdp = new CDP(target.webSocketDebuggerUrl);
+    await cdp.ready;
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    const preload = `Date.now = () => ${fixedNow}; window.setInterval = () => 0; (() => { const orig = window.setTimeout; window.setTimeout = (fn, ms, ...args) => (ms >= 2000 ? 0 : orig(fn, ms, ...args)); })();`;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: preload });
+
+    let changed = 0;
+    for (const item of cases) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: item.width, height: item.height, deviceScaleFactor: 1, mobile: !!item.mobile
+      });
+      await cdp.send('Page.navigate', { url: baseUrl });
+      for (let i = 0; i < 80; i++) {
+        const ready = await cdp.eval(`document.readyState === 'complete' && location.origin === ${JSON.stringify(new URL(baseUrl).origin)}`);
+        if (ready) break;
+        await sleep(100);
+      }
+      await sleep(650);
+      await cdp.eval(`showLogin = () => {}; showApp = () => { document.querySelector('#login-view').hidden = true; document.querySelector('#app').hidden = false; document.querySelector('#account-name').textContent = S.user || 'admin'; }; 'ok'`);
+      await cdp.eval(fixture);
+      const renderExpr = `(() => {
+        document.documentElement.dataset.theme = ${JSON.stringify(item.theme === 'light' ? '' : item.theme)};
+        if (${JSON.stringify(item.theme === 'light')}) delete document.documentElement.dataset.theme;
+        S.system = ${JSON.stringify(system)};
+        showApp();
+        S.page = ${JSON.stringify(item.page)};
+        render();
+        if (S.page === 'overview') syncDashboardUI();
+        if (S.page === 'logs') syncEventRows();
+        const style = document.createElement('style');
+        style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}';
+        document.head.appendChild(style);
+        return 'ok';
+      })()`;
+      await cdp.eval(renderExpr);
+      await sleep(250);
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      const png = Buffer.from(shot.data, 'base64');
+      const baselinePath = path.join(baselineDir, `${item.name}.png`);
+      const actualPath = path.join(actualDir, `${item.name}.png`);
+      if (update || !fs.existsSync(baselinePath)) {
+        fs.writeFileSync(baselinePath, png);
+        console.log(`baseline ${item.name}`);
+        continue;
+      }
+      const expected = fs.readFileSync(baselinePath);
+      const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+      if (hash(expected) === hash(png)) {
+        if (fs.existsSync(actualPath)) fs.unlinkSync(actualPath);
+        console.log(`ok       ${item.name}`);
+      } else {
+        fs.writeFileSync(actualPath, png);
+        changed++;
+        console.log(`CHANGED  ${item.name} -> ${actualPath}`);
+      }
+    }
+    if (changed > 0) {
+      console.error(`\n${changed} screenshot(s) changed. Inspect dev/ui-actual, then run UPDATE_UI_BASELINE=1 if intentional.`);
+      process.exitCode = 1;
+    } else {
+      console.log('\nUI visual regression passed.');
+    }
+  } finally {
+    chrome.kill('SIGKILL');
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});
