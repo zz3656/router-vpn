@@ -2070,7 +2070,7 @@
       const online = onlineUsers();
       const q = S.userQuery.trim().toLowerCase();
       const rows = S.users.filter((u) => {
-        if (q && !u.username.toLowerCase().includes(q)) return false;
+        if (q && !u.username.toLowerCase().includes(q) && !(u.note || '').toLowerCase().includes(q)) return false;
         if (S.userFilter === 'disabled' && u.enabled) return false;
         if (S.userFilter === 'online' && !(u.enabled && online.has(u.username))) return false;
         if (S.userFilter === 'offline' && !(u.enabled && !online.has(u.username))) return false;
@@ -2091,7 +2091,7 @@
         const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽'
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
         return `<tr data-open-user="${esc(u.username)}">
-          <td class="user-cell">${esc(u.username)}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
+          <td class="user-cell">${esc(u.username)}${u.note ? `<div class="subtle">备注：${esc(u.note)}</div>` : ''}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
           <td><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
           <td><code>${esc(u.l2tp_address || '—')}</code></td>
           <td><code>${esc(u.wg_address || '—')}</code></td>
@@ -2425,6 +2425,23 @@
       return out.join('');
     }
 
+    function generateRandomUsername(length = 8) {
+      const letters = 'abcdefghjkmnpqrstuvwxyz';
+      const chars = letters + '23456789';
+      const rnd = (n) => {
+        const arr = new Uint32Array(1);
+        crypto.getRandomValues(arr);
+        return arr[0] % n;
+      };
+      const existing = new Set((S.users || []).map((u) => String(u.username || '').toLowerCase()));
+      for (let attempt = 0; attempt < 100; attempt++) {
+        let name = letters[rnd(letters.length)];
+        while (name.length < length) name += chars[rnd(chars.length)];
+        if (!existing.has(name)) return name;
+      }
+      return 'user' + String(Date.now()).slice(-6);
+    }
+
     function generateRandomPort(service, currentPort) {
       const commonPorts = new Set([
         20, 21, 22, 23, 25, 53, 67, 68, 69, 80, 110, 123, 143, 389, 443, 465, 587, 636, 993, 995,
@@ -2587,7 +2604,8 @@
       const body = $('#drawer-body');
       if (isAdd) {
         body.innerHTML = `<form class="stack" id="add-user-form">
-          <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" required></div>
+          <div class="field"><label for="new-user-name">用户名</label><div class="password-input-line"><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(generateRandomUsername())}" required><button type="button" id="new-user-random-name">随机生成</button></div></div>
+          <div class="field"><label for="new-user-note">备注</label><input id="new-user-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明"></div>
           <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random-password">随机生成</button></div></div>
           <div class="field"><label>开通服务（至少选择一项）</label>
             <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
@@ -2603,6 +2621,10 @@
         </form>
         <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
+        const randomNameBtn = $('#new-user-random-name');
+        if (randomNameBtn) randomNameBtn.addEventListener('click', () => {
+          $('#new-user-name').value = generateRandomUsername();
+        });
         const randomPwBtn = $('#new-user-random-password');
         if (randomPwBtn) randomPwBtn.addEventListener('click', () => {
           $('#new-user-password').value = generateRandomPassword();
@@ -2641,6 +2663,14 @@
       const l2tpAllowed = allowed.includes('l2tp');
       const wgAllowed = allowed.includes('wireguard');
       body.innerHTML = `<div class="drawer-section">
+          <h3>用户备注</h3>
+          <form id="note-form" class="field-row">
+            <div class="field"><label for="user-note">备注信息</label><input id="user-note" maxlength="100" autocomplete="off" value="${esc(user.note || '')}" placeholder="例如：客户姓名 / 用途 / 到期说明"></div>
+            <button type="submit">保存备注</button>
+          </form>
+          <p class="form-error" id="note-error" role="alert"></p>
+        </div>
+        <div class="drawer-section">
           <h3>连接状态</h3>
           <div class="stack">
             <label class="switch"><input type="checkbox" id="user-enabled" ${user.enabled ? 'checked' : ''}><span class="switch-track"></span><span>${user.enabled ? '用户已启用' : '用户已停用'}</span></label>
@@ -2737,6 +2767,8 @@
         <div class="drawer-section">
           <button type="button" class="danger" id="delete-user-btn">删除用户</button>
         </div>`;
+      const noteForm = $('#note-form');
+      if (noteForm) noteForm.addEventListener('submit', saveUserNote);
       $('#user-enabled').addEventListener('change', toggleUserEnabled);
       $('#toggle-password').addEventListener('click', toggleUserPassword);
       $('#reset-password-form').addEventListener('submit', resetUserPassword);
@@ -2887,6 +2919,7 @@
       ev.preventDefault();
       const username = $('#new-user-name').value.trim();
       const password = $('#new-user-password').value;
+      const note = $('#new-user-note') ? $('#new-user-note').value.trim() : '';
       const billing_rule_id = $('#new-user-rule') ? $('#new-user-rule').value : '';
       const allowed_services = Array.from(document.querySelectorAll('.new-user-service:checked')).map((el) => el.value);
       const maxSessionsRaw = $('#new-user-max-sessions') ? $('#new-user-max-sessions').value.trim() : '1';
@@ -2901,12 +2934,30 @@
         return;
       }
       try {
-        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, billing_rule_id, allowed_services, max_sessions }) });
+        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, note, billing_rule_id, allowed_services, max_sessions }) });
         closeDrawer();
         showToast(billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建', 'success');
         await loadData();
       } catch (err) {
         drawerError(err.message);
+      }
+    }
+
+    async function saveUserNote(ev) {
+      ev.preventDefault();
+      if (!S.drawer || !S.drawer.username) return;
+      const username = S.drawer.username;
+      const input = $('#user-note');
+      const err = $('#note-error');
+      if (err) err.textContent = '';
+      const note = input ? input.value.trim() : '';
+      try {
+        await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify({ note }) });
+        showToast('用户备注已保存', 'success');
+        await loadData();
+        if (S.drawer && S.drawer.username === username) renderDrawer();
+      } catch (e) {
+        if (err) err.textContent = e.message;
       }
     }
 
