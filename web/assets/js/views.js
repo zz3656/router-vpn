@@ -46,10 +46,14 @@
         disabled: S.users.filter((u) => !u.enabled && u.disabled_reason !== 'quota').length,
         quota: S.users.filter((u) => !u.enabled && u.disabled_reason === 'quota').length
       };
-      const chip = (key, label) => `<button type="button" class="filter-chip" data-user-filter-set="${key}" aria-pressed="${S.userFilter === key ? 'true' : 'false'}">${label} <span>${stats[key]}</span></button>`;
-      return `<div class="filter-chips" role="group" aria-label="按用户状态筛选">
-          ${chip('all', '全部')}${chip('online', '在线')}${chip('offline', '离线')}${chip('disabled', '已停用')}${chip('quota', '配额耗尽')}
-        </div>
+      const userChips = uiFilterChips([
+        { value: 'all', label: '全部', count: stats.all },
+        { value: 'online', label: '在线', count: stats.online },
+        { value: 'offline', label: '离线', count: stats.offline },
+        { value: 'disabled', label: '已停用', count: stats.disabled },
+        { value: 'quota', label: '配额耗尽', count: stats.quota }
+      ], S.userFilter, 'data-user-filter-set', '按用户状态筛选');
+      return `${userChips}
         <div class="toolbar">
           <div class="search"><input id="user-search" type="search" placeholder="搜索用户名、备注或隧道 IP" value="${esc(S.userQuery)}" aria-label="搜索用户"></div>
           <button class="primary" type="button" id="add-user-btn">添加用户</button>
@@ -204,13 +208,14 @@
       const assignedUsers = S.users.filter((u) => u.billing_rule_id).length;
       const limitedRules = rules.filter((r) => Number(r.upload_kbps || 0) > 0 || Number(r.download_kbps || 0) > 0).length;
       const pricedRules = rules.filter((r) => Number(r.price_per_gb_cents || 0) > 0).length;
+      const billingSummary = uiSummaryStrip([
+        { label: '规则总数', value: `${rules.length} 条` },
+        { label: '已套用用户', value: `${assignedUsers} / ${S.users.length} 人` },
+        { label: '限速规则', value: `${limitedRules} 条` },
+        { label: '按量计费规则', value: `${pricedRules} 条` }
+      ], 'billing-summary', '计费规则概览');
       return `<section class="section">
-        <section class="summary-strip billing-summary" aria-label="计费规则概览">
-          <div class="summary-item"><div class="label">规则总数</div><div class="value">${rules.length} 条</div></div>
-          <div class="summary-item"><div class="label">已套用用户</div><div class="value">${assignedUsers} / ${S.users.length} 人</div></div>
-          <div class="summary-item"><div class="label">限速规则</div><div class="value">${limitedRules} 条</div></div>
-          <div class="summary-item"><div class="label">按量计费规则</div><div class="value">${pricedRules} 条</div></div>
-        </section>
+        ${billingSummary}
         <div class="section-head"><h2>计费规则</h2><span class="subtle">规则是模板：添加用户时选择套用；编辑规则会同步到仍在套用该规则的用户</span></div>
         <div class="toolbar">
           <span class="count">共 ${rules.length} 条规则</span>
@@ -473,17 +478,18 @@
       const counts = { all: allSessions.length, openvpn: 0, l2tp: 0, wireguard: 0 };
       allSessions.forEach((sess) => { if (counts[sess.protocol] !== undefined) counts[sess.protocol]++; });
       const labels = [['all', '全部'], ['openvpn', 'OpenVPN'], ['l2tp', 'L2TP / IPsec'], ['wireguard', 'WireGuard']];
-      const chips = labels.map(([value, label]) => `<button type="button" class="filter-chip" data-session-filter="${value}" aria-pressed="${S.sessionFilter === value ? 'true' : 'false'}">${label} <span>${counts[value]}</span></button>`).join('');
       const totalRx = allSessions.reduce((sum, sess) => sum + Number(sess.rx_rate || 0), 0);
       const totalTx = allSessions.reduce((sum, sess) => sum + Number(sess.tx_rate || 0), 0);
-      return `<section class="summary-strip connections-summary" aria-label="在线连接概览">
-          <div class="summary-item"><div class="label">在线会话</div><div class="value">${allSessions.length} 个</div></div>
-          <div class="summary-item"><div class="label">OpenVPN</div><div class="value">${counts.openvpn} 个</div></div>
-          <div class="summary-item"><div class="label">L2TP / IPsec</div><div class="value">${counts.l2tp} 个</div></div>
-          <div class="summary-item"><div class="label">WireGuard</div><div class="value">${counts.wireguard} 个</div></div>
-          <div class="summary-item"><div class="label">实时总吞吐</div><div class="value">↓ ${fmtRate(totalRx)} · ↑ ${fmtRate(totalTx)}</div></div>
-        </section>
-        <div class="filter-chips" role="group" aria-label="按协议筛选在线连接">${chips}</div>
+      const connSummary = uiSummaryStrip([
+        { label: '在线会话', value: `${allSessions.length} 个` },
+        { label: 'OpenVPN', value: `${counts.openvpn} 个` },
+        { label: 'L2TP / IPsec', value: `${counts.l2tp} 个` },
+        { label: 'WireGuard', value: `${counts.wireguard} 个` },
+        { label: '实时总吞吐', value: `↓ ${fmtRate(totalRx)} · ↑ ${fmtRate(totalTx)}` }
+      ], 'connections-summary', '在线连接概览');
+      const sessionChips = uiFilterChips(labels.map(([value, label]) => ({ value, label, count: counts[value] })), S.sessionFilter, 'data-session-filter', '按协议筛选在线连接');
+      return `${connSummary}
+        ${sessionChips}
         <div class="toolbar">
           <span class="count" id="session-count">${sessions.length} 个在线连接</span>
         </div>
@@ -507,17 +513,17 @@
       const counts = { all: (S.events || []).length, info: 0, warn: 0, error: 0 };
       (S.events || []).forEach((e) => { if (counts[e.level] !== undefined) counts[e.level]++; });
       const levels = [['all', '全部'], ['info', '信息'], ['warn', '警告'], ['error', '错误']];
-      const levelChips = levels.map(([value, label]) => `<button type="button" class="filter-chip" data-event-level="${value}" aria-pressed="${S.eventFilter === value ? 'true' : 'false'}">${label} <span>${counts[value]}</span></button>`).join('');
+      const levelChips = uiFilterChips(levels.map(([value, label]) => ({ value, label, count: counts[value] })), S.eventFilter, 'data-event-level', '按事件级别筛选');
       const categoryOptions = Object.entries(EVENT_CATEGORY_LABELS)
         .map(([value, label]) => `<option value="${value}" ${S.eventCategory === value ? 'selected' : ''}>${label}</option>`).join('');
       const latestEvent = (S.events || [])[0];
-      const logSummary = `<section class="summary-strip log-summary" aria-label="日志概览">
-          <div class="summary-item"><div class="label">事件总数</div><div class="value">${counts.all} 条</div></div>
-          <div class="summary-item"><div class="label">警告</div><div class="value">${counts.warn} 条</div></div>
-          <div class="summary-item"><div class="label">错误</div><div class="value">${counts.error} 条</div></div>
-          <div class="summary-item"><div class="label">最近事件</div><div class="value">${latestEvent ? esc(fmtTime(latestEvent.time)) : '—'}</div></div>
-        </section>`;
-      return `${logSummary}<div class="filter-chips" role="group" aria-label="按事件级别筛选">${levelChips}</div>
+      const logSummary = uiSummaryStrip([
+        { label: '事件总数', value: `${counts.all} 条` },
+        { label: '警告', value: `${counts.warn} 条` },
+        { label: '错误', value: `${counts.error} 条` },
+        { label: '最近事件', value: latestEvent ? fmtTime(latestEvent.time) : '—' }
+      ], 'log-summary', '日志概览');
+      return `${logSummary}${levelChips}
         <div class="toolbar">
           <select id="event-category" aria-label="筛选事件分类">${categoryOptions}</select>
           <div class="search"><input id="event-search" type="search" placeholder="搜索事件内容或详情" value="${esc(S.eventQuery)}" aria-label="搜索事件"></div>
