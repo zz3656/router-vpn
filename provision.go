@@ -216,7 +216,6 @@ script-security 3
 data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
 compress migrate
 %s
-keepalive 10 60
 persist-key
 persist-tun
 management /var/run/router-vpn-openvpn.sock unix
@@ -531,6 +530,17 @@ for net in 10.8.0.0/24 10.66.0.0/24 10.77.0.0/24; do
     iptables -w -t nat -C POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE 2>/dev/null || \
         iptables -w -t nat -A POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE
 done
+# Pin VPN client subnets to the main routing table before any policy routing
+# rules (for example Clash/Mihomo TUN's table 2022 at pref 9000+). Without
+# this, forwarded OpenVPN/WireGuard/L2TP traffic can be hijacked into the
+# proxy TUN interface where the WAN MASQUERADE rule does not apply, which
+# makes tunnel gateway pings work while public internet access times out.
+ip rule show | grep -q '^8000:.*from 10.8.0.0/24 lookup main' || \
+    ip rule add from 10.8.0.0/24 lookup main pref 8000
+ip rule show | grep -q '^8001:.*from 10.66.0.0/24 lookup main' || \
+    ip rule add from 10.66.0.0/24 lookup main pref 8001
+ip rule show | grep -q '^8002:.*from 10.77.0.0/24 lookup main' || \
+    ip rule add from 10.77.0.0/24 lookup main pref 8002
 # Hosts with UFW enabled (common on fresh cloud images) default to dropping
 # inbound traffic. Open the panel and protocol ports so a fresh deployment is
 # reachable without manual firewall edits.
