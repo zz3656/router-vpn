@@ -3,13 +3,55 @@
 # 通常由本地 scripts/install-vps.sh 自动上传并调用。
 set -euo pipefail
 
+is_port_free() {
+  local port="$1"
+  ! (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null
+}
+
+is_common_port() {
+  case "$1" in
+    22|80|443|500|1024|1194|1433|1521|1701|3000|3128|3306|3389|4500|5000|51820|5432|6379|8000|8080|8081|8443|8888|9000|9090|10000|18080|28471) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+pick_panel_port() {
+  if is_port_free 8080; then
+    echo 8080
+    return
+  fi
+  local i p
+  for i in $(seq 1 40); do
+    p=$((RANDOM % 30000 + 20000))
+    if ! is_common_port "$p" && is_port_free "$p"; then
+      echo "$p"
+      return
+    fi
+  done
+  echo 8080
+}
+
+detect_public_host() {
+  local ip=""
+  if command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\) .*/\1/p' | head -n1 || true)"
+  fi
+  if [ -z "$ip" ] && command -v curl >/dev/null 2>&1; then
+    ip="$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null || true)"
+  fi
+  if [ -z "$ip" ]; then
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  fi
+  printf '%s' "$ip"
+}
+
 usage() {
   cat <<'EOF'
-用法: install-vps-remote.sh --host <公网IP或域名> --binary <router-vpn二进制路径> [--panel-port <端口>]
+用法: install-vps-remote.sh [--host <公网IP或域名>] --binary <router-vpn二进制路径> [--panel-port <端口>]
 
-  --host        必填，写入 public_host（客户端连接地址 / L2TP 本地标识）
+  --host        可选，写入 public_host；默认自动识别本机公网 IPv4
   --binary      必填，已上传的 Linux amd64 router-vpn 二进制
-  --panel-port  可选，首次安装时的面板监听端口（1024-65535，默认 8080）
+  --panel-port  可选，首次安装时的面板监听端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
 
 已有 /var/lib/router-vpn/state.json 时进入升级模式：保留全部配置/用户/计费数据，
 只替换二进制并重启面板服务，不重启 OpenVPN/L2TP/WireGuard，不中断在线会话。
@@ -34,10 +76,18 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "必须以 root 运行（请使用 root@VPS 或在 VPS 上 sudo bash）" >&2
   exit 1
 fi
-if [ -z "$HOST" ] || [ -z "$BINARY" ]; then
-  echo "--host 与 --binary 必填" >&2
+if [ -z "$BINARY" ]; then
+  echo "--binary 必填" >&2
   usage >&2
   exit 2
+fi
+if [ -z "$HOST" ]; then
+  HOST="$(detect_public_host)"
+  if [ -z "$HOST" ]; then
+    echo "无法自动识别公网 IP，请使用 --host 指定" >&2
+    exit 2
+  fi
+  echo "==> 自动识别公网地址: ${HOST}"
 fi
 if ! [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
   echo "--host 只能是 IPv4 或域名，不能包含协议、端口或空白" >&2
@@ -91,11 +141,12 @@ STATE="/var/lib/router-vpn/state.json"
 FRESH=0
 if [ ! -f "$STATE" ]; then
   FRESH=1
-  echo "==> 首次安装：初始化配置、证书、密钥和管理员账号"
-  INIT_ENV=(ROUTER_VPN_PUBLIC_HOST="$HOST")
-  if [ -n "$PANEL_PORT" ]; then
-    INIT_ENV+=(ROUTER_VPN_PANEL_PORT="$PANEL_PORT")
+  if [ -z "$PANEL_PORT" ]; then
+    PANEL_PORT="$(pick_panel_port)"
+    echo "==> 自动选择面板端口: ${PANEL_PORT}"
   fi
+  echo "==> 首次安装：初始化配置、证书、密钥和管理员账号"
+  INIT_ENV=(ROUTER_VPN_PUBLIC_HOST="$HOST" ROUTER_VPN_PANEL_PORT="$PANEL_PORT")
   INIT_OUT="$(env "${INIT_ENV[@]}" /opt/router-vpn/router-vpn init)"
   printf '%s\n' "$INIT_OUT" | tee /root/router-vpn-init.txt
   chmod 0600 /root/router-vpn-init.txt

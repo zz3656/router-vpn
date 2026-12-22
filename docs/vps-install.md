@@ -58,8 +58,10 @@ SSH_OPTS="-b 172.16.0.2 -o StrictHostKeyChecking=accept-new" \
 也可以在 VPS 上直接运行上传后的 `install-vps-remote.sh`：
 
 ```sh
-bash install-vps-remote.sh --host VPS_IP --binary /tmp/router-vpn [--panel-port 28473]
+bash install-vps-remote.sh --binary /tmp/router-vpn [--host VPS_IP] [--panel-port 28473]
 ```
+
+不传 `--host` 时自动识别本机公网 IPv4；首次安装不传 `--panel-port` 时，8080 可用则用 8080，否则随机选择 5 位非常用端口。
 
 重复运行是幂等的：已有 state 时只替换二进制并重启面板服务，不重启正在运行的 OpenVPN/L2TP/WireGuard 守护进程。
 
@@ -68,9 +70,10 @@ bash install-vps-remote.sh --host VPS_IP --binary /tmp/router-vpn [--panel-port 
 仓库已公开，无需本地仓库，也无需 Token，在 VPS 上直接执行：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
-  | sudo bash -s -- --host VPS_IP [--panel-port 28473]
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
 ```
+
+脚本会自动识别 VPS 公网 IP 与可用面板端口，无需传 `--host`、`--panel-port`；如需覆盖可追加 `--host vpn.example.com --panel-port 28473`。
 
 脚本流程：
 1. 通过 GitHub API 拉取 `main` 分支的 `scripts/install-vps-remote.sh`

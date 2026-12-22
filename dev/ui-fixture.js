@@ -44,5 +44,16 @@
     { time: new Date((now - 3600) * 1000).toISOString(), level: 'info', category: 'service', message: '服务 L2TP 重启完成', details: 'service=l2tp' }
   ];
   S.problems = [];
+  S.update = {
+    current_version: '1.1.1',
+    latest_version: '1.2.0',
+    latest_tag: 'v1.2.0',
+    release_notes: '## 新增功能\n- 面板支持自动检查并一键更新版本\n- 安装脚本自动识别公网 IP 与面板端口\n## 修复 Bug\n- 改进 L2TP 会话稳定性与日志记录',
+    release_url: 'https://github.com/zz3656/router-vpn/releases/tag/v1.2.0',
+    published_at: '2026-12-23T00:00:00Z',
+    checked_at: new Date((now - 1800) * 1000).toISOString(),
+    next_check_at: new Date((now + 6 * 3600) * 1000).toISOString(),
+    update_available: true
+  };
   S.loading = false;
 })()

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # RouterVPN GitHub 在线安装脚本（在 VPS 上以 root 运行）。
 # 示例：
-#   curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
-#     | sudo bash -s -- --host VPS_IP [--panel-port 28473]
+#   curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
+# 脚本会自动识别 VPS 公网 IP 与可用的面板端口，无需手动指定。
 # 可选设置 GITHUB_TOKEN 提高 GitHub API 速率限制（公开仓库通常无需设置）。
 set -euo pipefail
 
@@ -14,10 +14,10 @@ PANEL_PORT=""
 
 usage() {
   cat <<'EOF'
-用法: install-vps-online.sh --host <公网IP或域名> [--panel-port <端口>] [--repo owner/repo] [--ref main]
+用法: install-vps-online.sh [--host <公网IP或域名>] [--panel-port <端口>] [--repo owner/repo] [--ref main]
 
-  --host        必填，写入 public_host
-  --panel-port  可选，首次安装面板端口（1024-65535，默认 8080）
+  --host        可选，写入 public_host；默认自动识别本机公网 IPv4
+  --panel-port  可选，首次安装面板端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
   --repo        默认 zz3656/router-vpn
   --ref         默认 main（用于获取安装脚本）
   --asset       默认 router-vpn-linux-amd64（GitHub Release 资产名）
@@ -39,12 +39,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$HOST" ]; then
-  echo "--host 必填" >&2
-  usage >&2
-  exit 2
-fi
-if ! [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+if [ -n "$HOST" ] && ! [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
   echo "--host 只能是 IPv4 或域名" >&2
   exit 2
 fi
@@ -123,7 +118,10 @@ if [ "$(head -c 4 "${TMP_DIR}/router-vpn" | od -An -tx1 | tr -d ' \n')" != "7f45
 fi
 chmod 0700 "${TMP_DIR}/router-vpn"
 
-REMOTE_ARGS=(--host "$HOST" --binary "${TMP_DIR}/router-vpn")
+REMOTE_ARGS=(--binary "${TMP_DIR}/router-vpn")
+if [ -n "$HOST" ]; then
+  REMOTE_ARGS+=(--host "$HOST")
+fi
 if [ -n "$PANEL_PORT" ]; then
   REMOTE_ARGS+=(--panel-port "$PANEL_PORT")
 fi
