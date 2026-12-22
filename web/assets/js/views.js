@@ -18,13 +18,10 @@
         <a class="summary-item" href="#/users" title="管理用户"><div class="label">用户</div><div class="value">${S.users.length} 个</div></a>
         <a class="summary-item" href="#/connections" title="查看在线会话"><div class="label">在线连接</div><div class="value" id="summary-online-count">${activeSessions.length} 个</div></a>
       </section>
-      <details class="section-fold">
-        <summary><span>系统监控与接口状态</span><span class="subtle">CPU / 内存 / 主机 / 面板接口</span></summary>
-        ${renderResourcesSection()}
-        ${renderMonitorSection()}
-        ${renderHostSection()}
-        ${renderInterfaceSection()}
-      </details>
+      ${renderResourcesSection()}
+      ${renderMonitorSection()}
+      ${renderHostSection()}
+      ${renderInterfaceSection()}
       <section class="section">
         <div class="section-head"><h2>服务状态</h2><a class="link" href="#/services">管理服务</a></div>
         <div class="service-list">${defs.map((k) => serviceRow({ key: k, ...services[k] }, true)).join('')}</div>
@@ -100,12 +97,12 @@
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
         return `<tr>
           <td class="col-select"><input type="checkbox" class="user-select" data-select-user="${esc(u.username)}" aria-label="选择用户 ${esc(u.username)}" ${S.selectedUsers.has(u.username) ? 'checked' : ''}></td>
-          <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle">备注：${esc(u.note)}</div>` : ''}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
+          <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle user-note-line" title="${esc(u.note)}">${esc(u.note)}</div>` : ''}<div class="user-meta-line"><span class="service-badges">${serviceBadgesHtml(u)}</span><span class="subtle">${u.max_sessions > 0 ? `最多 ${u.max_sessions} 路` : '拨号不限'}</span></div></td>
           <td><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
           <td><code>${esc(u.l2tp_address || '—')}</code></td>
           <td><code>${esc(u.wg_address || '—')}</code></td>
           <td class="subtle">${esc(usageText)}</td>
-          <td><div class="row-actions"><button type="button" class="primary" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
+          <td><div class="row-actions"><button type="button" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
         </tr>`;
       }).join('');
     }
@@ -329,9 +326,9 @@
       const defs = Object.keys(serviceDefs);
       const defaultPorts = { openvpn: 1194, l2tp: 1701, wireguard: 51820 };
       const portHints = {
-        openvpn: 'UDP 监听端口，默认 1194；保存会重写服务端配置并重启 OpenVPN、自动在 VPS 防火墙放行新端口，客户端需同步改端口。',
-        l2tp: 'xl2tpd UDP 端口，默认 1701；IPsec IKE 仍使用固定 500/4500；保存会重启 strongSwan 与 xl2tpd、自动在 VPS 防火墙放行新端口。',
-        wireguard: 'UDP 监听端口，默认 51820；保存会重写 wg0.conf、客户端 Endpoint 并重启 WireGuard，同时自动在 VPS 防火墙放行新端口。'
+        openvpn: '修改后保存会重写服务端配置并重启 OpenVPN，同时自动在防火墙放行新端口；客户端需同步改端口。',
+        l2tp: '修改后保存会重启 strongSwan 与 xl2tpd 并在防火墙放行新端口；IPsec IKE 仍使用固定 UDP 500/4500。',
+        wireguard: '修改后保存会重写 wg0.conf 并重启 WireGuard，同时自动在防火墙放行新端口；客户端 Endpoint 需同步修改。'
       };
       return `<section class="section">
         <div class="section-head"><h2>协议服务</h2><span class="subtle">启停/重启立即生效；端口、开机自启、LZO 点击“保存服务设置”后生效</span></div>
@@ -343,10 +340,16 @@
             <div class="service-runtime-label">运行控制（立即生效）</div>
             ${serviceRow({ key: k, ...svc }, false)}
             <div class="service-config-head">接入配置（保存后生效）</div>
-            <div class="service-port-form">
-              <div class="field"><label for="service-port-${k}">${esc(def.name)} 监听端口</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div><span class="subtle">${esc(portHints[k])}</span></div>
-              <label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
-              ${k === 'openvpn' ? `<label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label><div class="subtle" style="padding-bottom:8px">开启：兼容爱快默认勾选 LZO，服务端使用压缩迁移模式；关闭：客户端也必须取消 LZO，否则可能无法连接。</div>` : ''}
+            <div class="service-config-block">
+              <div class="service-port-form">
+                <div class="field service-port-field"><label for="service-port-${k}">监听端口（UDP）</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div></div>
+                <div class="service-toggles">
+                  <label class="service-check"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
+                  ${k === 'openvpn' ? `<label class="service-check"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
+                </div>
+              </div>
+              <div class="service-hint">${esc(portHints[k])}</div>
+              ${k === 'openvpn' ? '<div class="service-hint">LZO：开启兼容爱快默认勾选压缩；关闭后客户端也必须取消 LZO，否则可能无法连接。</div>' : ''}
             </div>
             <div class="notice" style="margin:0 18px 18px"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
