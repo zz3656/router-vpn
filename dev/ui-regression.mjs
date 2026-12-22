@@ -208,7 +208,10 @@ for (const theme of themes) {
   for (const drawer of ['user-detail', 'user-add']) {
     cases.push({ name: `desktop-${theme}-${drawer}`, width: 1440, height: 1000, theme, page: 'users', drawer });
   }
-  for (const dialog of ['command', 'confirm', 'history', 'rule-add']) {
+  for (const tab of ['billing', 'credentials']) {
+    cases.push({ name: `desktop-${theme}-user-detail-${tab}`, width: 1440, height: 1000, theme, page: 'users', drawer: 'user-detail', tab });
+  }
+  for (const dialog of ['command', 'command-filtered', 'confirm', 'history', 'rule-add']) {
     cases.push({ name: `desktop-${theme}-dialog-${dialog}`, width: 1440, height: 1000, theme, page: dialog === 'rule-add' ? 'billing' : 'overview', dialog });
   }
 }
@@ -269,6 +272,8 @@ async function main() {
         const dialogCase = ${JSON.stringify(item.dialog || '')};
         if (drawerCase === 'user-detail') {
           document.querySelector('[data-open-user]').click();
+          const tab = ${JSON.stringify(item.tab || '')};
+          if (tab) document.querySelector('[data-drawer-tab="' + tab + '"]').click();
         } else if (drawerCase === 'user-add') {
           openDrawer('add');
           const nameInput = document.querySelector('#new-user-name');
@@ -279,6 +284,11 @@ async function main() {
           if (pskInput) pskInput.value = 'DemoPSK-12345678';
         } else if (dialogCase === 'command') {
           openCommand();
+        } else if (dialogCase === 'command-filtered') {
+          openCommand();
+          const commandInput = document.querySelector('#command-input');
+          if (commandInput) commandInput.value = 'zhangsan';
+          renderCommandResults();
         } else if (dialogCase === 'confirm') {
           confirmDialog('删除用户 zhangsan？', '该用户的所有协议凭据、WireGuard 密钥和配置都会被移除，无法撤销。', '删除用户');
         } else if (dialogCase === 'history') {
