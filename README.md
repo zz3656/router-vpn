@@ -34,7 +34,8 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
 如果仓库改为公开，可以去掉 `GITHUB_TOKEN` 和 `Authorization` 请求头。发布新版本时需同时上传 Release 资产：
 
 ```sh
-gh release create v1.0.1 dist/router-vpn#router-vpn-linux-amd64 --title v1.0.1 --generate-notes
+cp dist/router-vpn dist/router-vpn-linux-amd64
+gh release create v1.0.1 dist/router-vpn-linux-amd64 --title v1.0.1 --generate-notes
 ```
 
 详细说明见 `docs/vps-install.md`。
