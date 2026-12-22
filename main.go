@@ -26,13 +26,15 @@ import (
 )
 
 const (
-	baseDir            = "/opt/router-vpn"
-	dataDir            = "/var/lib/router-vpn"
-	etcDir             = "/etc/router-vpn"
-	openVPNPort        = 1194
-	defaultOpenVPNPort = 1194
-	wireGuardPort      = 51820
-	l2tpPort           = 1701
+	baseDir              = "/opt/router-vpn"
+	dataDir              = "/var/lib/router-vpn"
+	etcDir               = "/etc/router-vpn"
+	openVPNPort          = 1194
+	defaultOpenVPNPort   = 1194
+	wireGuardPort        = 51820
+	defaultWireGuardPort = 51820
+	l2tpPort             = 1701
+	defaultL2TPPort      = 1701
 )
 
 func openVPNPortOf(st State) int {
@@ -40,6 +42,20 @@ func openVPNPortOf(st State) int {
 		return st.OpenVPNPort
 	}
 	return defaultOpenVPNPort
+}
+
+func l2tpPortOf(st State) int {
+	if st.L2TPPort >= 1 && st.L2TPPort <= 65535 {
+		return st.L2TPPort
+	}
+	return defaultL2TPPort
+}
+
+func wireGuardPortOf(st State) int {
+	if st.WireGuardPort >= 1 && st.WireGuardPort <= 65535 {
+		return st.WireGuardPort
+	}
+	return defaultWireGuardPort
 }
 
 // statePath and panelListen default to the systemd deployment paths; the
@@ -194,6 +210,8 @@ type State struct {
 	AdminPassword      string        `json:"admin_password"`
 	PublicHost         string        `json:"public_host"`
 	OpenVPNPort        int           `json:"openvpn_port,omitempty"`
+	L2TPPort           int           `json:"l2tp_port,omitempty"`
+	WireGuardPort      int           `json:"wireguard_port,omitempty"`
 	DNS                []string      `json:"dns"`
 	L2TPPSK            string        `json:"l2tp_psk"`
 	WGServerPrivateKey string        `json:"wg_server_private_key"`
@@ -461,10 +479,14 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	wgPub := a.State.WGServerPublicKey
 	userCount := len(a.State.Users)
 	ovpnPort := openVPNPortOf(a.State)
+	l2tpPort := l2tpPortOf(a.State)
+	wgPort := wireGuardPortOf(a.State)
 	a.mu.Unlock()
 	result := map[string]interface{}{
 		"public_host":          publicHost,
 		"openvpn_port":         ovpnPort,
+		"l2tp_port":            l2tpPort,
+		"wireguard_port":       wgPort,
 		"dns":                  dns,
 		"l2tp_psk":             psk,
 		"wg_server_public_key": wgPub,
@@ -479,6 +501,8 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 func (a *App) serviceViews() map[string]serviceView {
 	a.mu.Lock()
 	ovpnPort := openVPNPortOf(a.State)
+	l2tpPort := l2tpPortOf(a.State)
+	wgPort := wireGuardPortOf(a.State)
 	a.mu.Unlock()
 	openActive, openEnabled, openFailed := serviceHealth("router-vpn-openvpn.service")
 	l2tpActive, l2tpEnabled, l2tpFailed := serviceHealth("strongswan-starter.service", "xl2tpd.service")
@@ -486,7 +510,7 @@ func (a *App) serviceViews() map[string]serviceView {
 	return map[string]serviceView{
 		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: serviceState(openActive, openFailed), Port: ovpnPort, Protocol: "udp", Unit: "router-vpn-openvpn.service"},
 		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: serviceState(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service"},
-		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wireGuardPort, Protocol: "udp", Unit: "wg-quick@wg0.service"},
+		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service"},
 	}
 }
 
@@ -711,6 +735,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 	publicHost := a.State.PublicHost
 	ovpnPort := openVPNPortOf(a.State)
+	wgPort := wireGuardPortOf(a.State)
 	serverWGPublic := a.State.WGServerPublicKey
 	dns := append([]string(nil), a.State.DNS...)
 	a.mu.Unlock()
@@ -737,7 +762,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "该账号未开通 WireGuard 服务"})
 			return
 		}
-		cfg := wireGuardClientConfig(publicHost, serverWGPublic, *user, dns)
+		cfg := wireGuardClientConfig(publicHost, wgPort, serverWGPublic, *user, dns)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, name))
 		_, _ = io.WriteString(w, cfg)

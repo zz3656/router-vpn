@@ -1303,12 +1303,16 @@
       const active = cls === 'running';
       const host = S.status ? S.status.public_host : '—';
       const ovpnPort = (svc.port || (S.status && S.status.openvpn_port) || 1194);
-      const desc = svc.key === 'openvpn' ? `UDP ${ovpnPort} · 账号认证 · 无 tls-crypt` : def.desc;
+      const l2tpPort = (svc.key === 'l2tp' ? (svc.port || (S.status && S.status.l2tp_port) || 1701) : 1701);
+      const wgPort = (svc.key === 'wireguard' ? (svc.port || (S.status && S.status.wireguard_port) || 51820) : 51820);
+      const desc = svc.key === 'openvpn' ? `UDP ${ovpnPort} · 账号认证 · 无 tls-crypt`
+        : svc.key === 'l2tp' ? `UDP ${l2tpPort} + 500/4500 · IKEv1 · PSK + 账号`
+        : `UDP ${wgPort} · 每人独立密钥和 IP`;
       const endpoint = svc.key === 'openvpn'
         ? `${esc(host)}:${ovpnPort}/udp`
         : svc.key === 'l2tp'
-          ? `${esc(host)}:1701/udp`
-          : `${esc(host)}:51820/udp`;
+          ? `${esc(host)}:${l2tpPort}/udp`
+          : `${esc(host)}:${wgPort}/udp`;
       const actionButton = (action, label, primary = false) =>
         `<button type="button" ${primary ? 'class="primary" ' : ''}data-service-name="${esc(svc.key)}" data-service-action="${action}">${label}</button>`;
       const compactActions = compact
@@ -2380,6 +2384,8 @@
       const status = S.status || {};
       const host = status.public_host || '';
       const ovpnPort = Number(status.openvpn_port || 1194);
+      const l2tpPort = Number(status.l2tp_port || 1701);
+      const wgPort = Number(status.wireguard_port || 51820);
       const dns = (status.dns || []).join(', ');
       const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
@@ -2401,10 +2407,20 @@
               <div class="field">
                 <label for="settings-openvpn-port">OpenVPN 端口</label>
                 <input id="settings-openvpn-port" type="number" min="1" max="65535" step="1" value="${ovpnPort}" inputmode="numeric" required>
-                <span class="subtle">默认 1194，可改为自定义 UDP 端口（例如 8443）；请避免占用 443 等常用端口，并同步修改路由器客户端。</span>
+                <span class="subtle">默认 1194，可改为自定义 UDP 端口；请避免占用 443 等常用端口，并同步修改路由器客户端。</span>
+              </div>
+              <div class="field">
+                <label for="settings-l2tp-port">L2TP 端口</label>
+                <input id="settings-l2tp-port" type="number" min="1" max="65535" step="1" value="${l2tpPort}" inputmode="numeric" required>
+                <span class="subtle">默认 1701；IPsec IKE 仍使用固定 UDP 500/4500。修改后路由器 L2TP 的“服务器端口”需同步修改。</span>
+              </div>
+              <div class="field">
+                <label for="settings-wireguard-port">WireGuard 端口</label>
+                <input id="settings-wireguard-port" type="number" min="1" max="65535" step="1" value="${wgPort}" inputmode="numeric" required>
+                <span class="subtle">默认 51820；修改后下载的 WireGuard 配置 Endpoint 端口会同步更新，并重启 WireGuard。</span>
               </div>
             </div>
-            <p class="subtle">保存后，DNS 或 OpenVPN 端口变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。</p>
+            <p class="subtle">保存后，DNS 或 OpenVPN 端口变化会重启运行中的 OpenVPN，公网地址或 L2TP 端口变化会重启运行中的 L2TP/IPsec，WireGuard 端口变化会重启 WireGuard；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。</p>
             <p class="form-error" id="settings-error" role="alert"></p>
             <div class="settings-actions">
               <button class="primary" type="submit" id="settings-save">保存设置</button>
@@ -2435,7 +2451,7 @@
             <details class="guide-item">
               <summary>爱快 L2TP/IPsec</summary>
               <div class="guide-body"><ol>
-                <li>服务器填 <code>${esc(host)}</code>，端口 1701；预共享密钥取上方 PSK，账号密码使用用户详情中的凭据。</li>
+                <li>服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>；预共享密钥取上方 PSK，账号密码使用用户详情中的凭据。</li>
                 <li>IKE 提议包含 MODP3072。服务端使用 IKEv1、PSK + CHAP/MSCHAPv2。</li>
                 <li>当前爱快客户端可能因 keepalive 周期性重拨；这是已知兼容性问题，服务端已提高 xl2tpd 重试上限。</li>
               </ol></div>
@@ -2444,8 +2460,8 @@
               <summary>RouterOS</summary>
               <div class="guide-body"><ol>
                 <li>OpenVPN：使用账号认证并导入 CA，不要配置 tls-crypt；按需添加路由 <code>10.8.0.0/24</code>。</li>
-                <li>L2TP/IPsec：服务器填 <code>${esc(host)}</code>，使用上方 PSK 和用户账号；IKEv1，端口 1701 + 500/4500。</li>
-                <li>WireGuard：导入用户详情下载的配置，确认 Endpoint 和 AllowedIPs 符合你的分流策略。</li>
+                <li>L2TP/IPsec：服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>，使用上方 PSK 和用户账号；IPsec IKE 仍使用 UDP 500/4500。</li>
+                <li>WireGuard：导入用户详情下载的配置，确认 Endpoint 端口为 <code>${wgPort}</code>、AllowedIPs 符合你的分流策略。</li>
               </ol></div>
             </details>
             <details class="guide-item">
@@ -2453,7 +2469,7 @@
               <div class="guide-body"><ol>
                 <li>在用户详情下载 WireGuard 配置并导入客户端；如果只访问特定网段，请调整 AllowedIPs。</li>
                 <li>爱快免费版不提供 WireGuard 客户端；请使用支持 WireGuard 的 OpenWrt、RouterOS、电脑或手机客户端。</li>
-                <li>对外使用前，请在防火墙放行 UDP ${ovpnPort}、1701、500、4500、51820，并为面板启用 HTTPS。</li>
+                <li>对外使用前，请在防火墙放行 UDP ${ovpnPort}、${l2tpPort}、500、4500、${wgPort}，并为面板启用 HTTPS。</li>
               </ol></div>
             </details>
           </div>
@@ -2466,21 +2482,33 @@
       const host = $('#settings-host').value.trim();
       const portRaw = $('#settings-openvpn-port').value.trim();
       const openvpn_port = Number(portRaw);
+      const l2tp_port = Number($('#settings-l2tp-port').value.trim());
+      const wireguard_port = Number($('#settings-wireguard-port').value.trim());
       const dns = $('#settings-dns').value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
       err.textContent = '';
-      if (!Number.isInteger(openvpn_port) || openvpn_port < 1 || openvpn_port > 65535) {
-        err.textContent = 'OpenVPN 端口需为 1-65535 之间的整数';
+      for (const [name, p] of [['OpenVPN', openvpn_port], ['L2TP', l2tp_port], ['WireGuard', wireguard_port]]) {
+        if (!Number.isInteger(p) || p < 1 || p > 65535) {
+          err.textContent = `${name} 端口需为 1-65535 之间的整数`;
+          return;
+        }
+        if (p === 8080 || p === 500 || p === 4500) {
+          err.textContent = `端口 ${p} 已被面板或 IPsec 固定端口占用`;
+          return;
+        }
+      }
+      if (new Set([openvpn_port, l2tp_port, wireguard_port]).size !== 3) {
+        err.textContent = 'OpenVPN、L2TP、WireGuard 不能使用相同端口';
         return;
       }
-      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(',')) || openvpn_port !== Number(S.status.openvpn_port || 1194);
+      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(',')) || openvpn_port !== Number(S.status.openvpn_port || 1194) || l2tp_port !== Number(S.status.l2tp_port || 1701) || wireguard_port !== Number(S.status.wireguard_port || 51820);
       if (changed && Object.values(S.status.services || {}).some((s) => s.active)) {
-        const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN 或 L2TP/IPsec 服务可能重启，现有客户端需要重新连接。', '保存设置');
+        const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN、L2TP/IPsec 或 WireGuard 服务可能重启，现有客户端需要重新连接。', '保存设置');
         if (!ok) return;
       }
       const button = $('#settings-save');
       button.disabled = true;
       try {
-        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, openvpn_port, dns }) });
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, openvpn_port, l2tp_port, wireguard_port, dns }) });
         showToast('设置已保存', 'success');
         await loadData();
       } catch (e) {

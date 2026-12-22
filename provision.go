@@ -66,6 +66,8 @@ func initInstall() error {
 		AdminPassword:      adminPass,
 		PublicHost:         publicHost,
 		OpenVPNPort:        defaultOpenVPNPort,
+		L2TPPort:           defaultL2TPPort,
+		WireGuardPort:      defaultWireGuardPort,
 		DNS:                append([]string(nil), defaultDNS...),
 		L2TPPSK:            psk,
 		WGServerPrivateKey: wgPriv,
@@ -302,7 +304,7 @@ require authentication = yes
 name = router-vpn
 pppoptfile = %s
 length bit = yes
-`, l2tpPort, l2tpSecrets, pppOptions)
+`, l2tpPortOf(st), l2tpSecrets, pppOptions)
 }
 
 func l2tpIPSecConfigText(st State) string {
@@ -334,7 +336,7 @@ conn routervpn-l2tp
     auto=add
     ike=aes128-sha256-modp3072,aes256-sha256-modp3072,aes128-sha256-modp2048,aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha1-modp2048,3des-sha1-modp1024!
     esp=aes256-sha256,aes128-sha256,aes256-sha1,aes128-sha1,3des-sha1!
-`, st.PublicHost, l2tpPort)
+`, st.PublicHost, l2tpPortOf(st))
 }
 
 func l2tpPPPOptionsText(st State) string {
@@ -444,7 +446,7 @@ func wireGuardConfigText(st State) string {
 	b.WriteString("# Managed by RouterVPN\n")
 	b.WriteString("[Interface]\n")
 	b.WriteString("Address = 10.66.0.1/24\n")
-	fmt.Fprintf(&b, "ListenPort = %d\n", wireGuardPort)
+	fmt.Fprintf(&b, "ListenPort = %d\n", wireGuardPortOf(st))
 	fmt.Fprintf(&b, "PrivateKey = %s\n", st.WGServerPrivateKey)
 	b.WriteString("SaveConfig = false\n\n")
 	for _, u := range st.Users {
@@ -481,7 +483,10 @@ func syncWireGuard() error {
 	return nil
 }
 
-func wireGuardClientConfig(publicHost, serverPub string, user User, dns []string) string {
+func wireGuardClientConfig(publicHost string, port int, serverPub string, user User, dns []string) string {
+	if port < 1 || port > 65535 {
+		port = defaultWireGuardPort
+	}
 	var b strings.Builder
 	b.WriteString("[Interface]\n")
 	fmt.Fprintf(&b, "PrivateKey = %s\n", user.WGPrivateKey)
@@ -495,7 +500,7 @@ func wireGuardClientConfig(publicHost, serverPub string, user User, dns []string
 	if user.WGPreSharedKey != "" {
 		fmt.Fprintf(&b, "PresharedKey = %s\n", user.WGPreSharedKey)
 	}
-	fmt.Fprintf(&b, "Endpoint = %s:%d\n", publicHost, wireGuardPort)
+	fmt.Fprintf(&b, "Endpoint = %s:%d\n", publicHost, port)
 	b.WriteString("AllowedIPs = 0.0.0.0/0\n")
 	b.WriteString("PersistentKeepalive = 25\n")
 	return b.String()
@@ -556,11 +561,11 @@ ip rule show | grep -q '^8002:.*from 10.77.0.0/24 lookup main' || \
 # inbound traffic. Open the panel and protocol ports so a fresh deployment is
 # reachable without manual firewall edits.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    for rule in 8080/tcp %d/udp 1701/udp 500/udp 4500/udp 51820/udp; do
+    for rule in 8080/tcp %d/udp %d/udp %d/udp 500/udp 4500/udp; do
         ufw allow "$rule" >/dev/null 2>&1 || true
     done
 fi
-`, openVPNPortOf(st))
+`, openVPNPortOf(st), l2tpPortOf(st), wireGuardPortOf(st))
 }
 
 func writeSystemdUnits() error {

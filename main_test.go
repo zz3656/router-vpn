@@ -107,7 +107,7 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194}
+	st := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
 	}
@@ -121,13 +121,30 @@ func TestNormalizeStateDefaultsOpenVPNPort(t *testing.T) {
 	if !normalizeState(&st) {
 		t.Error("expected state with missing openvpn_port to be migrated")
 	}
-	if st.OpenVPNPort != 1194 {
-		t.Errorf("openvpn port = %d, want 1194", st.OpenVPNPort)
+	if st.OpenVPNPort != 1194 || st.L2TPPort != 1701 || st.WireGuardPort != 51820 {
+		t.Errorf("openvpn port = %d, want 1194; l2tp=%d want 1701; wireguard=%d want 51820", st.OpenVPNPort, st.L2TPPort, st.WireGuardPort)
 	}
-	st2 := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 70000}
+	st2 := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 70000, L2TPPort: -1, WireGuardPort: 70001}
 	normalizeState(&st2)
-	if st2.OpenVPNPort != 1194 {
-		t.Errorf("invalid openvpn port not reset: %d", st2.OpenVPNPort)
+	if st2.OpenVPNPort != 1194 || st2.L2TPPort != 1701 || st2.WireGuardPort != 51820 {
+		t.Errorf("invalid ports not reset: %+v", []int{st2.OpenVPNPort, st2.L2TPPort, st2.WireGuardPort})
+	}
+}
+
+func TestCustomL2TPAndWireGuardPorts(t *testing.T) {
+	st := State{DNS: []string{"1.1.1.1"}, L2TPPort: 1702, WireGuardPort: 51821}
+	if xl2tp := xl2tpdConfText(st); !strings.Contains(xl2tp, "port = 1702\n") || strings.Contains(xl2tp, "port = 1701\n") {
+		t.Errorf("xl2tpd config missing custom port:\n%s", xl2tp)
+	}
+	if ipsec := l2tpIPSecConfigText(st); !strings.Contains(ipsec, "leftprotoport=17/1702\n") {
+		t.Errorf("ipsec config missing custom l2tp port:\n%s", ipsec)
+	}
+	if wg := wireGuardConfigText(st); !strings.Contains(wg, "ListenPort = 51821\n") || strings.Contains(wg, "ListenPort = 51820\n") {
+		t.Errorf("wireguard server config missing custom port:\n%s", wg)
+	}
+	user := User{Username: "alice", WGPrivateKey: "priv", WGAddress: "10.66.0.2"}
+	if client := wireGuardClientConfig("vpn.example.com", 51821, "pub", user, nil); !strings.Contains(client, "Endpoint = vpn.example.com:51821\n") {
+		t.Errorf("wireguard client config missing custom port:\n%s", client)
 	}
 }
 
@@ -459,7 +476,7 @@ func TestSettingsUpdatesOpenVPNPort(t *testing.T) {
 	oldState, oldEvents := statePath, eventsPath
 	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
-	a := &App{State: State{Schema: 8, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194}, skipApplyFiles: true}
+	a := &App{State: State{Schema: 8, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}, skipApplyFiles: true}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"public_host":"vpn.example.com","openvpn_port":8443,"dns":["1.1.1.1"]}`))
 	a.handleSettings(rec, req)
