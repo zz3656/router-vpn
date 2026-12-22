@@ -25,9 +25,11 @@
             ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
           </div>
           <div class="field"><label for="new-user-note">备注</label><input id="new-user-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明"></div>
-          <div class="notice" id="new-user-summary" aria-live="polite"></div>
-          <p class="form-error" id="drawer-error" role="alert"></p>
-          <div class="dialog-actions drawer-form-actions"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
+          <div class="drawer-form-actions">
+            <div class="notice" id="new-user-summary" aria-live="polite"></div>
+            <p class="form-error" id="drawer-error" role="alert"></p>
+            <div class="dialog-actions"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
+          </div>
         </form>
         <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
