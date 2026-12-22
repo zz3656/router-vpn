@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -593,5 +594,33 @@ func TestInitPanelPortFromEnv(t *testing.T) {
 		if _, err := initPanelPortFromEnv(); err == nil {
 			t.Errorf("ROUTER_VPN_PANEL_PORT=%q should be rejected", bad)
 		}
+	}
+}
+
+func TestDefaultVersion(t *testing.T) {
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(version) {
+		t.Fatalf("version %q is not x.y.z", version)
+	}
+	a := &App{}
+	req := httptest.NewRequest(http.MethodGet, "/api/version", nil)
+	rec := httptest.NewRecorder()
+	a.handleVersion(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var body struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Version != version || body.Version != "1.0.0" {
+		t.Fatalf("version body = %q, want 1.0.0", body.Version)
+	}
+	req2 := httptest.NewRequest(http.MethodPost, "/api/version", nil)
+	rec2 := httptest.NewRecorder()
+	a.handleVersion(rec2, req2)
+	if rec2.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405", rec2.Code)
 	}
 }
