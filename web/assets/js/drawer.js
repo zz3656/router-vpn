@@ -393,6 +393,7 @@
     }
 
     function openDrawer(mode, username, tab) {
+      S.drawerReturnFocus = document.activeElement;
       S.drawer = mode === 'add' ? { mode: 'add' } : { mode: 'edit', username };
       S.drawerTab = tab || 'access';
       S.drawerDirty = false;
@@ -401,6 +402,7 @@
       $('#drawer-backdrop').classList.add('open');
       $('#drawer').setAttribute('aria-hidden', 'false');
       document.body.style.overflow = 'hidden';
+      if (mode === 'edit') setTimeout(() => { const el = document.querySelector('[data-drawer-tab].active'); if (el) el.focus(); }, 20);
     }
 
     async function requestCloseDrawer() {
@@ -422,6 +424,10 @@
       document.body.style.overflow = '';
       const body = $('#drawer-body');
       if (body) body.innerHTML = '';
+      if (S.drawerReturnFocus && typeof S.drawerReturnFocus.focus === 'function') {
+        try { S.drawerReturnFocus.focus(); } catch (_) {}
+      }
+      S.drawerReturnFocus = null;
     }
 
     function drawerError(message) {

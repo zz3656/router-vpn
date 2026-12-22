@@ -697,3 +697,9 @@
   table.session-table td:first-child { display: block; text-align: left; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 8px; }
   table.session-table td:first-child::before { content: none; }
 }
+
+:where(button, a, input, select, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .filter-chip { min-height: 40px; padding: 8px 14px; }
+  .row-actions button, .toolbar button, .toolbar select { min-height: 38px; }
+}
