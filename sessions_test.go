@@ -281,3 +281,37 @@ func TestParseL2TPEmptyAndGarbage(t *testing.T) {
 		t.Fatalf("expected empty, got %+v", got)
 	}
 }
+
+func TestSplitRemoteIPPort(t *testing.T) {
+	cases := []struct {
+		raw, ip, port string
+	}{
+		{"udp4:172.16.254.252:56532", "172.16.254.252", "56532"},
+		{"udp6:[2001:db8::1]:51820", "2001:db8::1", "51820"},
+		{"tcp4:203.0.113.10:443", "203.0.113.10", "443"},
+		{"203.0.113.10:1194", "203.0.113.10", "1194"},
+		{"172.16.254.252", "172.16.254.252", ""},
+		{"", "", ""},
+	}
+	for _, c := range cases {
+		ip, port := splitRemoteIPPort(c.raw)
+		if ip != c.ip || port != c.port {
+			t.Errorf("splitRemoteIPPort(%q) = (%q,%q), want (%q,%q)", c.raw, ip, port, c.ip, c.port)
+		}
+	}
+}
+
+func TestSessionOnlineSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 22, 22, 0, 0, 0, time.Local)
+	s := VPNSession{Since: now.Add(-95 * time.Second).Format(time.RFC3339)}
+	if got := sessionOnlineSeconds(s, now); got != 95 {
+		t.Fatalf("online seconds = %d, want 95", got)
+	}
+	if got := sessionOnlineSeconds(VPNSession{}, now); got != 0 {
+		t.Fatalf("empty since should yield 0, got %d", got)
+	}
+	s.Since = now.Add(30 * time.Second).Format(time.RFC3339)
+	if got := sessionOnlineSeconds(s, now); got != 0 {
+		t.Fatalf("future since should clamp to 0, got %d", got)
+	}
+}
