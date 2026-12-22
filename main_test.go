@@ -562,3 +562,19 @@ func TestNATScriptOpensUFWPorts(t *testing.T) {
 		t.Errorf("nat.sh did not use custom OpenVPN port:\n%s", custom)
 	}
 }
+
+func TestPanelPortSetting(t *testing.T) {
+	if got := panelPortOf(State{}); got != 8080 {
+		t.Fatalf("default panel port = %d, want 8080", got)
+	}
+	if got := panelPortOf(State{PanelPort: 28472}); got != 28472 {
+		t.Fatalf("custom panel port = %d, want 28472", got)
+	}
+	nat := natScriptText(State{PanelPort: 28472})
+	if !strings.Contains(nat, "for rule in 28472/tcp ") {
+		t.Fatalf("NAT script should open custom panel port:\n%s", nat)
+	}
+	if strings.Contains(nat, "for rule in 8080/tcp ") {
+		t.Fatalf("NAT script should not hardcode 8080 when panel port is custom")
+	}
+}
