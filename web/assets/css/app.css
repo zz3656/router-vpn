@@ -747,3 +747,37 @@
   .service-port-field { max-width: none; }
   .service-save-bar { flex-wrap: wrap; }
 }
+
+
+/* UI review round 2 */
+.topbar-tools { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.topbar-tools button { min-height: 32px; padding: 0 10px; border-color: transparent; background: transparent; font-size: 12px; color: var(--muted); }
+.topbar-tools button:hover { background: var(--surface-2); border-color: transparent; color: var(--ink); }
+.topbar-tools #theme-btn svg { width: 15px; height: 15px; }
+.drawer-user-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.drawer-user-summary .subtle { margin: 0; }
+.subtle { font-size: 12.5px; line-height: 1.55; }
+.page-sub { font-size: 12.5px; }
+.service-hint { font-size: 12.5px; }
+.billing-summary { margin-bottom: 16px; }
+@media (max-width: 760px) {
+  .topbar-tools { padding: 2px; }
+  .topbar-tools button { padding: 0 8px; }
+}
+
+
+@media (max-width: 760px) {
+  table.users-table, .users-table tbody, .users-table tr, .users-table td { display: block; width: 100%; }
+  .users-table thead { display: none; }
+  .users-table tr { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; background: var(--card); }
+  .users-table td, .users-table td:nth-child(3), .users-table td:nth-child(4) { border: 0; padding: 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; }
+  .users-table td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: 0 0 auto; }
+  .users-table td.col-select { position: absolute; top: 12px; right: 12px; width: auto; padding: 0; display: block; }
+  .users-table td.col-select::before { content: none; }
+  .users-table td.user-cell { display: block; text-align: left; padding: 0 28px 8px 0; max-width: none; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .users-table td.user-cell::before { content: none; }
+  .users-table td[colspan] { display: block; text-align: center; }
+  .users-table td[colspan]::before { content: none; }
+  .users-table .user-note-line { max-width: none; }
+  .users-table .row-actions { justify-content: flex-end; }
+}
