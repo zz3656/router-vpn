@@ -468,11 +468,23 @@
     }
 
     function renderConnections() {
+      const allSessions = (S.sessions || []).filter((sess) => sess.online);
       const sessions = filteredSessions();
-      const options = [['all', '全部协议'], ['openvpn', 'OpenVPN'], ['l2tp', 'L2TP / IPsec'], ['wireguard', 'WireGuard']]
-        .map(([value, label]) => `<option value="${value}" ${S.sessionFilter === value ? 'selected' : ''}>${label}</option>`).join('');
-      return `<div class="toolbar">
-          <select id="session-filter" aria-label="筛选连接协议">${options}</select>
+      const counts = { all: allSessions.length, openvpn: 0, l2tp: 0, wireguard: 0 };
+      allSessions.forEach((sess) => { if (counts[sess.protocol] !== undefined) counts[sess.protocol]++; });
+      const labels = [['all', '全部'], ['openvpn', 'OpenVPN'], ['l2tp', 'L2TP / IPsec'], ['wireguard', 'WireGuard']];
+      const chips = labels.map(([value, label]) => `<button type="button" class="filter-chip" data-session-filter="${value}" aria-pressed="${S.sessionFilter === value ? 'true' : 'false'}">${label} <span>${counts[value]}</span></button>`).join('');
+      const totalRx = allSessions.reduce((sum, sess) => sum + Number(sess.rx_rate || 0), 0);
+      const totalTx = allSessions.reduce((sum, sess) => sum + Number(sess.tx_rate || 0), 0);
+      return `<section class="summary-strip connections-summary" aria-label="在线连接概览">
+          <div class="summary-item"><div class="label">在线会话</div><div class="value">${allSessions.length} 个</div></div>
+          <div class="summary-item"><div class="label">OpenVPN</div><div class="value">${counts.openvpn} 个</div></div>
+          <div class="summary-item"><div class="label">L2TP / IPsec</div><div class="value">${counts.l2tp} 个</div></div>
+          <div class="summary-item"><div class="label">WireGuard</div><div class="value">${counts.wireguard} 个</div></div>
+          <div class="summary-item"><div class="label">实时总吞吐</div><div class="value">↓ ${fmtRate(totalRx)} · ↑ ${fmtRate(totalTx)}</div></div>
+        </section>
+        <div class="filter-chips" role="group" aria-label="按协议筛选在线连接">${chips}</div>
+        <div class="toolbar">
           <span class="count" id="session-count">${sessions.length} 个在线连接</span>
         </div>
         <div id="sessions-live">${sessionTable(sessions)}</div>

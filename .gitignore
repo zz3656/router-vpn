@@ -9,3 +9,6 @@ dist/
 # Preview event/usage logs
 /dev/events.json
 /dev/usage.json
+
+# Large local UI review captures (curated copies live in docs/ui-review/)
+docs/ui-review-2026-12-23/

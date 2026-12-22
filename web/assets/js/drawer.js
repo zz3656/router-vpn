@@ -601,6 +601,8 @@
         if (err) err.textContent = 'L2TP 预共享密钥需要 8-64 位';
         return;
       }
+      const ok = await confirmDialog('重置 L2TP 预共享密钥？', `用户 ${username} 的旧 L2TP 预共享密钥会立即失效，使用旧 PSK 的路由器需要更新配置后才能重新拨号。`, '重置 PSK');
+      if (!ok) return;
       try {
         await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify({ l2tp_psk: psk }) });
         showToast('L2TP 预共享密钥已更新', 'success');
@@ -617,6 +619,12 @@
       const username = S.drawer.username;
       const password = $('#reset-password-input').value;
       drawerError('');
+      if (!password) {
+        drawerError('请输入新密码');
+        return;
+      }
+      const ok = await confirmDialog('重置用户密码？', `用户 ${username} 的旧密码会立即失效，已保存旧密码的客户端需要使用新密码重新连接。`, '重置密码');
+      if (!ok) return;
       try {
         await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify({ password }) });
         $('#reset-password-input').value = '';
