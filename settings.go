@@ -146,7 +146,7 @@ func (a *App) saveSettings(host string, dns []string) error {
 		}
 	}
 	if hostChanged || dnsChanged {
-		a.appendEventLocked("info", "更新全局设置：公网地址="+host+"，DNS="+strings.Join(dns, ","))
+		a.appendEventLockedC("info", "settings", "更新全局设置：公网地址="+host+"，DNS="+strings.Join(dns, ","), "public_host="+host+" dns="+strings.Join(dns, ","))
 	}
 	return nil
 }

@@ -112,6 +112,49 @@ func clientIP(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
+// statusRecorder lets the access log middleware observe API response codes
+// without changing handler behaviour.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecorder) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// withAccessLog writes a compact audit line to the service journal for admin
+// API mutations and any 5xx response. It deliberately skips routine polling
+// GETs (/api/status, /api/system, /api/sessions) to avoid flooding the journal.
+func withAccessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
+		if isAPI && (r.Method != http.MethodGet || status >= 500) {
+			query := ""
+			if r.URL.RawQuery != "" {
+				query = " query=" + r.URL.RawQuery
+			}
+			log.Printf("access[api]: status=%d method=%s path=%s remote=%s dur=%s%s",
+				status, r.Method, r.URL.Path, clientIP(r), time.Since(start).Round(time.Millisecond), query)
+		}
+	})
+}
+
 func (a *App) loginLimits() *loginLimiter {
 	a.limiterOnce.Do(func() {
 		if a.limiter == nil {
@@ -122,9 +165,11 @@ func (a *App) loginLimits() *loginLimiter {
 }
 
 type Event struct {
-	Time    string `json:"time"`
-	Level   string `json:"level"`
-	Message string `json:"message"`
+	Time     string `json:"time"`
+	Level    string `json:"level"`
+	Category string `json:"category,omitempty"`
+	Message  string `json:"message"`
+	Details  string `json:"details,omitempty"`
 }
 
 func normalizeState(st *State) bool {
@@ -179,21 +224,50 @@ func normalizeState(st *State) bool {
 }
 
 func (a *App) appendEvent(level, message string) {
+	a.appendEventC(level, "system", message, "")
+}
+
+func (a *App) appendEventC(level, category, message, details string) {
 	a.mu.Lock()
-	a.appendEventLocked(level, message)
+	a.appendEventLockedC(level, category, message, details)
 	a.mu.Unlock()
 }
 
-const maxEventLog = 200
+const maxEventLog = 1000
 
+func normalizeEventCategory(category string) string {
+	switch category {
+	case "system", "auth", "client", "user", "service", "billing", "settings":
+		return category
+	default:
+		return "system"
+	}
+}
+
+// appendEventLocked keeps the historical signature for existing callers.
 func (a *App) appendEventLocked(level, message string) {
+	a.appendEventLockedC(level, "system", message, "")
+}
+
+func (a *App) appendEventLockedC(level, category, message, details string) {
+	level = strings.ToLower(strings.TrimSpace(level))
+	if level == "" {
+		level = "info"
+	}
+	category = normalizeEventCategory(category)
 	// Mirror events into the service journal (systemd) so operators can see
-	// client connect/disconnect records with `journalctl -u router-vpn`.
-	log.Printf("event[%s]: %s", level, message)
+	// structured client connect/disconnect records with `journalctl -u router-vpn`.
+	if details != "" {
+		log.Printf("event[%s][%s]: %s | %s", level, category, message, details)
+	} else {
+		log.Printf("event[%s][%s]: %s", level, category, message)
+	}
 	a.events = append(a.events, Event{
-		Time:    time.Now().Format(time.RFC3339),
-		Level:   level,
-		Message: message,
+		Time:     time.Now().Format(time.RFC3339),
+		Level:    level,
+		Category: category,
+		Message:  message,
+		Details:  details,
 	})
 	if len(a.events) > maxEventLog {
 		a.events = append([]Event(nil), a.events[len(a.events)-maxEventLog:]...)
@@ -303,10 +377,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ok := subtle.ConstantTimeCompare([]byte(req.Username), []byte(adminUser)) == 1 &&
 		subtle.ConstantTimeCompare([]byte(req.Password), []byte(adminPass)) == 1
 	if !ok {
-		a.appendEventLocked("warn", "管理员登录失败："+req.Username)
+		a.appendEventLockedC("warn", "auth", "管理员登录失败："+req.Username, "remote="+ip)
 		a.mu.Unlock()
 		if locked := a.loginLimits().fail(ip, now); locked {
-			a.appendEvent("warn", "登录失败次数过多，暂时拒绝客户端 "+ip)
+			a.appendEventC("warn", "auth", "登录失败次数过多，暂时拒绝客户端 "+ip, "remote="+ip)
 			w.Header().Set("Retry-After", strconv.Itoa(int(loginLockoutPeriod/time.Second)))
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "登录失败次数过多，请 5 分钟后再试"})
 			return
@@ -341,7 +415,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		CSRF:     csrf,
 		Expires:  time.Now().Add(12 * time.Hour),
 	}
-	a.appendEventLocked("info", "管理员登录")
+	a.appendEventLockedC("info", "auth", "管理员登录", "user="+adminUser+" remote="+ip)
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
@@ -372,7 +446,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		a.mu.Lock()
 		delete(a.sessions, cookie.Value)
-		a.appendEventLocked("info", "管理员退出登录")
+		a.appendEventLockedC("info", "auth", "管理员退出登录", "user="+a.State.AdminUser+" remote="+clientIP(r))
 		a.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -421,7 +495,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if subtle.ConstantTimeCompare([]byte(req.OldPassword), []byte(a.State.AdminPassword)) != 1 {
-		a.appendEventLocked("warn", "修改管理员密码失败")
+		a.appendEventLockedC("warn", "auth", "修改管理员密码失败", "user="+a.State.AdminUser+" remote="+clientIP(r))
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "当前密码错误"})
 		return
 	}
@@ -437,7 +511,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, token)
 		_ = other
 	}
-	a.appendEventLocked("info", "管理员修改密码")
+	a.appendEventLockedC("info", "auth", "管理员修改密码", "user="+a.State.AdminUser+" remote="+clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -446,15 +520,30 @@ func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	limit := 50
+	limit := 200
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= maxEventLog {
 			limit = n
 		}
 	}
+	category := strings.TrimSpace(r.URL.Query().Get("category"))
+	level := strings.TrimSpace(r.URL.Query().Get("level"))
 	a.mu.Lock()
 	events := append([]Event(nil), a.events...)
 	a.mu.Unlock()
+	if category != "" || level != "" {
+		filtered := make([]Event, 0, len(events))
+		for _, e := range events {
+			if category != "" && normalizeEventCategory(e.Category) != normalizeEventCategory(category) {
+				continue
+			}
+			if level != "" && !strings.EqualFold(e.Level, level) {
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		events = filtered
+	}
 	if len(events) > limit {
 		events = events[len(events)-limit:]
 	}

@@ -293,7 +293,7 @@ func serve() {
 	mux.HandleFunc("/", a.handleIndex)
 	srv := &http.Server{
 		Addr:              panelListen,
-		Handler:           withSecurityHeaders(mux),
+		Handler:           withAccessLog(withSecurityHeaders(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -525,11 +525,11 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.setService(name, req.Action != "stop"); err != nil {
-		a.appendEvent("error", fmt.Sprintf("服务 %s %s 失败: %v", serviceLabel(name), req.Action, err))
+		a.appendEventC("error", "service", fmt.Sprintf("服务 %s %s 失败: %v", serviceLabel(name), req.Action, err), "service="+name+" action="+req.Action+" remote="+clientIP(r))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	a.appendEvent("info", fmt.Sprintf("服务 %s %s", serviceLabel(name), req.Action))
+	a.appendEventC("info", "service", fmt.Sprintf("服务 %s %s", serviceLabel(name), req.Action), "service="+name+" action="+req.Action+" remote="+clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
 }
 
@@ -809,7 +809,7 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 	if ruleName != "" {
 		event += "（套用规则：" + ruleName + "）"
 	}
-	a.appendEventLocked("info", event)
+	a.appendEventLockedC("info", "user", event, "user="+username+" allowed_services="+strings.Join(user.effectiveServices(), ",")+" max_sessions="+strconv.Itoa(user.MaxSessions))
 	return user, nil
 }
 
@@ -879,12 +879,12 @@ func (a *App) removeUser(username string) error {
 		return err
 	}
 	if n := terminateL2TPSessionsForPeer(removed.L2TPAddress); n > 0 {
-		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
+		a.appendEventLockedC("info", "user", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n), "user="+username+" l2tp="+removed.L2TPAddress)
 	}
 	if err := terminateOpenVPNSessionsForUser(username); err == nil {
-		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username))
+		a.appendEventLockedC("info", "user", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username), "user="+username)
 	}
-	a.appendEventLocked("info", "删除用户："+username)
+	a.appendEventLockedC("info", "user", "删除用户："+username, "user="+username+" l2tp="+removed.L2TPAddress+" wg="+removed.WGAddress)
 	return nil
 }
 

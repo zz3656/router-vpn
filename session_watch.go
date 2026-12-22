@@ -126,8 +126,10 @@ func (a *App) applySessionRates(sessions []VPNSession, now time.Time) {
 }
 
 type sessionChange struct {
-	Level   string
-	Message string
+	Level    string
+	Category string
+	Message  string
+	Details  string
 }
 
 func protocolEventName(protocol string) string {
@@ -169,6 +171,27 @@ func sessionEventMessage(action string, s VPNSession) string {
 	return msg
 }
 
+func sessionEventDetails(s VPNSession) string {
+	parts := []string{"protocol=" + s.Protocol}
+	if s.Username != "" {
+		parts = append(parts, "user="+s.Username)
+	}
+	if s.TunnelIP != "" {
+		parts = append(parts, "tunnel="+s.TunnelIP)
+	}
+	if s.Interface != "" {
+		parts = append(parts, "interface="+s.Interface)
+	}
+	if s.Remote != "" {
+		parts = append(parts, "remote="+s.Remote)
+	}
+	if s.Since != "" {
+		parts = append(parts, "since="+s.Since)
+	}
+	parts = append(parts, fmt.Sprintf("rx=%d", s.BytesRx), fmt.Sprintf("tx=%d", s.BytesTx))
+	return strings.Join(parts, " ")
+}
+
 // diffSessions reports which sessions appeared or disappeared between two
 // snapshots, ordered deterministically by session key.
 func diffSessions(prev, cur map[string]VPNSession) []sessionChange {
@@ -187,9 +210,9 @@ func diffSessions(prev, cur map[string]VPNSession) []sessionChange {
 	var out []sessionChange
 	for _, k := range keys {
 		if s, ok := cur[k]; ok {
-			out = append(out, sessionChange{Level: "info", Message: sessionEventMessage("上线", s)})
+			out = append(out, sessionChange{Level: "info", Category: "client", Message: sessionEventMessage("上线", s), Details: sessionEventDetails(s)})
 		} else {
-			out = append(out, sessionChange{Level: "info", Message: sessionEventMessage("下线", prev[k])})
+			out = append(out, sessionChange{Level: "info", Category: "client", Message: sessionEventMessage("下线", prev[k]), Details: sessionEventDetails(prev[k])})
 		}
 	}
 	return out
@@ -358,7 +381,11 @@ func (a *App) runSessionWatcher() {
 			}
 		}
 		for _, ev := range diffSessions(known, cur) {
-			a.appendEvent(ev.Level, ev.Message)
+			category := ev.Category
+			if category == "" {
+				category = "client"
+			}
+			a.appendEventC(ev.Level, category, ev.Message, ev.Details)
 		}
 		limits := a.sessionLimitsByUser()
 		for _, excess := range pickSessionsOverLimit(sessions, limits) {
@@ -380,11 +407,11 @@ func (a *App) runSessionWatcher() {
 				}
 			}
 			if err != nil {
-				a.appendEvent("warn", "自动断开超出拨号上限会话失败："+sessionEventMessage("下线", excess)+"："+err.Error())
+				a.appendEventC("warn", "client", "自动断开超出拨号上限会话失败："+sessionEventMessage("下线", excess)+"："+err.Error(), sessionEventDetails(excess))
 				continue
 			}
 			killed[key] = time.Now()
-			a.appendEvent("info", fmt.Sprintf("超过单账号拨号上限（%d），自动断开较旧会话：%s", limits[excess.Username], sessionEventMessage("下线", excess)))
+			a.appendEventC("info", "client", fmt.Sprintf("超过单账号拨号上限（%d），自动断开较旧会话：%s", limits[excess.Username], sessionEventMessage("下线", excess)), sessionEventDetails(excess))
 		}
 		// Legacy duplicate cleanup applies to accounts without an explicit
 		// aggregate dial limit; capped accounts use pickSessionsOverLimit above.
@@ -405,11 +432,11 @@ func (a *App) runSessionWatcher() {
 			}
 			lastKill[key] = time.Now()
 			if err := terminateOpenVPNSession(dup.ClientID, dup.Username); err != nil {
-				a.appendEvent("warn", "自动断开重复 OpenVPN 会话失败："+sessionEventMessage("下线", dup)+"："+err.Error())
+				a.appendEventC("warn", "client", "自动断开重复 OpenVPN 会话失败："+sessionEventMessage("下线", dup)+"："+err.Error(), sessionEventDetails(dup))
 				continue
 			}
 			killed[key] = time.Now()
-			a.appendEvent("info", "自动断开重复会话："+sessionEventMessage("下线", dup))
+			a.appendEventC("info", "client", "自动断开重复会话："+sessionEventMessage("下线", dup), sessionEventDetails(dup))
 		}
 		known = cur
 	}
