@@ -49,7 +49,7 @@ systemd 单元：
 2. 认证方式选择账号认证。
 3. 不要填写 tls-crypt / tls-auth 密钥。
 4. CA 使用配置内附带的，或者面板的 “下载 OpenVPN CA”。
-5. 服务端不推送默认路由。爱快 OpenVPN 客户端需要在“添加路由”里至少加入 `10.8.0.0/24`，再按需要加入目标网段或配置策略路由。
+5. 服务端不推送默认路由。爱快 OpenVPN 客户端的“线路检测”会通过隧道访问检测目标，只加 `10.8.0.0/24` 时检测失败会让爱快在几秒后停掉数据面：请在“添加路由”中填写 `0.0.0.0/0`（全隧道），或将线路检测目标改为隧道内可达地址并同时添加对应路由；同一台爱快上不要同时启用带默认路由的 L2TP 和 OpenVPN 客户端（会互相抢占默认路由）。
 
 ### L2TP/IPsec
 
@@ -125,8 +125,8 @@ V2 设置保存说明：
 - 面板 HTTP 服务设置读头/读/写/空闲超时，收到 SIGTERM/SIGINT 会优雅关闭；响应头包含 CSP、`Permissions-Policy`，HTTPS（含 `X-Forwarded-Proto: https`）时追加 HSTS。
 - `state.json` 写入会 `fsync` 临时文件并原子重命名；用户配置写入失败时会回滚内存和磁盘状态，避免“状态已改、配置未生效”。
 - 面板以 root 启动时会按 state 幂等重写受管守护进程配置（OpenVPN/L2TP/IPsec/WireGuard），用于把模板修复同步到已有安装；不会主动重启 VPN 守护进程。启动时还会重启一次 `router-vpn-nat.service` 以重新确保 NAT 规则存在。
-- OpenVPN 服务端配置 `keepalive 10 60`（服务端 ping 10 / ping-restart 120，并向客户端推送 `ping 10` 与 `ping-restart 60`）与 `compress migrate` 配合：`migrate` 解决爱快 OpenVPN 2.4.7 默认 LZO 压缩帧导致 `IP packet with unknown IP version=15 seen`、数据不通的问题；数据通道正常后，客户端会按推送的 `ping 10` 发送保活包，服务端即可在客户端异常断线约 120 秒后通过 `Inactivity timeout (--ping-restart)` 清理会话，面板不再长期显示“假连接”。此前在数据通道未修复时单独开 `keepalive 10 60`，iKuai 的 ping 数据会被丢弃，导致约 2 分钟被服务端踢掉，因此曾回退为裸 `ping 10`；两项目前必须同时启用。`data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC` 已显式配置。
-- 问题检测会读取 `iptables -t nat -S POSTROUTING` 与 `iptables -S FORWARD`，NAT/转发规则被清掉时给出 `nat.missing` 错误；重新部署/重启面板会重跑 NAT 服务。`/opt/router-vpn/nat.sh` 在检测到 UFW 处于 active 时会自动放行面板 8080/tcp 与 OpenVPN 1194/udp、L2TP 1701/udp、IKE 500/udp 与 4500/udp、WireGuard 51820/udp；面板以 root 启动时会同步重写该脚本并重启 `router-vpn-nat.service`。
+- OpenVPN 服务端配置使用 `compress migrate` 兼容爱快 2.4.7 默认 LZO；不设置 `keepalive`/`ping-restart`（实测爱快 2.4.7 不回复服务端 ping，`keepalive 10 60` 会在约 2 分钟时断开正常会话；当前依赖客户端会话监控清理重复会话）。`data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC` 已显式配置。爱快客户端的线路检测必须能经隧道访问检测目标：路由仅填写 `10.8.0.0/24` 时检测失败会导致数据在数秒后停止；测试中填写 `0.0.0.0/0`（全隧道）后内网 OpenVPN 会话保持单一、网关/公网 ping 连续正常。
+- 问题检测会读取 `iptables -t nat -S POSTROUTING` 与 `iptables -S FORWARD`，NAT/转发规则被清掉时给出 `nat.missing` 错误；重新部署/重启面板会重跑 NAT 服务。`/opt/router-vpn/nat.sh` 在检测到 UFW 处于 active 时会自动放行面板 8080/tcp 与 OpenVPN 1194/udp、L2TP 1701/udp、IKE 500/udp 与 4500/udp、WireGuard 51820/udp；面板以 root 启动时会同步重写该脚本并重启 `router-vpn-nat.service`。脚本同时为 `10.8.0.0/24`、`10.66.0.0/24`、`10.77.0.0/24` 添加 `ip rule ... lookup main pref 8000-8002`，避免宿主机上的 Clash/Mihomo 等策略路由把 VPN 转发流量劫持到代理 TUN 导致公网访问超时。
 
 L2TP 兼容与清理说明：
 

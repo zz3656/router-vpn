@@ -130,8 +130,8 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
 		"compress migrate",
+		"topology subnet",
 		"management /var/run/router-vpn-openvpn.sock unix",
-		"keepalive 10 60",
 		`push "dhcp-option DNS 223.5.5.5"`,
 		`push "dhcp-option DNS 119.29.29.29"`,
 		"auth-user-pass-verify /opt/router-vpn/openvpn-auth.sh via-file",
@@ -140,9 +140,10 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 			t.Errorf("server config missing %q", want)
 		}
 	}
-	if strings.Contains(cfg, "\nping 10\n") {
-		t.Error("server config should use keepalive 10 60 so ping 10 and ping-restart 60 are pushed to clients")
+	if strings.Contains(cfg, "\nping 10\n") || strings.Contains(cfg, "keepalive ") || strings.Contains(cfg, "ping-restart ") {
+		t.Error("server config must not send pings or push ping-restart: iKuai OpenVPN 2.4.7 data channel stalls when server keepalive is enabled")
 	}
+
 	if strings.Contains(cfg, "tls-crypt") || strings.Contains(cfg, "tls-auth") {
 		t.Error("server config must stay compatible with iKuai (no tls-crypt/tls-auth)")
 	}
@@ -426,6 +427,9 @@ func TestNATScriptOpensUFWPorts(t *testing.T) {
 	for _, want := range []string{
 		"net.ipv4.ip_forward=1",
 		"10.8.0.0/24", "10.66.0.0/24", "10.77.0.0/24",
+		"ip rule add from 10.8.0.0/24 lookup main pref 8000",
+		"ip rule add from 10.66.0.0/24 lookup main pref 8001",
+		"ip rule add from 10.77.0.0/24 lookup main pref 8002",
 		"ufw status", "8080/tcp", "1194/udp", "1701/udp", "500/udp", "4500/udp", "51820/udp",
 	} {
 		if !strings.Contains(script, want) {
