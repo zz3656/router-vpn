@@ -161,23 +161,24 @@ func selectHistoryWindow(source []HistorySeriesPoint, now time.Time, window time
 }
 
 type persistedHistory struct {
-	Version int                  `json:"version"`
-	SavedAt int64                `json:"saved_at"`
-	Points  []HistorySeriesPoint `json:"points"`
+	Version   int                  `json:"version"`
+	SavedAt   int64                `json:"saved_at"`
+	Points    []HistorySeriesPoint `json:"points"`
+	RawPoints []HistorySeriesPoint `json:"raw_points,omitempty"`
 }
 
-func loadPersistedHistory(path string, now time.Time) []HistorySeriesPoint {
+func loadPersistedHistoryFull(path string, now time.Time) ([]HistorySeriesPoint, []HistorySeriesPoint) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			log.Printf("history load warning: %v", err)
 		}
-		return nil
+		return nil, nil
 	}
 	var file persistedHistory
 	if err := json.Unmarshal(data, &file); err != nil {
 		log.Printf("history parse warning: %v", err)
-		return nil
+		return nil, nil
 	}
 	cutoff := now.Unix() - historyRetentionSeconds
 	points := make([]HistorySeriesPoint, 0, len(file.Points))
@@ -189,6 +190,21 @@ func loadPersistedHistory(path string, now time.Time) []HistorySeriesPoint {
 	if len(points) > systemMinuteHistorySize {
 		points = points[len(points)-systemMinuteHistorySize:]
 	}
+	rawCutoff := now.Unix() - int64(systemRawHistorySize)*2
+	raw := make([]HistorySeriesPoint, 0, len(file.RawPoints))
+	for _, p := range file.RawPoints {
+		if p.Time >= rawCutoff {
+			raw = append(raw, p)
+		}
+	}
+	if len(raw) > systemRawHistorySize {
+		raw = raw[len(raw)-systemRawHistorySize:]
+	}
+	return points, raw
+}
+
+func loadPersistedHistory(path string, now time.Time) []HistorySeriesPoint {
+	points, _ := loadPersistedHistoryFull(path, now)
 	return points
 }
 
@@ -209,7 +225,7 @@ func (s *SystemSampler) persistHistoryLocked() {
 	if s.historyPath == "" {
 		return
 	}
-	file := persistedHistory{Version: 1, SavedAt: time.Now().Unix(), Points: s.minuteHistory}
+	file := persistedHistory{Version: 1, SavedAt: time.Now().Unix(), Points: s.minuteHistory, RawPoints: s.rawHistory}
 	data, err := json.Marshal(file)
 	if err != nil {
 		log.Printf("history encode warning: %v", err)
@@ -230,6 +246,10 @@ func (s *SystemSampler) addHistoryLocked(p HistorySeriesPoint, now time.Time) {
 	if len(s.rawHistory) > systemRawHistorySize {
 		s.rawHistory = append([]HistorySeriesPoint(nil), s.rawHistory[len(s.rawHistory)-systemRawHistorySize:]...)
 	}
+	if s.historyPath != "" && now.Unix()-s.lastRawPersist >= 30 {
+		s.lastRawPersist = now.Unix()
+		s.persistHistoryLocked()
+	}
 	minute := now.Unix() / 60 * 60
 	if s.bucket.count == 0 {
 		s.bucket.start = minute
@@ -239,6 +259,7 @@ func (s *SystemSampler) addHistoryLocked(p HistorySeriesPoint, now time.Time) {
 			s.minuteHistory = append([]HistorySeriesPoint(nil), s.minuteHistory[len(s.minuteHistory)-systemMinuteHistorySize:]...)
 		}
 		s.persistHistoryLocked()
+		s.lastRawPersist = now.Unix()
 		s.bucket = historyBucket{start: minute}
 	}
 	s.bucket.add(p)

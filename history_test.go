@@ -168,8 +168,17 @@ func TestHistoryPersistenceRoundTrip(t *testing.T) {
 		{Time: now.Unix() - 120, CPU: 20},
 		{Time: now.Unix() - 60, CPU: 30},
 	}
+	s.rawHistory = []HistorySeriesPoint{
+		{Time: now.Unix() - 2*3600, CPU: 2},
+		{Time: now.Unix() - 4, CPU: 50},
+		{Time: now.Unix() - 2, CPU: 60},
+	}
 	s.persistHistoryLocked()
-	loaded := loadPersistedHistory(path, now)
+	loaded, loadedRaw := loadPersistedHistoryFull(path, now)
+	if len(loadedRaw) != 2 || loadedRaw[0].CPU != 50 || loadedRaw[1].CPU != 60 {
+		t.Fatalf("loaded raw points = %+v, want 2 recent points", loadedRaw)
+	}
+	loaded = loadPersistedHistory(path, now)
 	if len(loaded) != 2 {
 		t.Fatalf("loaded points = %d, want 2 (8-day-old point filtered)", len(loaded))
 	}
