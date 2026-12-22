@@ -134,7 +134,14 @@ for (const theme of themes) {
   for (const drawer of ['user-detail', 'user-add']) {
     cases.push({ name: `desktop-${theme}-${drawer}`, width: 1440, height: 1000, theme, page: 'users', drawer });
   }
+  for (const dialog of ['command', 'confirm', 'history', 'rule-add']) {
+    cases.push({ name: `desktop-${theme}-dialog-${dialog}`, width: 1440, height: 1000, theme, page: dialog === 'rule-add' ? 'billing' : 'overview', dialog });
+  }
 }
+cases.push({ name: 'mobile-light-user-detail', width: 390, height: 844, mobile: true, theme: 'light', page: 'users', drawer: 'user-detail' });
+cases.push({ name: 'mobile-light-user-add', width: 390, height: 844, mobile: true, theme: 'light', page: 'users', drawer: 'user-add' });
+cases.push({ name: 'mobile-light-dialog-command', width: 390, height: 844, mobile: true, theme: 'light', page: 'overview', dialog: 'command' });
+cases.push({ name: 'mobile-light-dialog-confirm', width: 390, height: 844, mobile: true, theme: 'light', page: 'overview', dialog: 'confirm' });
 
 async function main() {
   fs.mkdirSync(baselineDir, { recursive: true });
@@ -185,6 +192,7 @@ async function main() {
         if (S.page === 'overview') syncDashboardUI();
         if (S.page === 'logs') syncEventRows();
         const drawerCase = ${JSON.stringify(item.drawer || '')};
+        const dialogCase = ${JSON.stringify(item.dialog || '')};
         if (drawerCase === 'user-detail') {
           document.querySelector('[data-open-user]').click();
         } else if (drawerCase === 'user-add') {
@@ -195,6 +203,27 @@ async function main() {
           if (nameInput) nameInput.value = 'newuser01';
           if (passInput) passInput.value = 'DemoPass1234';
           if (pskInput) pskInput.value = 'DemoPSK-12345678';
+        } else if (dialogCase === 'command') {
+          openCommand();
+        } else if (dialogCase === 'confirm') {
+          confirmDialog('删除用户 zhangsan？', '该用户的所有协议凭据、WireGuard 密钥和配置都会被移除，无法撤销。', '删除用户');
+        } else if (dialogCase === 'history') {
+          const hd = document.querySelector('#history-dialog');
+          if (hd && !hd.open) hd.showModal();
+          S.history.range = '1h';
+          S.history.loading = false;
+          S.history.error = '';
+          S.history.resolution = 60;
+          S.history.points = Array.from({ length: 16 }, (_, i) => ({
+            t: ${fixedNowSec} - (15 - i) * 60,
+            cpu: 20 + (i % 6), mem: 42 + (i % 3), swap: 2.4, disk: 37.2,
+            tcp: 78 + i % 4, udp: 12 + i % 3, rx: 120000 + i * 2500,
+            tx: 45000 + i * 1200, load1: 0.28 + (i % 3) * 0.03,
+            load5: 0.22, load15: 0.18, panel_memory: 48234496
+          }));
+          renderHistoryGrid();
+        } else if (dialogCase === 'rule-add') {
+          openRuleDrawer('add');
         }
         const style = document.createElement('style');
         style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}';
