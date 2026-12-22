@@ -117,6 +117,9 @@ async function main() {
     await cdp.send('Page.navigate', { url: baseUrl });
     for (let i = 0; i < 100; i++) { if (await cdp.eval(`document.readyState === 'complete'`)) break; await sleep(100); }
     await sleep(400);
+    const loginVersion = await cdp.eval(`document.querySelector('#login-version')?.textContent || ''`);
+    if (!/^\d+\.\d+\.\d+$/.test(loginVersion)) fail(`login version missing or invalid: ${JSON.stringify(loginVersion)}`);
+    console.log(`ok   login/version (${loginVersion})`);
     const login = await cdp.eval(`(async () => { const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ username: ${JSON.stringify(user)}, password: ${JSON.stringify(password)} }) }); return r.status; })()`);
     if (login !== 200) throw new Error(`login returned ${login}`);
     await cdp.send('Page.navigate', { url: baseUrl });
@@ -128,6 +131,9 @@ async function main() {
       await sleep(150);
     }
     if (!loggedIn) throw new Error('panel did not reach authenticated view');
+    const appVersion = await cdp.eval(`document.querySelector('#app-version')?.textContent || ''`);
+    if (appVersion !== loginVersion) fail(`app version ${JSON.stringify(appVersion)} does not match login version ${JSON.stringify(loginVersion)}`);
+    console.log(`ok   app/version (${appVersion})`);
     let dataReady = false;
     for (let i = 0; i < 100; i++) {
       dataReady = await cdp.eval(`!!(S.status && S.system && !S.loading)`);

@@ -322,6 +322,7 @@ func serve() {
 	mux.HandleFunc("/api/auth/login", a.handleLogin)
 	mux.HandleFunc("/api/auth/logout", a.withSession(a.handleLogout))
 	mux.HandleFunc("/api/auth/password", a.withSession(a.handleAdminPassword))
+	mux.HandleFunc("/api/version", a.handleVersion)
 	mux.HandleFunc("/api/me", a.withSession(a.handleMe))
 	mux.HandleFunc("/api/status", a.withSession(a.handleStatus))
 	mux.HandleFunc("/api/system", a.withSession(a.handleSystem))
@@ -519,6 +520,15 @@ type serviceView struct {
 	Unit     string `json:"unit"`
 }
 
+func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"version": version})
+}
+
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -537,6 +547,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	panelPort := panelPortOf(a.State)
 	a.mu.Unlock()
 	status := map[string]interface{}{
+		"version":              version,
 		"public_host":          publicHost,
 		"openvpn_port":         ovpnPort,
 		"openvpn_lzo":          ovpnLZO,

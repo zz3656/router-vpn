@@ -147,6 +147,17 @@
       if (S.loading) render();
     }
 
+    async function loadVersion() {
+      try {
+        const res = await fetch('/api/version', { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const v = data && data.version ? String(data.version) : '';
+        if (!v) return;
+        document.querySelectorAll('#login-version, #app-version').forEach((el) => { el.textContent = v; });
+      } catch (_) { /* keep the server-rendered default */ }
+    }
+
     async function boot() {
       try {
         const res = await fetch('/api/me', { credentials: 'same-origin' });

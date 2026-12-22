@@ -176,6 +176,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       S.theme = readTheme();
       applyTheme(S.theme);
+      loadVersion();
       const themeButton = $('#theme-btn');
       if (themeButton) themeButton.addEventListener('click', cycleTheme);
       const form = $('#login-form');
