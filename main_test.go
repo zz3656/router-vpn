@@ -107,12 +107,34 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 8, DNS: []string{"1.1.1.1"}}
+	st := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
 	}
 	if len(st.DNS) != 1 || st.DNS[0] != "1.1.1.1" {
 		t.Errorf("dns = %v", st.DNS)
+	}
+}
+
+func TestNormalizeStateDefaultsOpenVPNPort(t *testing.T) {
+	st := State{Schema: 8, DNS: []string{"1.1.1.1"}}
+	if !normalizeState(&st) {
+		t.Error("expected state with missing openvpn_port to be migrated")
+	}
+	if st.OpenVPNPort != 1194 {
+		t.Errorf("openvpn port = %d, want 1194", st.OpenVPNPort)
+	}
+	st2 := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 70000}
+	normalizeState(&st2)
+	if st2.OpenVPNPort != 1194 {
+		t.Errorf("invalid openvpn port not reset: %d", st2.OpenVPNPort)
+	}
+}
+
+func TestOpenVPNServerConfigUsesCustomPort(t *testing.T) {
+	cfg := openVPNServerConfigText(State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNPort: 8443})
+	if !strings.Contains(cfg, "port 8443\n") || strings.Contains(cfg, "port 1194\n") {
+		t.Errorf("server config did not use custom port:\n%s", cfg)
 	}
 }
 
@@ -151,7 +173,7 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 
 func TestOpenVPNClientConfigText(t *testing.T) {
 	user := User{Username: "alice", Password: "secret", Enabled: true}
-	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", user)
+	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", user, 1194)
 	for _, want := range []string{
 		"remote vpn.example.com 1194",
 		"auth-user-pass",
@@ -165,6 +187,10 @@ func TestOpenVPNClientConfigText(t *testing.T) {
 	}
 	if strings.Contains(cfg, "tls-crypt") || strings.Contains(cfg, "tls-auth") {
 		t.Error("client config must not require tls-crypt/tls-auth")
+	}
+	custom := openVPNClientConfigText("vpn.example.com", "CA", user, 8443)
+	if !strings.Contains(custom, "remote vpn.example.com 8443") {
+		t.Errorf("client config did not use custom port:\n%s", custom)
 	}
 }
 
@@ -428,8 +454,31 @@ func TestWithSessionRejectsMissingCSRF(t *testing.T) {
 	}
 }
 
+func TestSettingsUpdatesOpenVPNPort(t *testing.T) {
+	dir := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	a := &App{State: State{Schema: 8, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194}, skipApplyFiles: true}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"public_host":"vpn.example.com","openvpn_port":8443,"dns":["1.1.1.1"]}`))
+	a.handleSettings(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if a.State.OpenVPNPort != 8443 {
+		t.Fatalf("port = %d, want 8443", a.State.OpenVPNPort)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"public_host":"vpn.example.com","openvpn_port":8080,"dns":["1.1.1.1"]}`))
+	a.handleSettings(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("reserved port status = %d, want 400", rec.Code)
+	}
+}
+
 func TestNATScriptOpensUFWPorts(t *testing.T) {
-	script := natScriptText()
+	script := natScriptText(State{})
 	for _, want := range []string{
 		"net.ipv4.ip_forward=1",
 		"10.8.0.0/24", "10.66.0.0/24", "10.77.0.0/24",
@@ -441,5 +490,9 @@ func TestNATScriptOpensUFWPorts(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("nat.sh missing %q", want)
 		}
+	}
+	custom := natScriptText(State{OpenVPNPort: 8443})
+	if !strings.Contains(custom, "8443/udp") || strings.Contains(custom, "1194/udp") {
+		t.Errorf("nat.sh did not use custom OpenVPN port:\n%s", custom)
 	}
 }

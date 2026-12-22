@@ -538,6 +538,9 @@
     .actions-inline { display: flex; flex-wrap: wrap; gap: 8px; }
     .password-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
     .password-value { flex: 1 1 130px; overflow-wrap: anywhere; }
+    .password-input-line { display: flex; align-items: center; gap: 8px; }
+    .password-input-line input { flex: 1; min-width: 0; }
+    .password-input-line button { flex: 0 0 auto; }
     .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; user-select: none; }
     .switch input { position: absolute; opacity: 0; width: 0; height: 0; min-height: 0; }
     .switch-track { width: 42px; height: 24px; border-radius: 999px; background: var(--switch-off); position: relative; transition: background .16s ease-out; flex: 0 0 42px; }
@@ -1299,8 +1302,10 @@
       const cls = stateClass(svc);
       const active = cls === 'running';
       const host = S.status ? S.status.public_host : '—';
+      const ovpnPort = (svc.port || (S.status && S.status.openvpn_port) || 1194);
+      const desc = svc.key === 'openvpn' ? `UDP ${ovpnPort} · 账号认证 · 无 tls-crypt` : def.desc;
       const endpoint = svc.key === 'openvpn'
-        ? `${esc(host)}:1194/udp`
+        ? `${esc(host)}:${ovpnPort}/udp`
         : svc.key === 'l2tp'
           ? `${esc(host)}:1701/udp`
           : `${esc(host)}:51820/udp`;
@@ -1310,7 +1315,7 @@
         ? `<div class="service-actions"><a class="link" href="#/services">管理</a></div>`
         : `<div class="service-actions">${active ? actionButton('stop', '停止') + actionButton('restart', '重启') : cls === 'failed' ? actionButton('restart', '重启', true) + actionButton('stop', '停止') : actionButton('start', '启动', true)}</div>`;
       return `<div class="service-row ${compact ? 'overview' : ''}">
-        <div><div class="service-name">${esc(def.name)}</div><div class="service-desc">${esc(def.desc)}</div></div>
+        <div><div class="service-name">${esc(def.name)}</div><div class="service-desc">${esc(desc)}</div></div>
         <div class="service-endpoint"><code>${endpoint}</code>${compact ? '' : `<div class="service-unit">${esc(svc.unit || '')}</div>`}</div>
         <div class="service-status-cell"><span class="status ${cls}"><span class="dot ${cls}"></span>${stateLabel(svc)}</span>${compact ? '' : `<div class="subtle" style="margin-top:6px">${svc.enabled ? '开机自启已启用' : '开机自启未启用'}</div>`}</div>
         ${compactActions}
@@ -2353,9 +2358,28 @@
       if (count) count.textContent = `${events.length} / ${S.events.length} 条事件`;
     }
 
+    function generateRandomPassword(length = 16) {
+      const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789'];
+      const all = groups.join('');
+      const out = [];
+      const rnd = (n) => {
+        const arr = new Uint32Array(1);
+        crypto.getRandomValues(arr);
+        return arr[0] % n;
+      };
+      for (const g of groups) out.push(g[rnd(g.length)]);
+      while (out.length < length) out.push(all[rnd(all.length)]);
+      for (let i = out.length - 1; i > 0; i--) {
+        const j = rnd(i + 1);
+        [out[i], out[j]] = [out[j], out[i]];
+      }
+      return out.join('');
+    }
+
     function renderSettings() {
       const status = S.status || {};
       const host = status.public_host || '';
+      const ovpnPort = Number(status.openvpn_port || 1194);
       const dns = (status.dns || []).join(', ');
       const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
@@ -2374,8 +2398,13 @@
                 <input id="settings-dns" type="text" value="${esc(dns)}" placeholder="223.5.5.5, 119.29.29.29" autocomplete="off" required>
                 <span class="subtle">IPv4，逗号或空格分隔，最多 4 个。</span>
               </div>
+              <div class="field">
+                <label for="settings-openvpn-port">OpenVPN 端口</label>
+                <input id="settings-openvpn-port" type="number" min="1" max="65535" step="1" value="${ovpnPort}" inputmode="numeric" required>
+                <span class="subtle">默认 1194，可改为自定义 UDP 端口（例如 8443）；请避免占用 443 等常用端口，并同步修改路由器客户端。</span>
+              </div>
             </div>
-            <p class="subtle">保存后，DNS 变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。</p>
+            <p class="subtle">保存后，DNS 或 OpenVPN 端口变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。</p>
             <p class="form-error" id="settings-error" role="alert"></p>
             <div class="settings-actions">
               <button class="primary" type="submit" id="settings-save">保存设置</button>
@@ -2399,7 +2428,7 @@
               <summary>爱快 OpenVPN</summary>
               <div class="guide-body"><ol>
                 <li>在用户详情下载该用户的 OpenVPN 配置；认证方式选账号认证，CA 已内嵌，不要填写 tls-crypt、tls-auth 或客户端证书。</li>
-                <li>服务端使用 UDP 1194。爱快客户端必须在“添加路由”中至少加入 <code>10.8.0.0/24</code>，否则可能拨号成功但拿不到数据。</li>
+                <li>服务端使用 UDP ${ovpnPort}。爱快客户端必须在“线路”选择可用的 WAN，并在“添加路由”中至少加入 <code>10.8.0.0/24</code>，否则可能拨号成功但拿不到数据；如当前网络屏蔽了 1194，可在设置中修改端口后重新保存客户端配置。</li>
                 <li>把配置导入设备后测试访问 <code>10.8.0.1</code>；如需访问其他网段，再追加对应的目标路由。</li>
               </ol></div>
             </details>
@@ -2424,7 +2453,7 @@
               <div class="guide-body"><ol>
                 <li>在用户详情下载 WireGuard 配置并导入客户端；如果只访问特定网段，请调整 AllowedIPs。</li>
                 <li>爱快免费版不提供 WireGuard 客户端；请使用支持 WireGuard 的 OpenWrt、RouterOS、电脑或手机客户端。</li>
-                <li>对外使用前，请在防火墙放行 UDP 1194、1701、500、4500、51820，并为面板启用 HTTPS。</li>
+                <li>对外使用前，请在防火墙放行 UDP ${ovpnPort}、1701、500、4500、51820，并为面板启用 HTTPS。</li>
               </ol></div>
             </details>
           </div>
@@ -2435,9 +2464,15 @@
       ev.preventDefault();
       const err = $('#settings-error');
       const host = $('#settings-host').value.trim();
+      const portRaw = $('#settings-openvpn-port').value.trim();
+      const openvpn_port = Number(portRaw);
       const dns = $('#settings-dns').value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
       err.textContent = '';
-      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(','));
+      if (!Number.isInteger(openvpn_port) || openvpn_port < 1 || openvpn_port > 65535) {
+        err.textContent = 'OpenVPN 端口需为 1-65535 之间的整数';
+        return;
+      }
+      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(',')) || openvpn_port !== Number(S.status.openvpn_port || 1194);
       if (changed && Object.values(S.status.services || {}).some((s) => s.active)) {
         const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN 或 L2TP/IPsec 服务可能重启，现有客户端需要重新连接。', '保存设置');
         if (!ok) return;
@@ -2445,7 +2480,7 @@
       const button = $('#settings-save');
       button.disabled = true;
       try {
-        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, dns }) });
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, openvpn_port, dns }) });
         showToast('设置已保存', 'success');
         await loadData();
       } catch (e) {
@@ -2475,7 +2510,7 @@
       if (isAdd) {
         body.innerHTML = `<form class="stack" id="add-user-form">
           <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" required></div>
-          <div class="field"><label for="new-user-password">初始密码</label><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required></div>
+          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random-password">随机生成</button></div></div>
           <div class="field"><label>开通服务（至少选择一项）</label>
             <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
             <div class="subtle">未勾选的服务不会写入认证或对端配置，账号无法通过该协议连接；勾选后才会生成对应凭据和配置。</div>
@@ -2490,6 +2525,11 @@
         </form>
         <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
+        const randomPwBtn = $('#new-user-random-password');
+        if (randomPwBtn) randomPwBtn.addEventListener('click', () => {
+          $('#new-user-password').value = generateRandomPassword();
+          $('#new-user-password').type = 'text';
+        });
         const newRuleSelect = $('#new-user-rule');
         if (newRuleSelect) newRuleSelect.addEventListener('change', updateNewUserRuleSummary);
         $('#drawer-cancel').addEventListener('click', closeDrawer);
@@ -2589,7 +2629,7 @@
             <button type="button" data-copy="${esc(user.password)}">复制</button>
           </div></div>
           <form class="field-row" id="reset-password-form">
-            <div class="field"><label for="reset-password-input">设置新密码</label><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required></div>
+            <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password">随机生成</button></div></div>
             <button type="submit">保存密码</button>
           </form>
           <p class="form-error" id="drawer-error" role="alert"></p>
@@ -2622,6 +2662,11 @@
       $('#user-enabled').addEventListener('change', toggleUserEnabled);
       $('#toggle-password').addEventListener('click', toggleUserPassword);
       $('#reset-password-form').addEventListener('submit', resetUserPassword);
+      const resetRandomBtn = $('#reset-random-password');
+      if (resetRandomBtn) resetRandomBtn.addEventListener('click', () => {
+        $('#reset-password-input').value = generateRandomPassword();
+        $('#reset-password-input').type = 'text';
+      });
       if ($('#reset-wg-btn')) $('#reset-wg-btn').addEventListener('click', resetUserWG);
       const servicesForm = $('#user-services-form');
       if (servicesForm) servicesForm.addEventListener('submit', saveUserServices);
