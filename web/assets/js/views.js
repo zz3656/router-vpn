@@ -166,7 +166,7 @@
         const up = Number(r.upload_kbps || 0), down = Number(r.download_kbps || 0);
         const bw = up > 0 || down > 0 ? `↑ ${up > 0 ? up + ' kbit/s' : '不限'}<br>↓ ${down > 0 ? down + ' kbit/s' : '不限'}` : '<span class="muted">不限速</span>';
         const quota = r.quota_bytes > 0 ? fmtBytes(r.quota_bytes) : '<span class="muted">不限量</span>';
-        const price = r.price_per_gb_cents > 0 ? `${fmtMoney(r.price_per_gb_cents)}/GB` : '<span class="muted">不扣费</span>';
+        const price = r.price_per_gb_cents > 0 ? `${fmtMoney(r.price_per_gb_cents)}/GiB` : '<span class="muted">不扣费</span>';
         const users = countFor(r.id);
         return `<tr>
           <td><strong>${esc(r.name)}</strong>${r.description ? `<div class="subtle">${esc(r.description)}</div>` : ''}</td>
@@ -193,7 +193,9 @@
     }
 
     function openRuleDrawer(mode, ruleId) {
+      S.drawerReturnFocus = document.activeElement;
       S.drawer = mode === 'edit' ? { mode: 'rule-edit', ruleId } : { mode: 'rule-add' };
+      S.drawerDirty = false;
       renderDrawer();
       $('#drawer').classList.add('open');
       $('#drawer-backdrop').classList.add('open');
@@ -221,12 +223,12 @@
           </select></div>
           <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数（1-366）</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"></div>
         </div>
-        <div class="field"><label for="rule-quota">每周期流量配额（GB，0 = 不限量）</label><input id="rule-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"></div>
+        <div class="field"><label for="rule-quota">每周期流量配额（GiB，0 = 不限量）</label><input id="rule-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"></div>
         <div class="field-row">
           <div class="field"><label for="rule-upload">上行限制（kbit/s，0 = 不限速）</label><input id="rule-upload" type="number" min="0" step="1" value="${esc(rule ? rule.upload_kbps || 0 : 0)}"></div>
           <div class="field"><label for="rule-download">下行限制（kbit/s，0 = 不限速）</label><input id="rule-download" type="number" min="0" step="1" value="${esc(rule ? rule.download_kbps || 0 : 0)}"></div>
         </div>
-        <div class="field"><label for="rule-price">流量单价（元/GB，0 = 不按金额扣费）</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"></div>
+        <div class="field"><label for="rule-price">流量单价（元/GiB，0 = 不按金额扣费）</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"></div>
         <p class="form-error" id="rule-error" role="alert"></p>
         <div class="dialog-actions" style="justify-content:flex-start">
           <button type="submit" class="primary">${isEdit ? '保存规则' : '创建规则'}</button>
@@ -432,12 +434,12 @@
     }
 
     function renderLogs() {
-      const options = [['all', '全部级别'], ['info', '信息'], ['warn', '警告'], ['error', '错误']]
-        .map(([value, label]) => `<option value="${value}" ${S.eventFilter === value ? 'selected' : ''}>${label}</option>`).join('');
+      const levels = [['all', '全部'], ['info', '信息'], ['warn', '警告'], ['error', '错误']];
+      const levelChips = levels.map(([value, label]) => `<button type="button" class="filter-chip" data-event-level="${value}" aria-pressed="${S.eventFilter === value ? 'true' : 'false'}">${label}</button>`).join('');
       const categoryOptions = Object.entries(EVENT_CATEGORY_LABELS)
         .map(([value, label]) => `<option value="${value}" ${S.eventCategory === value ? 'selected' : ''}>${label}</option>`).join('');
-      return `<div class="toolbar">
-          <select id="event-filter" aria-label="筛选事件级别">${options}</select>
+      return `<div class="filter-chips" role="group" aria-label="按事件级别筛选">${levelChips}</div>
+        <div class="toolbar">
           <select id="event-category" aria-label="筛选事件分类">${categoryOptions}</select>
           <div class="search"><input id="event-search" type="search" placeholder="搜索事件内容或详情" value="${esc(S.eventQuery)}" aria-label="搜索事件"></div>
           <span class="count" id="event-count"></span>

@@ -139,6 +139,23 @@
         menu.hidden = !menu.hidden;
         $('#account-btn').setAttribute('aria-expanded', String(!menu.hidden));
       });
+      document.addEventListener('keydown', (ev) => {
+        const drawer = $('#drawer');
+        const drawerOpen = drawer && drawer.classList.contains('open');
+        if (ev.key === 'Escape' && drawerOpen && !document.querySelector('dialog[open]')) {
+          ev.preventDefault();
+          requestCloseDrawer();
+          return;
+        }
+        if (ev.key !== 'Tab') return;
+        const container = document.querySelector('dialog[open]') || (drawerOpen ? drawer : null);
+        if (!container) return;
+        const focusables = Array.from(container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+        if (!focusables.length) return;
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        if (ev.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) { ev.preventDefault(); first.focus(); }
+      });
       document.addEventListener('input', (ev) => {
         const form = ev.target && ev.target.closest ? ev.target.closest('form') : null;
         if (form && form.id !== 'login-form') form.dataset.dirty = '1';
@@ -198,6 +215,12 @@
         const userFilterChip = ev.target.closest('[data-user-filter-set]');
         if (userFilterChip) {
           S.userFilter = userFilterChip.dataset.userFilterSet || 'all';
+          render();
+          return;
+        }
+        const eventLevelChip = ev.target.closest('[data-event-level]');
+        if (eventLevelChip) {
+          S.eventFilter = eventLevelChip.dataset.eventLevel || 'all';
           render();
           return;
         }
