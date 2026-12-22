@@ -322,11 +322,11 @@ conn %%default
     right=%%any
     rightprotoport=17/%%any
     rekey=no
-    # strongSwan counts dpdtimeout from the last inbound IKE packet, so
-    # dpdtimeout must be larger than dpddelay. Using 300s/120s made the first
-    # DPD check at 300s expire immediately and clear every iKuai L2TP SA
-    # after ~5 minutes. Give the peer a real response window instead.
-    dpdaction=clear
+    # iKuai L2TP clients behind NAT complete IKE Main Mode but do not answer
+    # server DPD probes reliably. Clearing the IKE SA on DPD timeout made the
+    # L2TP tunnel drop every ~4 minutes; keep the SA instead and let the L2TP
+    # reaper clean up only sessions with no IKE SA and no IPsec SA.
+    dpdaction=none
     dpddelay=60s
     dpdtimeout=180s
     fragmentation=yes
