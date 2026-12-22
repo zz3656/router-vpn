@@ -90,7 +90,8 @@ cd ~/projects/router-vpn
 # 修改 version.go，运行测试并构建
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dist/router-vpn .
 git add -A && git commit -m 'Release vX.Y.Z: ...' && git push origin main
-gh release create vX.Y.Z dist/router-vpn#router-vpn-linux-amd64 --title vX.Y.Z --generate-notes
+cp dist/router-vpn dist/router-vpn-linux-amd64
+gh release create vX.Y.Z dist/router-vpn-linux-amd64 --title vX.Y.Z --generate-notes
 ```
 
 如果仓库改为公开，在线命令可以去掉 `GITHUB_TOKEN` 和 `Authorization` 头。
