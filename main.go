@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -155,6 +156,7 @@ func sameStringSet(a, b []string) bool {
 type User struct {
 	Username       string `json:"username"`
 	Password       string `json:"password"`
+	Note           string `json:"note,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	WGPrivateKey   string `json:"wg_private_key"`
 	WGPublicKey    string `json:"wg_public_key"`
@@ -594,6 +596,7 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Username        string   `json:"username"`
 			Password        string   `json:"password"`
+			Note            string   `json:"note"`
 			BillingRuleID   string   `json:"billing_rule_id"`
 			AllowedServices []string `json:"allowed_services"`
 			MaxSessions     *int     `json:"max_sessions"`
@@ -611,11 +614,16 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
 			return
 		}
+		note, err := normalizeUserNote(req.Note)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		maxSessions := 1
 		if req.MaxSessions != nil {
 			maxSessions = *req.MaxSessions
 		}
-		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID, req.AllowedServices, maxSessions)
+		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID, req.AllowedServices, maxSessions, note)
 		if err != nil {
 			status := http.StatusConflict
 			if strings.Contains(err.Error(), "规则") || strings.Contains(err.Error(), "服务") || strings.Contains(err.Error(), "拨号") || strings.Contains(err.Error(), "需要") {
@@ -651,6 +659,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			var req struct {
 				Enabled         *bool     `json:"enabled"`
 				Password        *string   `json:"password"`
+				Note            *string   `json:"note"`
 				QuotaBytes      *int64    `json:"quota_bytes"`
 				CycleMode       *string   `json:"cycle_mode"`
 				CycleDays       *int      `json:"cycle_days"`
@@ -666,25 +675,33 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 				return
 			}
-			if req.Enabled == nil && req.Password == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
+			if req.Enabled == nil && req.Password == nil && req.Note == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
 				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil &&
 				req.AllowedServices == nil && req.MaxSessions == nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password、计费或服务权限字段"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password、备注、计费或服务权限字段"})
 				return
 			}
 			if req.Password != nil && !validPassword(*req.Password) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
 				return
 			}
+			if req.Note != nil {
+				note, err := normalizeUserNote(*req.Note)
+				if err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				req.Note = &note
+			}
 			user, err := a.updateUser(name, userUpdate{
-				Enabled: req.Enabled, Password: req.Password,
+				Enabled: req.Enabled, Password: req.Password, Note: req.Note,
 				QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
 				UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
 				BillingRuleID: req.BillingRuleID, AllowedServices: req.AllowedServices, MaxSessions: req.MaxSessions,
 			})
 			if err != nil {
 				status := userErrorStatus(err)
-				if strings.Contains(err.Error(), "格式") || strings.Contains(err.Error(), "需要") || strings.Contains(err.Error(), "只能") || strings.Contains(err.Error(), "必须") || strings.Contains(err.Error(), "不能") || strings.Contains(err.Error(), "服务") || strings.Contains(err.Error(), "拨号") {
+				if strings.Contains(err.Error(), "格式") || strings.Contains(err.Error(), "需要") || strings.Contains(err.Error(), "只能") || strings.Contains(err.Error(), "必须") || strings.Contains(err.Error(), "不能") || strings.Contains(err.Error(), "服务") || strings.Contains(err.Error(), "拨号") || strings.Contains(err.Error(), "备注") {
 					status = http.StatusBadRequest
 				}
 				writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -782,7 +799,20 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int) (User, error) {
+func normalizeUserNote(raw string) (string, error) {
+	note := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(raw))
+	if utf8.RuneCountInString(note) > 100 {
+		return "", errors.New("备注最多 100 个字符")
+	}
+	for _, r := range note {
+		if unicode.IsControl(r) {
+			return "", errors.New("备注不能包含控制字符")
+		}
+	}
+	return note, nil
+}
+
+func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int, note string) (User, error) {
 	services, err := validateAllowedServices(allowedServices)
 	if err != nil {
 		return User{}, err
@@ -820,6 +850,7 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 	user := User{
 		Username:        username,
 		Password:        password,
+		Note:            note,
 		Enabled:         true,
 		WGPrivateKey:    priv,
 		WGPublicKey:     pub,
@@ -942,6 +973,7 @@ func (a *App) removeUser(username string) error {
 type userUpdate struct {
 	Enabled         *bool
 	Password        *string
+	Note            *string
 	QuotaBytes      *int64
 	CycleMode       *string
 	CycleDays       *int
@@ -1004,6 +1036,12 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		u.Password = *patch.Password
 		changed = true
 		pwChanged = true
+	}
+	noteChanged := false
+	if patch.Note != nil && *patch.Note != u.Note {
+		u.Note = *patch.Note
+		changed = true
+		noteChanged = true
 	}
 	if patch.Enabled != nil {
 		if *patch.Enabled {
@@ -1230,6 +1268,9 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 	}
 	if patch.Password != nil {
 		a.appendEventLocked("info", "重置用户密码："+username)
+	}
+	if noteChanged {
+		a.appendEventLocked("info", "更新用户备注："+username)
 	}
 	return *u, nil
 }
