@@ -65,7 +65,11 @@ UPDATE_UI_BASELINE=1 node dev/ui-regression.mjs   # 有意的 UI 改动后更新
 UI_BASE_URL=http://127.0.0.1:8080/ node dev/ui-regression.mjs
 ```
 
-- 使用固定时间与 `dev/ui-fixture.js` 模拟数据，覆盖 7 个桌面浅色页面、深色/纯黑概览、移动端用户/概览共 11 张基线。
+- 使用固定时间与 `dev/ui-fixture.js` 模拟数据，覆盖：
+  - 桌面端 7 个页面 × 浅色 / 深色 / 纯黑（21 张）
+  - 移动端 7 个页面浅色（7 张）
+  - 用户详情抽屉、新建用户抽屉 × 三套主题（6 张）
+  - 合计 34 张基线
 - 依赖：本机 `google-chrome`（或设置 `CHROME_BIN`）及正在运行的面板（默认 `http://127.0.0.1:8080/`）。
 - 截图变化时输出到 `dev/ui-actual/` 并返回非零退出码；确认为有意改动后更新基线。
 - 除截图对比外，发布前仍需人工抽查：移动端无横向溢出、三主题对比度、表单 label/aria、抽屉键盘操作。
