@@ -831,3 +831,14 @@
   .service-runtime-label, .service-config-head { padding-left: 14px; padding-right: 14px; }
   .service-port-form ~ .notice, .panel > .notice { margin: 0 14px 12px !important; padding: 10px 12px; font-size: 12px; }
 }
+
+
+/* Add-user sticky footer includes summary and error */
+.drawer-form-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0 6px; background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -8px 18px rgba(15, 23, 42, .07); margin-top: 8px; }
+.drawer-form-actions .dialog-actions { width: 100%; margin-top: 0; }
+.drawer-form-actions .notice { margin: 0; padding: 9px 10px; font-size: 12px; }
+
+
+/* Token aliases used by newer components */
+:root, :root[data-theme="dark"], :root[data-theme="ultra"] { --card: var(--surface); --text: var(--ink); }
+.drawer-form-actions .form-error:empty { display: none; }
