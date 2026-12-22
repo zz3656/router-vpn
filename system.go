@@ -88,18 +88,19 @@ type cpuCounters struct {
 }
 
 type SystemSampler struct {
-	mu            sync.Mutex
-	current       SystemSnapshot
-	history       []SystemHistoryPoint
-	historyPath   string
-	rawHistory    []HistorySeriesPoint
-	minuteHistory []HistorySeriesPoint
-	bucket        historyBucket
-	prevAt        time.Time
-	prevNet       map[string]interfaceCounters
-	prevCPU       cpuCounters
-	hadCPU        bool
-	startedAt     time.Time
+	mu             sync.Mutex
+	current        SystemSnapshot
+	history        []SystemHistoryPoint
+	historyPath    string
+	rawHistory     []HistorySeriesPoint
+	minuteHistory  []HistorySeriesPoint
+	lastRawPersist int64
+	bucket         historyBucket
+	prevAt         time.Time
+	prevNet        map[string]interfaceCounters
+	prevCPU        cpuCounters
+	hadCPU         bool
+	startedAt      time.Time
 }
 
 func newSystemSampler() *SystemSampler {
@@ -109,7 +110,7 @@ func newSystemSampler() *SystemSampler {
 func newSystemSamplerWithHistory(path string) *SystemSampler {
 	s := &SystemSampler{prevNet: make(map[string]interfaceCounters), startedAt: time.Now(), historyPath: path}
 	if path != "" {
-		s.minuteHistory = loadPersistedHistory(path, time.Now())
+		s.minuteHistory, s.rawHistory = loadPersistedHistoryFull(path, time.Now())
 	}
 	s.sample(time.Now())
 	return s
