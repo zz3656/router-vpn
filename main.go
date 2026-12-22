@@ -52,6 +52,13 @@ func l2tpPortOf(st State) int {
 	return defaultL2TPPort
 }
 
+func openVPNLZOOf(st State) bool {
+	if st.OpenVPNLZO == nil {
+		return true
+	}
+	return *st.OpenVPNLZO
+}
+
 func wireGuardPortOf(st State) int {
 	if st.WireGuardPort >= 1 && st.WireGuardPort <= 65535 {
 		return st.WireGuardPort
@@ -215,6 +222,7 @@ type State struct {
 	OpenVPNPort        int           `json:"openvpn_port,omitempty"`
 	L2TPPort           int           `json:"l2tp_port,omitempty"`
 	WireGuardPort      int           `json:"wireguard_port,omitempty"`
+	OpenVPNLZO         *bool         `json:"openvpn_lzo,omitempty"`
 	DNS                []string      `json:"dns"`
 	L2TPPSK            string        `json:"l2tp_psk"`
 	WGServerPrivateKey string        `json:"wg_server_private_key"`
@@ -509,10 +517,12 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ovpnPort := openVPNPortOf(a.State)
 	l2tpPort := l2tpPortOf(a.State)
 	wgPort := wireGuardPortOf(a.State)
+	ovpnLZO := openVPNLZOOf(a.State)
 	a.mu.Unlock()
-	result := map[string]interface{}{
+	status := map[string]interface{}{
 		"public_host":          publicHost,
 		"openvpn_port":         ovpnPort,
+		"openvpn_lzo":          ovpnLZO,
 		"l2tp_port":            l2tpPort,
 		"wireguard_port":       wgPort,
 		"dns":                  dns,
@@ -522,7 +532,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"user_count":           userCount,
 		"services":             a.serviceViews(),
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, status)
 }
 
 // serviceViews reports systemd health for the three VPN protocols.
@@ -584,6 +594,23 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 端口更新为 %d", serviceLabel(name), req.Port), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "port": req.Port})
+		return
+	}
+	if req.Action == "lzo" {
+		if req.Enabled == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 enabled"})
+			return
+		}
+		if name != "openvpn" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "只有 OpenVPN 支持 LZO 压缩开关"})
+			return
+		}
+		if err := a.setOpenVPNLZO(*req.Enabled); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		a.appendEventC("info", "service", fmt.Sprintf("OpenVPN LZO 压缩%s", map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("enabled=%t remote=%s", *req.Enabled, clientIP(r)))
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
 		return
 	}
 	if req.Action == "autostart" {
@@ -1459,6 +1486,33 @@ func (a *App) applyUserFilesLocked() error {
 		return err
 	}
 	return syncWireGuard()
+}
+
+func (a *App) setOpenVPNLZO(enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if openVPNLZOOf(a.State) == enabled {
+		return nil
+	}
+	old := a.State.OpenVPNLZO
+	v := enabled
+	a.State.OpenVPNLZO = &v
+	if err := a.saveLocked(); err != nil {
+		a.State.OpenVPNLZO = old
+		return err
+	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
+	if err := writeOpenVPNServerConfig(a.State); err != nil {
+		a.State.OpenVPNLZO = old
+		_ = a.saveLocked()
+		return err
+	}
+	if isActive("router-vpn-openvpn.service") {
+		return restartUnit("router-vpn-openvpn.service")
+	}
+	return nil
 }
 
 func (a *App) setServiceAutostart(name string, enabled bool) error {
