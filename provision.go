@@ -318,7 +318,7 @@ conn %%default
     dpddelay=300s
     dpdtimeout=120s
     fragmentation=yes
-    forceencaps=yes
+    forceencaps=no
 
 conn routervpn-l2tp
     auto=add
