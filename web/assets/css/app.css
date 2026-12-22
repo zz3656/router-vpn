@@ -797,3 +797,21 @@
   .billing-users-table td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: 0 0 auto; }
   .billing-users-table .row-actions { justify-content: flex-end; }
 }
+
+
+@media (max-width: 760px) {
+  table.rules-table, .rules-table tbody, .rules-table tr, .rules-table td { display: block; width: 100%; }
+  .rules-table thead { display: none; }
+  .rules-table tr { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; background: var(--card); }
+  .rules-table td { border: 0; padding: 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; }
+  .rules-table td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: 0 0 auto; }
+  .rules-table td:first-child { display: block; text-align: left; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 8px; }
+  .rules-table td:first-child::before { content: none; }
+  .rules-table .row-actions { justify-content: flex-end; }
+}
+
+
+@media (max-width: 760px) {
+  .section-head { flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; }
+  .section-head h2 { white-space: nowrap; }
+}

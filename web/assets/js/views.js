@@ -192,13 +192,13 @@
         const price = r.price_per_gb_cents > 0 ? `${fmtMoney(r.price_per_gb_cents)}/GiB` : '<span class="muted">不扣费</span>';
         const users = countFor(r.id);
         return `<tr>
-          <td><strong>${esc(r.name)}</strong>${r.description ? `<div class="subtle">${esc(r.description)}</div>` : ''}</td>
-          <td>${billingCycleText(r.cycle_mode, r.cycle_days)}</td>
-          <td>${quota}</td>
-          <td class="subtle">${bw}</td>
-          <td>${price}</td>
-          <td>${users} 人${users > 0 ? `<div class="subtle">${esc(namesFor(r.id))}</div>` : ''}</td>
-          <td><div class="row-actions"><button type="button" data-edit-rule="${esc(r.id)}">编辑</button><button type="button" class="danger" data-delete-rule="${esc(r.id)}">删除</button></div></td>
+          <td data-label="规则名称"><strong>${esc(r.name)}</strong>${r.description ? `<div class="subtle">${esc(r.description)}</div>` : ''}</td>
+          <td data-label="套餐类型 / 周期">${billingCycleText(r.cycle_mode, r.cycle_days)}</td>
+          <td data-label="流量配额">${quota}</td>
+          <td data-label="带宽限制" class="subtle">${bw}</td>
+          <td data-label="流量单价">${price}</td>
+          <td data-label="套用用户">${users} 人${users > 0 ? `<div class="subtle">${esc(namesFor(r.id))}</div>` : ''}</td>
+          <td data-label="操作"><div class="row-actions"><button type="button" data-edit-rule="${esc(r.id)}">编辑</button><button type="button" class="danger" data-delete-rule="${esc(r.id)}">删除</button></div></td>
         </tr>`;
       }).join('');
       const assignedUsers = S.users.filter((u) => u.billing_rule_id).length;
