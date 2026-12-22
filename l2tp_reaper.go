@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -45,6 +46,28 @@ func xfrmPeerSet(out string) (map[string]bool, bool) {
 		return nil, false
 	}
 	return peers, true
+}
+
+// ikePeerSet extracts remote peer addresses that currently have an ESTABLISHED
+// IKE_SA from `ipsec statusall` output. A live IKE_SA means the peer is still
+// reachable, so its ppp session must not be treated as orphaned merely because
+// a CHILD_SA is temporarily absent.
+func ikePeerSet(out string) map[string]bool {
+	peers := make(map[string]bool)
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, " ESTABLISHED ") || !strings.Contains(line, "...") {
+			continue
+		}
+		rest := line[strings.LastIndex(line, "...")+3:]
+		if i := strings.IndexByte(rest, '['); i >= 0 {
+			rest = rest[:i]
+		}
+		rest = strings.TrimSpace(rest)
+		if ip := net.ParseIP(rest); ip != nil {
+			peers[rest] = true
+		}
+	}
+	return peers
 }
 
 // pickStaleL2TPInterfaces returns ppp interfaces whose mapped L2TP peer has no
@@ -159,6 +182,11 @@ func (a *App) runL2TPReaper() {
 		if !ok {
 			continue
 		}
+		if ikeOut, ikeErr := exec.Command("ipsec", "statusall").Output(); ikeErr == nil {
+			for peer := range ikePeerSet(string(ikeOut)) {
+				peers[peer] = true
+			}
+		}
 		stale := pickStaleL2TPInterfaces(remotes, peers)
 		staleSet := make(map[string]bool, len(stale))
 		for _, iface := range stale {
@@ -168,7 +196,7 @@ func (a *App) runL2TPReaper() {
 				continue
 			}
 			if killPPPInterface(iface) {
-				a.appendEvent("warn", fmt.Sprintf("清理失效 L2TP 会话：%s（对端 %s 无 IPsec SA）", iface, remotes[iface]))
+				a.appendEvent("warn", fmt.Sprintf("清理失效 L2TP 会话：%s（对端 %s 无 IPsec SA 且无 IKE SA）", iface, remotes[iface]))
 				delete(misses, iface)
 				delete(staleSet, iface)
 			}
