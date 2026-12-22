@@ -815,3 +815,10 @@
   .section-head { flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; }
   .section-head h2 { white-space: nowrap; }
 }
+
+
+/* Compact table actions */
+.row-actions button { min-height: 32px; padding: 0 11px; font-size: 12.5px; border-radius: 7px; }
+@media (max-width: 760px) {
+  .row-actions button { min-height: 38px; padding: 0 12px; }
+}
