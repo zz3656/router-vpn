@@ -19,19 +19,25 @@
 
 ## GitHub 在线安装 / 更新
 
-仓库为私有仓库，VPS 需要设置具有 repo 读取权限的 `GITHUB_TOKEN`（不要在命令行参数或仓库中明文保存）：
+仓库已公开，可直接在 VPS 上执行一条命令完成首次安装或升级：
 
 ```sh
-export GITHUB_TOKEN=ghp_xxx
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-  -H "Accept: application/vnd.github.raw+json" \
-  "https://api.github.com/repos/zz3656/router-vpn/contents/scripts/install-vps-online.sh?ref=main" \
-  | sudo -E bash -s -- --host VPS_IP
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
+  | sudo bash -s -- --host VPS_IP
 ```
 
-脚本会从 GitHub 获取最新 Release 的预编译 Linux amd64 二进制（资产名 `router-vpn-linux-amd64`）和 `main` 上的远程安装脚本，自动完成首次安装或升级（已有 `state.json` 时只替换二进制并重启面板）。首次安装可追加 `--panel-port 28473`。
+首次安装可追加 `--panel-port 28473`，例如：
 
-如果仓库改为公开，可以去掉 `GITHUB_TOKEN` 和 `Authorization` 请求头。发布新版本时需同时上传 Release 资产：
+```sh
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
+  | sudo bash -s -- --host VPS_IP --panel-port 28473
+```
+
+脚本会自动从 GitHub 获取最新 Release 的预编译 Linux amd64 二进制（资产名 `router-vpn-linux-amd64`）和 `main` 分支上的远程安装脚本，完成依赖安装、首次初始化或升级（已有 `state.json` 时只替换二进制并重启面板）。
+
+如果所在网络访问 GitHub API 受限或触发了未认证请求的频率限制，可以临时设置 `GITHUB_TOKEN` 环境变量提高限额，但不是必需。
+
+发布新版本时需上传同名 Release 资产：
 
 ```sh
 cp dist/router-vpn dist/router-vpn-linux-amd64

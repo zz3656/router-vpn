@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # RouterVPN GitHub 在线安装脚本（在 VPS 上以 root 运行）。
-# 示例（私有仓库需要设置具有 repo 读取权限的 GITHUB_TOKEN）：
-#   export GITHUB_TOKEN=...
-#   curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-#     -H "Accept: application/vnd.github.raw+json" \
-#     "https://api.github.com/repos/zz3656/router-vpn/contents/scripts/install-vps-online.sh?ref=main" \
-#     | sudo -E bash -s -- --host VPS_IP
+# 示例：
+#   curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
+#     | sudo bash -s -- --host VPS_IP [--panel-port 28473]
+# 可选设置 GITHUB_TOKEN 提高 GitHub API 速率限制（公开仓库通常无需设置）。
 set -euo pipefail
 
 REPO="${ROUTER_VPN_REPO:-zz3656/router-vpn}"
@@ -24,7 +22,7 @@ usage() {
   --ref         默认 main（用于获取安装脚本）
   --asset       默认 router-vpn-linux-amd64（GitHub Release 资产名）
 
-需要 GITHUB_TOKEN 环境变量（私有仓库需 repo 读取权限；仓库公开后可省略）。
+可选环境变量 GITHUB_TOKEN（公开仓库通常无需设置，仅用于提高 GitHub API 速率限制）。
 脚本会下载最新 GitHub Release 的预编译二进制，并拉取当前 ref 的远程安装脚本执行。
 EOF
 }
