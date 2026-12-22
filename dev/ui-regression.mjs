@@ -124,11 +124,17 @@ function mockSystem() {
 
 const system = mockSystem();
 const pages = ['overview', 'users', 'billing', 'services', 'connections', 'logs', 'settings'];
-const cases = pages.map((page) => ({ name: `desktop-light-${page}`, width: 1440, height: 1000, theme: 'light', page }));
-cases.push({ name: 'desktop-dark-overview', width: 1440, height: 1000, theme: 'dark', page: 'overview' });
-cases.push({ name: 'desktop-ultra-overview', width: 1440, height: 1000, theme: 'ultra', page: 'overview' });
-cases.push({ name: 'mobile-light-users', width: 390, height: 844, mobile: true, theme: 'light', page: 'users' });
-cases.push({ name: 'mobile-light-overview', width: 390, height: 844, mobile: true, theme: 'light', page: 'overview' });
+const themes = ['light', 'dark', 'ultra'];
+const cases = [];
+for (const theme of themes) {
+  for (const page of pages) cases.push({ name: `desktop-${theme}-${page}`, width: 1440, height: 1000, theme, page });
+}
+for (const page of pages) cases.push({ name: `mobile-light-${page}`, width: 390, height: 844, mobile: true, theme: 'light', page });
+for (const theme of themes) {
+  for (const drawer of ['user-detail', 'user-add']) {
+    cases.push({ name: `desktop-${theme}-${drawer}`, width: 1440, height: 1000, theme, page: 'users', drawer });
+  }
+}
 
 async function main() {
   fs.mkdirSync(baselineDir, { recursive: true });
@@ -178,6 +184,18 @@ async function main() {
         render();
         if (S.page === 'overview') syncDashboardUI();
         if (S.page === 'logs') syncEventRows();
+        const drawerCase = ${JSON.stringify(item.drawer || '')};
+        if (drawerCase === 'user-detail') {
+          document.querySelector('[data-open-user]').click();
+        } else if (drawerCase === 'user-add') {
+          openDrawer('add');
+          const nameInput = document.querySelector('#new-user-name');
+          const passInput = document.querySelector('#new-user-password');
+          const pskInput = document.querySelector('#new-user-l2tp-psk');
+          if (nameInput) nameInput.value = 'newuser01';
+          if (passInput) passInput.value = 'DemoPass1234';
+          if (pskInput) pskInput.value = 'DemoPSK-12345678';
+        }
         const style = document.createElement('style');
         style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}';
         document.head.appendChild(style);
