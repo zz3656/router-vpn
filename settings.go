@@ -162,12 +162,11 @@ func schedulePanelRestart() {
 	if os.Getenv("ROUTER_VPN_PREVIEW") == "1" || os.Geteuid() != 0 {
 		return
 	}
-	// Restart asynchronously in a transient systemd unit so this HTTP response
-	// is flushed before the panel process is replaced. If systemd-run is not
-	// available fall back to a non-blocking systemctl restart.
-	if err := exec.Command("systemd-run", "--quiet", "--collect", "--unit=router-vpn-panel-restart", "--on-active=1", "systemctl", "restart", "router-vpn.service").Run(); err != nil {
-		log.Printf("schedule panel restart via systemd-run failed: %v", err)
-		_ = exec.Command("systemctl", "--no-block", "restart", "router-vpn.service").Run()
+	// The HTTP response has already been written by the caller. Queue the
+	// restart without blocking so systemd can stop this process once the
+	// response is flushed; the panel comes back on the new port.
+	if err := exec.Command("systemctl", "--no-block", "restart", "router-vpn.service").Run(); err != nil {
+		log.Printf("schedule panel restart warning: %v", err)
 	}
 }
 

@@ -9,7 +9,7 @@
     }
 
     function historyAxisLabel(ts) {
-      if (S.history.range === '6h' || S.history.range === '24h') {
+      if (S.history.range === '6h' || S.history.range === '24h' || S.history.range === '7d') {
         const d = new Date(ts * 1000);
         return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       }
@@ -27,7 +27,7 @@
       const points = S.history.points || [];
       if (!points.length) {
         grid.innerHTML = S.history.loading
-          ? '<div class="empty history-empty"><strong>正在读取历史数据…</strong>最长保留 24 小时，每 2 秒或 1 分钟采样一次。</div>'
+          ? '<div class="empty history-empty"><strong>正在读取历史数据…</strong>最长保留 7 天，每 2 秒或 1 分钟采样一次，分钟数据持久化到磁盘。</div>'
           : '<div class="empty history-empty"><strong>暂无历史数据</strong>面板刚启动时还没有积累到所选区间的采样点；可以稍后再打开，或切换到更短的时间范围。</div>';
         return;
       }

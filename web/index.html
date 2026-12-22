@@ -207,7 +207,7 @@
       <div class="history-head">
         <div class="history-title-wrap">
           <h2 id="history-title">历史趋势</h2>
-          <p>最长保留 24 小时；面板进程重启后重新开始记录。</p>
+          <p>最长保留 7 天；历史分钟数据落盘，面板进程重启后仍会保留。</p>
         </div>
         <div class="history-ranges" role="group" aria-label="时间范围">
           <button type="button" data-history-range="5m" aria-pressed="false">5 分钟</button>
@@ -215,6 +215,7 @@
           <button type="button" data-history-range="1h" aria-pressed="false">1 小时</button>
           <button type="button" data-history-range="6h" aria-pressed="false">6 小时</button>
           <button type="button" data-history-range="24h" aria-pressed="false">24 小时</button>
+          <button type="button" data-history-range="7d" aria-pressed="false">7 天</button>
         </div>
         <button type="button" id="history-close" aria-label="关闭历史趋势">关闭</button>
       </div>
