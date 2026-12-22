@@ -55,6 +55,17 @@
 - 抽屉：用户详情三个标签（接入与权限 / 计费与配额 / 凭据与配置）；顶部显示在线状态与隧道摘要；凭据默认遮罩、按需显示/复制。
 - 常用组件类：`summary-strip`、`filter-chips`、`badge`、`panel`、`table-wrap`、`drawer-tabs`、`drawer-save-bar`、`drawer-user-summary`、`user-session-list`、`service-config-block`、`notice`、`empty`、`form-error`。
 
+## 6.1 前端组件辅助模块
+
+`web/assets/js/components.js` 提供无构建依赖的 HTML 渲染辅助函数，供各页面复用：
+
+- `uiSummaryStrip(items, className, ariaLabel)`：顶部统计摘要条（概览、计费、日志、连接等）
+- `uiFilterChips(items, active, dataAttr, ariaLabel)`：带计数与 `aria-pressed` 的筛选 chips（用户、连接、日志）
+- `uiStatusBadge(text, cls, title)`：语义状态徽标
+- `uiEmptyState(title, body)`：统一空状态
+
+按钮、输入框、表格、抽屉等复杂组件仍通过 `app.css` 中的语义类名实现，相关约定见第 4、6 节。
+
 ## 7. 视觉回归
 
 仓库提供无额外依赖的 Chrome CDP 截图回归脚本：
@@ -76,7 +87,17 @@ UI_BASE_URL=http://127.0.0.1:8080/ node dev/ui-regression.mjs
 - 截图变化时输出到 `dev/ui-actual/` 并返回非零退出码；确认为有意改动后更新基线。
 - 除截图对比外，发布前仍需人工抽查：移动端无横向溢出、三主题对比度、表单 label/aria、抽屉键盘操作。
 
-## 8. 当前未固化项
+### 7.1 真实后端 UI 冒烟
 
-- 按钮/表单仍以语义类名 + 少量全局样式为主，尚未抽成独立组件库。
+`dev/ui-live-smoke.mjs` 连接真实面板：通过 API 登录后，在桌面 1440px 与移动 390px 下逐页检查标题、关键元素、JS 错误和横向溢出。
+
+```bash
+UI_BASE_URL=http://127.0.0.1:8080/ UI_ADMIN_USER=admin UI_ADMIN_PASSWORD=... node dev/ui-live-smoke.mjs
+```
+
+凭据仅从环境变量读取，不写入任何文件。
+
+## 8. 当前限制
+
+- 按钮、输入框、表格、抽屉等复杂组件仍以 `app.css` 语义类名维护；`components.js` 目前覆盖摘要条、筛选 chips、状态徽标与空状态等基础渲染组件。
 - 视觉回归基线为字节级 PNG 对比，对 Chrome 版本与字体环境敏感；跨机器对比时应重新生成基线。
