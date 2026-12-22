@@ -454,6 +454,8 @@
     .event:last-child { border-bottom: 0; }
     .event-time { color: var(--muted); font-size: 12px; white-space: nowrap; }
     .event-message { font-size: 13px; overflow-wrap: anywhere; }
+    .event-category { display: inline-block; margin-right: 7px; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: 10px; line-height: 1.5; vertical-align: 1px; }
+    .event-details { margin-top: 4px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
     .event-list-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow-panel); }
     .notice {
       border: 1px solid var(--line);
@@ -878,7 +880,7 @@
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
-      sessionFilter: 'all', eventFilter: 'all', eventQuery: '',
+      sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
       drawer: null, confirmResolve: null
     };
     const pageMeta = {
@@ -1039,7 +1041,7 @@
     async function loadData(quiet = false) {
       try {
         const [status, users, sessions, events, system, problems, usage, rules] = await Promise.all([
-          api('/api/status'), api('/api/users'), api('/api/sessions'), api('/api/events?limit=120'),
+          api('/api/status'), api('/api/users'), api('/api/sessions'), api('/api/events?limit=500'),
           api('/api/system').catch(() => null), api('/api/problems').catch(() => null),
           api('/api/usage').catch(() => null), api('/api/billing/rules').catch(() => null)
         ]);
@@ -1356,13 +1358,19 @@
         }).join('')}</tbody></table></div>`;
     }
 
+    const EVENT_CATEGORY_LABELS = { all: '全部分类', system: '系统', auth: '认证', client: '客户端', user: '用户', service: '服务', billing: '计费', settings: '设置' };
+
     function eventList(events, limit = 8, emptyTitle = '暂无事件', emptyBody = '客户端上下线、登录、配置变更和服务操作会记录在这里。') {
       if (!events.length) return `<div class="empty"><strong>${esc(emptyTitle)}</strong>${esc(emptyBody)}</div>`;
-      return `<ul class="events event-list-panel">${events.slice(0, limit).map((e) => `<li class="event">
+      return `<ul class="events event-list-panel">${events.slice(0, limit).map((e) => {
+        const category = e.category || 'system';
+        const label = EVENT_CATEGORY_LABELS[category] || category;
+        const details = e.details ? `<div class="event-details">${esc(e.details)}</div>` : '';
+        return `<li class="event">
         <span class="event-time">${esc(fmtTime(e.time))}</span>
         <span class="dot ${esc(e.level)}"></span>
-        <span class="event-message">${esc(e.message)}</span>
-      </li>`).join('')}</ul>`;
+        <span class="event-message"><span class="event-category">${esc(label)}</span>${esc(e.message)}${details}</span>
+      </li>`; }).join('')}</ul>`;
     }
 
     function fmtRate(bytesPerSecond) {
@@ -2300,7 +2308,10 @@
       const query = S.eventQuery.trim().toLowerCase();
       return S.events.filter((e) => {
         if (S.eventFilter !== 'all' && e.level !== S.eventFilter) return false;
-        if (query && !e.message.toLowerCase().includes(query)) return false;
+        const category = e.category || 'system';
+        if (S.eventCategory !== 'all' && category !== S.eventCategory) return false;
+        const haystack = `${e.message || ''} ${e.details || ''} ${EVENT_CATEGORY_LABELS[category] || category}`.toLowerCase();
+        if (query && !haystack.includes(query)) return false;
         return true;
       });
     }
@@ -2308,20 +2319,23 @@
     function renderLogs() {
       const options = [['all', '全部级别'], ['info', '信息'], ['warn', '警告'], ['error', '错误']]
         .map(([value, label]) => `<option value="${value}" ${S.eventFilter === value ? 'selected' : ''}>${label}</option>`).join('');
+      const categoryOptions = Object.entries(EVENT_CATEGORY_LABELS)
+        .map(([value, label]) => `<option value="${value}" ${S.eventCategory === value ? 'selected' : ''}>${label}</option>`).join('');
       return `<div class="toolbar">
           <select id="event-filter" aria-label="筛选事件级别">${options}</select>
-          <div class="search"><input id="event-search" type="search" placeholder="搜索事件内容" value="${esc(S.eventQuery)}" aria-label="搜索事件"></div>
+          <select id="event-category" aria-label="筛选事件分类">${categoryOptions}</select>
+          <div class="search"><input id="event-search" type="search" placeholder="搜索事件内容或详情" value="${esc(S.eventQuery)}" aria-label="搜索事件"></div>
           <span class="count" id="event-count"></span>
         </div>
         <div id="event-log"></div>
-        <div class="subtle" style="margin-top:12px">事件持久化在服务端 events.json，保留最近 200 条；客户端上下线会实时记入这里。</div>`;
+        <div class="subtle" style="margin-top:12px">事件持久化在服务端 events.json，保留最近 1000 条；包含级别、分类、时间和服务端结构化详情（客户端、隧道 IP、接口、来源地址、流量计数等）。</div>`;
     }
 
     function syncEventRows() {
       const target = $('#event-log');
       if (!target) return;
       const events = filteredEvents();
-      target.innerHTML = eventList(events, 200, '没有匹配的事件', '调整级别或搜索条件。');
+      target.innerHTML = eventList(events, 1000, '没有匹配的事件', '调整级别、分类或搜索条件。');
       const count = $('#event-count');
       if (count) count.textContent = `${events.length} / ${S.events.length} 条事件`;
     }
@@ -3097,6 +3111,10 @@
         }
         if (ev.target.id === 'event-filter') {
           S.eventFilter = ev.target.value;
+          syncEventRows();
+        }
+        if (ev.target.id === 'event-category') {
+          S.eventCategory = ev.target.value;
           syncEventRows();
         }
         if (ev.target.id === 'traffic-iface') {

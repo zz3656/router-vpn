@@ -14,7 +14,7 @@ func TestEventLogPersistsAndTrims(t *testing.T) {
 
 	app := &App{}
 	for i := 0; i < maxEventLog+5; i++ {
-		app.appendEventLocked("info", fmt.Sprintf("msg-%d", i))
+		app.appendEventLockedC("info", "auth", fmt.Sprintf("msg-%d", i), "remote=192.0.2.10")
 	}
 	info, err := os.Stat(eventsPath)
 	if err != nil {
@@ -32,6 +32,9 @@ func TestEventLogPersistsAndTrims(t *testing.T) {
 	}
 	if loaded[0].Time == "" || loaded[0].Level != "info" {
 		t.Errorf("persisted event missing fields: %+v", loaded[0])
+	}
+	if loaded[0].Category != "auth" || loaded[0].Details != "remote=192.0.2.10" {
+		t.Errorf("persisted event missing category/details: %+v", loaded[0])
 	}
 }
 

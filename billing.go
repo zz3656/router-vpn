@@ -735,6 +735,6 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 	if reEnabled {
 		msg += "，用户已重新启用"
 	}
-	a.appendEventLocked("info", msg)
+	a.appendEventLockedC("info", "billing", msg, fmt.Sprintf("user=%s amount_cents=%d balance_cents=%d", username, amountCents, u.BalanceCents))
 	return *u, nil
 }
