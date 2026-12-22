@@ -273,7 +273,7 @@ func TestL2TPConfigTexts(t *testing.T) {
 		}
 	}
 	ipsec := l2tpIPSecConfigText(st)
-	for _, want := range []string{"uniqueids=yes", "left=vpn.example.com", "leftprotoport=17/1701", "dpdaction=clear"} {
+	for _, want := range []string{"uniqueids=yes", "left=vpn.example.com", "leftprotoport=17/1701", "dpdaction=none"} {
 		if !strings.Contains(ipsec, want) {
 			t.Errorf("ipsec config missing %q", want)
 		}
