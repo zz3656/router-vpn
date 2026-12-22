@@ -842,3 +842,8 @@
 /* Token aliases used by newer components */
 :root, :root[data-theme="dark"], :root[data-theme="ultra"] { --card: var(--surface); --text: var(--ink); }
 .drawer-form-actions .form-error:empty { display: none; }
+
+
+/* Make add-user sticky footer flush with drawer bottom */
+.drawer-body:has(.drawer-form-actions) { padding-bottom: 0; }
+.drawer-form-actions { padding-bottom: 18px; }
