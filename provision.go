@@ -313,9 +313,13 @@ conn %%default
     right=%%any
     rightprotoport=17/%%any
     rekey=no
+    # strongSwan counts dpdtimeout from the last inbound IKE packet, so
+    # dpdtimeout must be larger than dpddelay. Using 300s/120s made the first
+    # DPD check at 300s expire immediately and clear every iKuai L2TP SA
+    # after ~5 minutes. Give the peer a real response window instead.
     dpdaction=clear
-    dpddelay=300s
-    dpdtimeout=120s
+    dpddelay=60s
+    dpdtimeout=180s
     fragmentation=yes
     forceencaps=no
 
