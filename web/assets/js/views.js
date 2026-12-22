@@ -221,6 +221,26 @@
           <tbody>${rows}</tbody>
         </table></div>` : `<div class="panel"><div class="empty"><strong>还没有计费规则</strong>点击“新建计费规则”设置周期、流量配额、带宽限制和流量单价，然后在添加用户时选择套用。</div></div>`}
         <div class="subtle" style="margin-top:12px">规则只定义周期/配额/带宽/单价，不包含余额；余额仍在“用户 → 计费”里手工充值。删除规则前需要先把使用它的用户改派为其它规则或取消套用。</div>
+      </section>
+      <section class="section">
+        <div class="section-head"><h2>用户计费概览</h2><span class="subtle">查看每个用户当前套用的规则、本期流量与余额</span></div>
+        ${S.users.length ? `<div class="panel table-wrap"><table class="billing-users-table">
+          <thead><tr><th>用户</th><th>套用规则</th><th>本期流量</th><th>预付费余额</th><th>操作</th></tr></thead>
+          <tbody>${S.users.map((u) => {
+            const uu = S.usage[u.username] || {};
+            const quota = Number((uu.quota_bytes != null ? uu.quota_bytes : u.quota_bytes) || 0);
+            const total = Number(uu.total_bytes || 0);
+            const rule = u.billing_rule_id ? billingRuleById(u.billing_rule_id) : null;
+            const balance = Number((uu.balance_cents != null ? uu.balance_cents : u.balance_cents) || 0);
+            return `<tr>
+              <td data-label="用户"><strong>${esc(u.username)}</strong>${u.note ? `<div class="subtle">${esc(u.note)}</div>` : ''}</td>
+              <td data-label="套用规则">${rule ? esc(rule.name) : '<span class="muted">自定义 / 不套用规则</span>'}</td>
+              <td data-label="本期流量">${quota > 0 ? `${fmtBytes(total)} / ${fmtBytes(quota)}` : `${fmtBytes(total)} · 不限量`}</td>
+              <td data-label="预付费余额">${fmtMoney(balance)}</td>
+              <td data-label="操作"><button type="button" data-open-billing="${esc(u.username)}">查看计费</button></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>` : '<div class="panel"><div class="empty"><strong>还没有用户</strong>创建用户后可在这里查看每个用户的计费概况。</div></div>'}
       </section>`;
     }
 
@@ -478,7 +498,14 @@
       const levelChips = levels.map(([value, label]) => `<button type="button" class="filter-chip" data-event-level="${value}" aria-pressed="${S.eventFilter === value ? 'true' : 'false'}">${label} <span>${counts[value]}</span></button>`).join('');
       const categoryOptions = Object.entries(EVENT_CATEGORY_LABELS)
         .map(([value, label]) => `<option value="${value}" ${S.eventCategory === value ? 'selected' : ''}>${label}</option>`).join('');
-      return `<div class="filter-chips" role="group" aria-label="按事件级别筛选">${levelChips}</div>
+      const latestEvent = (S.events || [])[0];
+      const logSummary = `<section class="summary-strip log-summary" aria-label="日志概览">
+          <div class="summary-item"><div class="label">事件总数</div><div class="value">${counts.all} 条</div></div>
+          <div class="summary-item"><div class="label">警告</div><div class="value">${counts.warn} 条</div></div>
+          <div class="summary-item"><div class="label">错误</div><div class="value">${counts.error} 条</div></div>
+          <div class="summary-item"><div class="label">最近事件</div><div class="value">${latestEvent ? esc(fmtTime(latestEvent.time)) : '—'}</div></div>
+        </section>`;
+      return `${logSummary}<div class="filter-chips" role="group" aria-label="按事件级别筛选">${levelChips}</div>
         <div class="toolbar">
           <select id="event-category" aria-label="筛选事件分类">${categoryOptions}</select>
           <div class="search"><input id="event-search" type="search" placeholder="搜索事件内容或详情" value="${esc(S.eventQuery)}" aria-label="搜索事件"></div>

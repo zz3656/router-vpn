@@ -781,3 +781,19 @@
   .users-table .user-note-line { max-width: none; }
   .users-table .row-actions { justify-content: flex-end; }
 }
+
+
+/* UI review round 3 */
+.user-session-list { display: flex; flex-direction: column; gap: 8px; }
+.user-session-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.user-session-item .subtle { margin: 0; }
+.log-summary { margin-bottom: 14px; }
+.billing-users-table td:first-child .subtle { margin-top: 2px; }
+@media (max-width: 760px) {
+  table.billing-users-table, .billing-users-table tbody, .billing-users-table tr, .billing-users-table td { display: block; width: 100%; }
+  .billing-users-table thead { display: none; }
+  .billing-users-table tr { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; background: var(--card); }
+  .billing-users-table td { border: 0; padding: 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; }
+  .billing-users-table td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: 0 0 auto; }
+  .billing-users-table .row-actions { justify-content: flex-end; }
+}
