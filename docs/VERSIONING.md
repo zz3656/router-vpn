@@ -50,6 +50,14 @@ Release 说明只写入实际有内容的分类，没有变更的分类不会出
 - `GET /api/version`（无需登录）
 - `GET /api/status` 的 `version` 字段
 
+## 面板内更新
+
+- 面板每天本地时间 `00:00` 自动请求 GitHub `releases/latest`，并将结果缓存到 `/var/lib/router-vpn/update.json`；若 00:00 时面板未运行，启动后会补检一次
+- “设置 → 版本更新”显示当前版本、最新版本、上次/下次检查时间与 GitHub Release 原始更新说明
+- 点击“立即更新”后，面板下载最新 Release 的 `router-vpn-linux-amd64`，校验 ELF 文件头与 GitHub 提供的 sha256 摘要，备份旧二进制并原子替换
+- 替换完成后只重启 `router-vpn.service`（面板），不重启 OpenVPN/L2TP/WireGuard，不影响在线 VPN 会话
+- 检查频率固定为每 24 小时一次；面板不主动提交任何数据到 GitHub
+
 ## 本地构建
 
 本地直接构建时默认使用 `version.go` 中的版本，也可覆盖：
