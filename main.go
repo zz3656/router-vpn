@@ -560,6 +560,20 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "port": req.Port})
 		return
 	}
+	if req.Action == "autostart" {
+		if req.Enabled == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 enabled"})
+			return
+		}
+		if err := a.setServiceAutostart(name, *req.Enabled); err != nil {
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 开机启动设置失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, clientIP(r)))
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 开机启动%s", serviceLabel(name), map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, clientIP(r)))
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
+		return
+	}
 	if req.Action == "" {
 		if req.Enabled == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 action 或 enabled"})
@@ -1338,6 +1352,30 @@ func (a *App) applyUserFilesLocked() error {
 	return syncWireGuard()
 }
 
+func (a *App) setServiceAutostart(name string, enabled bool) error {
+	var units []string
+	switch name {
+	case "openvpn":
+		units = []string{"router-vpn-openvpn.service"}
+	case "l2tp":
+		units = []string{"strongswan-starter.service", "xl2tpd.service"}
+	case "wireguard":
+		units = []string{"wg-quick@wg0.service"}
+	default:
+		return fmt.Errorf("unknown service %q", name)
+	}
+	action := "disable"
+	if enabled {
+		action = "enable"
+	}
+	for _, unit := range units {
+		if err := runSystemctl(action, unit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *App) setService(name string, enabled bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1442,15 +1480,11 @@ func isActive(unit string) bool {
 }
 
 func restartUnit(unit string) error {
-	if err := runSystemctl("enable", unit); err != nil {
-		return err
-	}
 	_ = exec.Command("systemctl", "reset-failed", unit).Run()
 	return runSystemctl("restart", unit)
 }
 
 func stopUnit(unit string) error {
-	_ = runSystemctl("disable", unit)
 	return runSystemctl("stop", unit)
 }
 

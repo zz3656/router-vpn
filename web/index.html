@@ -399,6 +399,8 @@
     .service-port-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; padding: 0 18px 16px; }
     .service-port-form .field { flex: 1 1 240px; margin: 0; }
     .service-port-form .form-error { flex: 1 1 100%; margin: 0; }
+    .service-save-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 4px 18px 18px; }
+    .service-save-bar .form-error { margin: 0; }
     .service-name { font-weight: 650; font-size: 15px; }
     .service-desc { color: var(--muted); font-size: 12px; margin-top: 3px; }
     .service-endpoint { color: var(--ink); overflow-wrap: anywhere; }
@@ -2315,37 +2317,67 @@
           return `<div class="panel">
             ${serviceRow({ key: k, ...svc }, false)}
             <div class="service-port-form">
-              <div class="field"><label for="service-port-${k}">${esc(def.name)} 监听端口</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}">随机端口</button></div><span class="subtle">${esc(portHints[k])}</span></div>
-              <button type="button" data-service-port-save="${k}">保存端口</button>
-              <p class="form-error" data-service-port-error="${k}" role="alert"></p>
+              <div class="field"><label for="service-port-${k}">${esc(def.name)} 监听端口</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div><span class="subtle">${esc(portHints[k])}</span></div>
+              <label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
             </div>
             <div class="notice" style="margin:0 18px 18px"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
         }).join('')}</div>
+        <div class="service-save-bar"><button type="button" class="primary" id="save-service-settings">保存服务设置</button><p class="form-error" id="service-settings-error" role="alert"></p></div>
       </section>`;
     }
 
-    async function saveServicePort(button) {
-      const name = button.dataset.servicePortSave;
-      const input = document.querySelector(`[data-service-port-input="${name}"]`);
-      const err = document.querySelector(`[data-service-port-error="${name}"]`);
-      const label = (serviceDefs[name] && serviceDefs[name].name) || name;
-      if (!input) return;
-      const port = Number(input.value.trim());
+    async function saveAllServiceSettings(button) {
+      const err = $('#service-settings-error');
       if (err) err.textContent = '';
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        if (err) err.textContent = '端口需为 1-65535 之间的整数';
+      const names = ['openvpn', 'l2tp', 'wireguard'];
+      const services = (S.status && S.status.services) || {};
+      const changes = [];
+      const seenPorts = new Set();
+      for (const name of names) {
+        const input = document.querySelector(`[data-service-port-input="${name}"]`);
+        const auto = document.querySelector(`[data-service-autostart="${name}"]`);
+        if (!input) continue;
+        const port = Number(input.value.trim());
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          if (err) err.textContent = '端口需为 1-65535 之间的整数';
+          return;
+        }
+        if (port === 8080 || port === 500 || port === 4500) {
+          if (err) err.textContent = `端口 ${port} 已被面板或 IPsec 固定端口占用`;
+          return;
+        }
+        if (seenPorts.has(port)) {
+          if (err) err.textContent = '不同服务不能使用相同端口';
+          return;
+        }
+        seenPorts.add(port);
+        const svc = services[name] || {};
+        const curPort = Number(svc.port || ({ openvpn: 1194, l2tp: 1701, wireguard: 51820 })[name]);
+        const curEnabled = !!svc.enabled;
+        const nextEnabled = auto ? !!auto.checked : curEnabled;
+        changes.push({ name, port, portChanged: port !== curPort, autoChanged: nextEnabled !== curEnabled, enabled: nextEnabled, active: !!svc.active });
+      }
+      const pending = changes.filter((c) => c.portChanged || c.autoChanged);
+      if (!pending.length) {
+        showToast('没有需要保存的更改', 'success');
         return;
       }
-      const active = S.status && S.status.services && S.status.services[name] && S.status.services[name].active;
-      if (active) {
-        const ok = await confirmDialog(`修改 ${label} 端口？`, `保存后会重写配置并重启 ${label}，现有客户端需要改到新端口后重连。`, '保存端口');
+      if (pending.some((c) => c.portChanged && c.active)) {
+        const ok = await confirmDialog('修改服务端口并保存？', '修改端口会重写配置并重启对应服务，现有客户端需要改到新端口后重连。', '保存服务设置');
         if (!ok) return;
       }
       button.disabled = true;
       try {
-        await api('/api/services/' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify({ action: 'port', port }) });
-        showToast(`${label} 端口已保存为 ${port}`, 'success');
+        for (const c of pending) {
+          if (c.portChanged) {
+            await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'port', port: c.port }) });
+          }
+          if (c.autoChanged) {
+            await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'autostart', enabled: c.enabled }) });
+          }
+        }
+        showToast('服务设置已保存', 'success');
         await loadData();
       } catch (e) {
         if (err) err.textContent = e.message;
@@ -2604,9 +2636,8 @@
       const body = $('#drawer-body');
       if (isAdd) {
         body.innerHTML = `<form class="stack" id="add-user-form">
-          <div class="field"><label for="new-user-name">用户名</label><div class="password-input-line"><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(generateRandomUsername())}" required><button type="button" id="new-user-random-name">随机生成</button></div></div>
-          <div class="field"><label for="new-user-note">备注</label><input id="new-user-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明"></div>
-          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random-password">随机生成</button></div></div>
+          <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(generateRandomUsername())}" required></div>
+          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random" title="同时随机生成用户名和密码">随机</button></div></div>
           <div class="field"><label>开通服务（至少选择一项）</label>
             <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
             <div class="subtle">未勾选的服务不会写入认证或对端配置，账号无法通过该协议连接；勾选后才会生成对应凭据和配置。</div>
@@ -2616,17 +2647,15 @@
             <div class="subtle" id="new-user-rule-summary">${esc(billingRuleSummary(null))}</div>
             ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
           </div>
+          <div class="field"><label for="new-user-note">备注</label><input id="new-user-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明"></div>
           <p class="form-error" id="drawer-error" role="alert"></p>
           <div class="dialog-actions" style="justify-content:flex-start"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
         </form>
         <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
-        const randomNameBtn = $('#new-user-random-name');
-        if (randomNameBtn) randomNameBtn.addEventListener('click', () => {
+        const randomBtn = $('#new-user-random');
+        if (randomBtn) randomBtn.addEventListener('click', () => {
           $('#new-user-name').value = generateRandomUsername();
-        });
-        const randomPwBtn = $('#new-user-random-password');
-        if (randomPwBtn) randomPwBtn.addEventListener('click', () => {
           $('#new-user-password').value = generateRandomPassword();
           $('#new-user-password').type = 'text';
         });
@@ -2737,7 +2766,7 @@
             <button type="button" data-copy="${esc(user.password)}">复制</button>
           </div></div>
           <form class="field-row" id="reset-password-form">
-            <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password">随机生成</button></div></div>
+            <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password" title="随机生成密码">随机</button></div></div>
             <button type="submit">保存密码</button>
           </form>
           <p class="form-error" id="drawer-error" role="alert"></p>
@@ -3282,8 +3311,7 @@
           }
           return;
         }
-        const svcPortBtn = ev.target.closest('[data-service-port-save]');
-        if (svcPortBtn) { saveServicePort(svcPortBtn); return; }
+        if (ev.target.closest('#save-service-settings')) { saveAllServiceSettings(ev.target.closest('#save-service-settings')); return; }
         const closeSessionBtn = ev.target.closest('[data-close-protocol]');
         if (closeSessionBtn) { closeSession(closeSessionBtn); return; }
         const copyBtn = ev.target.closest('[data-copy]');
