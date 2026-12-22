@@ -466,6 +466,18 @@
       return 'user' + String(Date.now()).slice(-6);
     }
 
+    function generateRandomPSK(length = 32) {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+      const rnd = (n) => {
+        const arr = new Uint32Array(1);
+        crypto.getRandomValues(arr);
+        return arr[0] % n;
+      };
+      let out = '';
+      while (out.length < length) out += chars[rnd(chars.length)];
+      return out;
+    }
+
     function generateRandomPort(service, currentPort) {
       const commonPorts = new Set([
         20, 21, 22, 23, 25, 53, 67, 68, 69, 80, 110, 123, 143, 389, 443, 465, 587, 636, 993, 995,
@@ -546,7 +558,7 @@
         <section class="section">
           <div class="section-head"><h2>访问信息与凭据</h2><span class="subtle">凭据只显示在当前页面</span></div>
           <div class="panel info-list">
-            <div class="info-row"><span class="info-label">L2TP/IPsec PSK</span><code>${esc(psk || '—')}</code><button type="button" data-copy="${esc(psk)}">复制</button></div>
+            <div class="info-row"><span class="info-label">L2TP/IPsec PSK</span><span class="subtle">每个用户独立；请在用户详情查看或复制该用户的 L2TP 预共享密钥（旧账号未设置时使用下方兼容密钥）</span><code>${esc(psk || '—')}</code><button type="button" data-copy="${esc(psk)}">复制兼容密钥</button></div>
             <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
             <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">客户端配置内已包含；路由器手动配置时可直接粘贴</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
             <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
@@ -566,7 +578,7 @@
             <details class="guide-item">
               <summary>爱快 L2TP/IPsec</summary>
               <div class="guide-body"><ol>
-                <li>服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>；预共享密钥取上方 PSK，账号密码使用用户详情中的凭据。</li>
+                <li>服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>；预共享密钥使用用户详情里该用户的 L2TP PSK（每个用户独立），账号密码使用用户详情中的凭据。</li>
                 <li>IKE 提议包含 MODP3072。服务端使用 IKEv1、PSK + CHAP/MSCHAPv2。</li>
                 <li>当前爱快客户端可能因 keepalive 周期性重拨；这是已知兼容性问题，服务端已提高 xl2tpd 重试上限。</li>
               </ol></div>
@@ -575,7 +587,7 @@
               <summary>RouterOS</summary>
               <div class="guide-body"><ol>
                 <li>OpenVPN：使用账号认证并导入 CA，不要配置 tls-crypt；按需添加路由 <code>10.8.0.0/24</code>。</li>
-                <li>L2TP/IPsec：服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>，使用上方 PSK 和用户账号；IPsec IKE 仍使用 UDP 500/4500。</li>
+                <li>L2TP/IPsec：服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>，在用户详情复制该用户的 L2TP PSK 和账号密码；IPsec IKE 仍使用 UDP 500/4500。</li>
                 <li>WireGuard：导入用户详情下载的配置，确认 Endpoint 端口为 <code>${wgPort}</code>、AllowedIPs 符合你的分流策略。</li>
               </ol></div>
             </details>
