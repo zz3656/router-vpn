@@ -28,9 +28,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		var req struct {
 			PublicHost    string   `json:"public_host"`
-			OpenVPNPort   int      `json:"openvpn_port"`
-			L2TPPort      int      `json:"l2tp_port"`
-			WireGuardPort int      `json:"wireguard_port"`
+			OpenVPNPort   *int     `json:"openvpn_port"`
+			L2TPPort      *int     `json:"l2tp_port"`
+			WireGuardPort *int     `json:"wireguard_port"`
 			DNS           []string `json:"dns"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
@@ -42,17 +42,17 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "公网地址需为 IPv4 或合法主机名，且不能包含端口"})
 			return
 		}
-		port := req.OpenVPNPort
-		if port == 0 {
-			port = defaultOpenVPNPort
+		port := openVPNPortOf(a.State)
+		if req.OpenVPNPort != nil {
+			port = *req.OpenVPNPort
 		}
-		l2tpPort := req.L2TPPort
-		if l2tpPort == 0 {
-			l2tpPort = defaultL2TPPort
+		l2tpPort := l2tpPortOf(a.State)
+		if req.L2TPPort != nil {
+			l2tpPort = *req.L2TPPort
 		}
-		wgPort := req.WireGuardPort
-		if wgPort == 0 {
-			wgPort = defaultWireGuardPort
+		wgPort := wireGuardPortOf(a.State)
+		if req.WireGuardPort != nil {
+			wgPort = *req.WireGuardPort
 		}
 		for name, p := range map[string]int{"OpenVPN": port, "L2TP": l2tpPort, "WireGuard": wgPort} {
 			if p < 1 || p > 65535 {
@@ -137,6 +137,97 @@ func normalizeDNS(input []string) ([]string, error) {
 type settingsError struct{ message string }
 
 func (e *settingsError) Error() string { return e.message }
+
+func (a *App) setServicePort(name string, port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("端口需为 1-65535 之间的整数")
+	}
+	if port == 8080 || port == 500 || port == 4500 {
+		return fmt.Errorf("端口 %d 已被面板或 IPsec 固定端口占用", port)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ovpnPort := openVPNPortOf(a.State)
+	l2tpPort := l2tpPortOf(a.State)
+	wgPort := wireGuardPortOf(a.State)
+	switch name {
+	case "openvpn":
+		if port == l2tpPort || port == wgPort {
+			return fmt.Errorf("OpenVPN 不能与 L2TP 或 WireGuard 使用相同端口")
+		}
+		if port == ovpnPort {
+			return nil
+		}
+	case "l2tp":
+		if port == ovpnPort || port == wgPort {
+			return fmt.Errorf("L2TP 不能与 OpenVPN 或 WireGuard 使用相同端口")
+		}
+		if port == l2tpPort {
+			return nil
+		}
+	case "wireguard":
+		if port == ovpnPort || port == l2tpPort {
+			return fmt.Errorf("WireGuard 不能与 OpenVPN 或 L2TP 使用相同端口")
+		}
+		if port == wgPort {
+			return nil
+		}
+	default:
+		return fmt.Errorf("未知服务")
+	}
+	oldState := a.State
+	switch name {
+	case "openvpn":
+		a.State.OpenVPNPort = port
+	case "l2tp":
+		a.State.L2TPPort = port
+	case "wireguard":
+		a.State.WireGuardPort = port
+	}
+	if err := a.saveLocked(); err != nil {
+		a.State = oldState
+		return err
+	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
+	switch name {
+	case "openvpn":
+		if err := writeOpenVPNServerConfig(a.State); err != nil {
+			return err
+		}
+	case "l2tp":
+		if err := writeL2TPConfigs(a.State); err != nil {
+			return err
+		}
+	case "wireguard":
+		if err := writeWireGuardConfig(a.State); err != nil {
+			return err
+		}
+	}
+	if err := writeNATScript(a.State); err != nil {
+		return err
+	}
+	_ = runSystemctl("restart", "router-vpn-nat.service")
+	switch name {
+	case "openvpn":
+		if isActive("router-vpn-openvpn.service") {
+			return restartUnit("router-vpn-openvpn.service")
+		}
+	case "l2tp":
+		if isActive("strongswan-starter.service") && isActive("xl2tpd.service") {
+			if err := restartUnit("strongswan-starter.service"); err != nil {
+				return err
+			}
+			return restartUnit("xl2tpd.service")
+		}
+	case "wireguard":
+		if isActive("wg-quick@wg0.service") {
+			return restartUnit("wg-quick@wg0.service")
+		}
+	}
+	return nil
+}
 
 func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort int) error {
 	a.mu.Lock()

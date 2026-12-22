@@ -542,9 +542,20 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action  string `json:"action"`
 		Enabled *bool  `json:"enabled"`
+		Port    int    `json:"port"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Action == "port" {
+		if err := a.setServicePort(name, req.Port); err != nil {
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 端口更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 端口更新为 %d", serviceLabel(name), req.Port), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "port": req.Port})
 		return
 	}
 	if req.Action == "" {
