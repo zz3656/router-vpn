@@ -263,14 +263,36 @@ verb 3
 `, publicHost, port, strings.TrimSpace(ca))
 }
 
+func l2tpIPSecSecretsText(st State) string {
+	var b strings.Builder
+	b.WriteString("# Managed by RouterVPN\n")
+	seen := make(map[string]bool)
+	for _, u := range st.Users {
+		if !u.Enabled || !u.allowsService("l2tp") {
+			continue
+		}
+		psk := userL2TPPSK(u, st)
+		if psk == "" || seen[psk] {
+			continue
+		}
+		seen[psk] = true
+		fmt.Fprintf(&b, ": PSK \"%s\"\n", psk)
+	}
+	if len(seen) == 0 && st.L2TPPSK != "" {
+		fmt.Fprintf(&b, ": PSK \"%s\"\n", st.L2TPPSK)
+	}
+	return b.String()
+}
+
 func writeL2TPConfigs(st State) error {
 	if err := os.WriteFile(ipsecConf, []byte(l2tpIPSecConfigText(st)), 0644); err != nil {
 		return err
 	}
-	secrets := fmt.Sprintf("# Managed by RouterVPN\n: PSK \"%s\"\n", st.L2TPPSK)
+	secrets := l2tpIPSecSecretsText(st)
 	if err := os.WriteFile(ipsecSecrets, []byte(secrets), 0600); err != nil {
 		return err
 	}
+	_ = exec.Command("ipsec", "rereadsecrets").Run()
 	l2tpAuth := fmt.Sprintf("* * %s\n", st.L2TPPSK)
 	if err := os.WriteFile(l2tpSecrets, []byte(l2tpAuth), 0600); err != nil {
 		return err

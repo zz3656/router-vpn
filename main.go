@@ -156,6 +156,7 @@ func sameStringSet(a, b []string) bool {
 type User struct {
 	Username       string `json:"username"`
 	Password       string `json:"password"`
+	L2TPPSK        string `json:"l2tp_psk,omitempty"`
 	Note           string `json:"note,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	WGPrivateKey   string `json:"wg_private_key"`
@@ -629,12 +630,18 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		users := make([]User, len(a.State.Users))
 		copy(users, a.State.Users)
+		for i := range users {
+			if users[i].L2TPPSK == "" {
+				users[i].L2TPPSK = a.State.L2TPPSK
+			}
+		}
 		a.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
 		var req struct {
 			Username        string   `json:"username"`
 			Password        string   `json:"password"`
+			L2TPPSK         string   `json:"l2tp_psk"`
 			Note            string   `json:"note"`
 			BillingRuleID   string   `json:"billing_rule_id"`
 			AllowedServices []string `json:"allowed_services"`
@@ -658,11 +665,20 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		l2tpPSK, err := normalizeL2TPPSK(req.L2TPPSK)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if requestedL2TP(req.AllowedServices) && l2tpPSK == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "勾选 L2TP 时必须填写预共享密钥"})
+			return
+		}
 		maxSessions := 1
 		if req.MaxSessions != nil {
 			maxSessions = *req.MaxSessions
 		}
-		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID, req.AllowedServices, maxSessions, note)
+		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID, req.AllowedServices, maxSessions, note, l2tpPSK)
 		if err != nil {
 			status := http.StatusConflict
 			if strings.Contains(err.Error(), "规则") || strings.Contains(err.Error(), "服务") || strings.Contains(err.Error(), "拨号") || strings.Contains(err.Error(), "需要") {
@@ -698,6 +714,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			var req struct {
 				Enabled         *bool     `json:"enabled"`
 				Password        *string   `json:"password"`
+				L2TPPSK         *string   `json:"l2tp_psk"`
 				Note            *string   `json:"note"`
 				QuotaBytes      *int64    `json:"quota_bytes"`
 				CycleMode       *string   `json:"cycle_mode"`
@@ -714,15 +731,23 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 				return
 			}
-			if req.Enabled == nil && req.Password == nil && req.Note == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
+			if req.Enabled == nil && req.Password == nil && req.L2TPPSK == nil && req.Note == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
 				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil &&
 				req.AllowedServices == nil && req.MaxSessions == nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password、备注、计费或服务权限字段"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少需要 enabled、password、L2TP PSK、备注、计费或服务权限字段"})
 				return
 			}
 			if req.Password != nil && !validPassword(*req.Password) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码需要 4-64 位，且不能包含空白或引号"})
 				return
+			}
+			if req.L2TPPSK != nil {
+				psk, err := normalizeL2TPPSK(*req.L2TPPSK)
+				if err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				req.L2TPPSK = &psk
 			}
 			if req.Note != nil {
 				note, err := normalizeUserNote(*req.Note)
@@ -733,7 +758,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				req.Note = &note
 			}
 			user, err := a.updateUser(name, userUpdate{
-				Enabled: req.Enabled, Password: req.Password, Note: req.Note,
+				Enabled: req.Enabled, Password: req.Password, L2TPPSK: req.L2TPPSK, Note: req.Note,
 				QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
 				UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
 				BillingRuleID: req.BillingRuleID, AllowedServices: req.AllowedServices, MaxSessions: req.MaxSessions,
@@ -851,7 +876,39 @@ func normalizeUserNote(raw string) (string, error) {
 	return note, nil
 }
 
-func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int, note string) (User, error) {
+func requestedL2TP(services []string) bool {
+	for _, s := range services {
+		if strings.EqualFold(strings.TrimSpace(s), "l2tp") {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeL2TPPSK(raw string) (string, error) {
+	psk := strings.TrimSpace(raw)
+	if psk == "" {
+		return "", nil
+	}
+	if len(psk) < 8 || len(psk) > 64 {
+		return "", errors.New("L2TP 预共享密钥需要 8-64 位")
+	}
+	for _, r := range psk {
+		if r < 33 || r > 126 || r == '"' || r == '\\' {
+			return "", errors.New("L2TP 预共享密钥不能包含空白、引号或反斜杠")
+		}
+	}
+	return psk, nil
+}
+
+func userL2TPPSK(u User, st State) string {
+	if psk := strings.TrimSpace(u.L2TPPSK); psk != "" {
+		return psk
+	}
+	return strings.TrimSpace(st.L2TPPSK)
+}
+
+func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int, note, l2tpPSK string) (User, error) {
 	services, err := validateAllowedServices(allowedServices)
 	if err != nil {
 		return User{}, err
@@ -889,6 +946,7 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 	user := User{
 		Username:        username,
 		Password:        password,
+		L2TPPSK:         l2tpPSK,
 		Note:            note,
 		Enabled:         true,
 		WGPrivateKey:    priv,
@@ -1012,6 +1070,7 @@ func (a *App) removeUser(username string) error {
 type userUpdate struct {
 	Enabled         *bool
 	Password        *string
+	L2TPPSK         *string
 	Note            *string
 	QuotaBytes      *int64
 	CycleMode       *string
@@ -1071,6 +1130,28 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 	}
 	revokedOpenVPN := oldOpenVPN && !u.allowsService("openvpn")
 	revokedL2TP := oldL2TP && !u.allowsService("l2tp")
+	pskChanged := false
+	if patch.L2TPPSK != nil {
+		if *patch.L2TPPSK == "" && u.allowsService("l2tp") {
+			a.State = snap
+			return User{}, errors.New("L2TP 用户需要预共享密钥")
+		}
+		if *patch.L2TPPSK != u.L2TPPSK {
+			u.L2TPPSK = *patch.L2TPPSK
+			changed = true
+			pskChanged = true
+		}
+	}
+	if !oldL2TP && u.allowsService("l2tp") && u.L2TPPSK == "" {
+		psk, err := wgGenPSK()
+		if err != nil {
+			a.State = snap
+			return User{}, err
+		}
+		u.L2TPPSK = psk
+		changed = true
+		pskChanged = true
+	}
 	if patch.Password != nil && *patch.Password != u.Password {
 		u.Password = *patch.Password
 		changed = true
@@ -1262,7 +1343,7 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		_ = a.saveLocked()
 		return User{}, err
 	}
-	if pwChanged || (patch.Enabled != nil && !*patch.Enabled) {
+	if pwChanged || pskChanged || (patch.Enabled != nil && !*patch.Enabled) {
 		if err := terminateOpenVPNSessionsForUser(username); err == nil {
 			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username))
 		}
@@ -1310,6 +1391,9 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 	}
 	if noteChanged {
 		a.appendEventLocked("info", "更新用户备注："+username)
+	}
+	if pskChanged {
+		a.appendEventLocked("info", "更新用户 L2TP 预共享密钥："+username)
 	}
 	return *u, nil
 }

@@ -10,7 +10,8 @@
       if (isAdd) {
         body.innerHTML = `<form class="stack" id="add-user-form">
           <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(generateRandomUsername())}" required></div>
-          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random" title="同时随机生成用户名和密码">随机</button></div></div>
+          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random" title="同时随机生成用户名、密码和 L2TP 预共享密钥">随机</button></div></div>
+          <div class="field"><label for="new-user-l2tp-psk">L2TP 预共享密钥</label><input id="new-user-l2tp-psk" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(generateRandomPSK())}"><div class="subtle">仅勾选 L2TP 服务时生效；不勾选 L2TP 时此值不会被使用。</div></div>
           <div class="field"><label>开通服务（至少选择一项）</label>
             <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
             <div class="subtle">未勾选的服务不会写入认证或对端配置，账号无法通过该协议连接；勾选后才会生成对应凭据和配置。</div>
@@ -31,6 +32,7 @@
           $('#new-user-name').value = generateRandomUsername();
           $('#new-user-password').value = generateRandomPassword();
           $('#new-user-password').type = 'text';
+          if ($('#new-user-l2tp-psk')) $('#new-user-l2tp-psk').value = generateRandomPSK();
         });
         const newRuleSelect = $('#new-user-rule');
         if (newRuleSelect) newRuleSelect.addEventListener('change', updateNewUserRuleSummary);
@@ -64,6 +66,7 @@
       const openAllowed = allowed.includes('openvpn');
       const l2tpAllowed = allowed.includes('l2tp');
       const wgAllowed = allowed.includes('wireguard');
+      const l2tpPSK = user.l2tp_psk || (S.status && S.status.l2tp_psk) || '';
       body.innerHTML = `<div class="drawer-section">
           <h3>用户备注</h3>
           <form id="note-form" class="field-row">
@@ -142,6 +145,15 @@
             <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password" title="随机生成密码">随机</button></div></div>
             <button type="submit">保存密码</button>
           </form>
+          <div class="field"><label>L2TP 预共享密钥</label><div class="password-line">
+            <code class="password-value" id="user-l2tp-psk" data-psk="${esc(l2tpPSK)}">••••••••</code>
+            <button type="button" id="toggle-l2tp-psk">显示</button>
+            <button type="button" data-copy="${esc(l2tpPSK)}">复制</button>
+          </div><div class="subtle">${l2tpAllowed ? '该用户独立的 L2TP/IPsec 预共享密钥。' : '未开通 L2TP，此密钥暂不生效。'}</div></div>
+          <form class="field-row" id="reset-l2tp-psk-form">
+            <div class="field"><label for="reset-l2tp-psk-input">设置新 L2TP PSK</label><div class="password-input-line"><input id="reset-l2tp-psk-input" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" required><button type="button" id="reset-random-l2tp-psk" title="随机生成 L2TP 预共享密钥">随机</button></div></div>
+            <button type="submit">保存 L2TP PSK</button>
+          </form>
           <p class="form-error" id="drawer-error" role="alert"></p>
         </div>
         <div class="drawer-section">
@@ -150,7 +162,7 @@
             <dt>L2TP / IPsec</dt><dd>${l2tpAllowed ? `<code>${esc(user.l2tp_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
             <dt>WireGuard</dt><dd>${wgAllowed ? `<code>${esc(user.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
             <dt>OpenVPN</dt><dd>${openAllowed ? `<code>${esc(user.username)}@${esc(S.status.public_host)}</code>` : '<span class="muted">未开通</span>'}</dd>
-            <dt>L2TP PSK</dt><dd><code>${esc(S.status.l2tp_psk || '—')}</code></dd>
+            <dt>L2TP PSK</dt><dd><code>${esc(l2tpPSK || '—')}</code></dd>
             <dt>OpenVPN CA</dt><dd><button type="button" class="link-btn" data-copy="${esc(S.status.openvpn_ca || '')}">一键复制 CA</button></dd>
           </dl>
         </div>
@@ -178,6 +190,12 @@
       if (resetRandomBtn) resetRandomBtn.addEventListener('click', () => {
         $('#reset-password-input').value = generateRandomPassword();
         $('#reset-password-input').type = 'text';
+      });
+      $('#toggle-l2tp-psk').addEventListener('click', toggleUserL2TPPSK);
+      $('#reset-l2tp-psk-form').addEventListener('submit', resetUserL2TPPSK);
+      const resetRandomPSKBtn = $('#reset-random-l2tp-psk');
+      if (resetRandomPSKBtn) resetRandomPSKBtn.addEventListener('click', () => {
+        $('#reset-l2tp-psk-input').value = generateRandomPSK();
       });
       if ($('#reset-wg-btn')) $('#reset-wg-btn').addEventListener('click', resetUserWG);
       const servicesForm = $('#user-services-form');
@@ -321,6 +339,7 @@
       ev.preventDefault();
       const username = $('#new-user-name').value.trim();
       const password = $('#new-user-password').value;
+      const l2tp_psk = $('#new-user-l2tp-psk') ? $('#new-user-l2tp-psk').value.trim() : '';
       const note = $('#new-user-note') ? $('#new-user-note').value.trim() : '';
       const billing_rule_id = $('#new-user-rule') ? $('#new-user-rule').value : '';
       const allowed_services = Array.from(document.querySelectorAll('.new-user-service:checked')).map((el) => el.value);
@@ -335,8 +354,12 @@
         drawerError('最大同时拨号数需要 0 到 100 之间的整数');
         return;
       }
+      if (allowed_services.includes('l2tp') && l2tp_psk.length < 8) {
+        drawerError('勾选 L2TP 时需要 8-64 位的预共享密钥');
+        return;
+      }
       try {
-        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, note, billing_rule_id, allowed_services, max_sessions }) });
+        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, l2tp_psk, note, billing_rule_id, allowed_services, max_sessions }) });
         closeDrawer();
         showToast(billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建', 'success');
         await loadData();
@@ -423,6 +446,35 @@
       const hidden = el.textContent === '••••••••' || el.textContent === '********';
       el.textContent = hidden ? el.dataset.password : '••••••••';
       $('#toggle-password').textContent = hidden ? '隐藏' : '显示';
+    }
+
+    function toggleUserL2TPPSK() {
+      const el = $('#user-l2tp-psk');
+      if (!el) return;
+      const hidden = el.textContent === '••••••••' || el.textContent === '********';
+      el.textContent = hidden ? (el.dataset.psk || '—') : '••••••••';
+      $('#toggle-l2tp-psk').textContent = hidden ? '隐藏' : '显示';
+    }
+
+    async function resetUserL2TPPSK(ev) {
+      ev.preventDefault();
+      if (!S.drawer || !S.drawer.username) return;
+      const username = S.drawer.username;
+      const psk = $('#reset-l2tp-psk-input').value.trim();
+      const err = $('#drawer-error');
+      if (err) err.textContent = '';
+      if (psk.length < 8 || psk.length > 64) {
+        if (err) err.textContent = 'L2TP 预共享密钥需要 8-64 位';
+        return;
+      }
+      try {
+        await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify({ l2tp_psk: psk }) });
+        showToast('L2TP 预共享密钥已更新', 'success');
+        await loadData();
+        if (S.drawer && S.drawer.username === username) renderDrawer();
+      } catch (e) {
+        if (err) err.textContent = e.message;
+      }
     }
 
     async function resetUserPassword(ev) {
