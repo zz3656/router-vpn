@@ -66,12 +66,19 @@ func wireGuardPortOf(st State) int {
 	return defaultWireGuardPort
 }
 
+func panelPortOf(st State) int {
+	if st.PanelPort >= 1 && st.PanelPort <= 65535 {
+		return st.PanelPort
+	}
+	return 8080
+}
+
 // statePath and panelListen default to the systemd deployment paths; the
 // environment overrides exist so a development instance can run as an
 // unprivileged user without touching /var/lib/router-vpn or port 8080.
 var (
 	statePath   = envOrDefault("ROUTER_VPN_STATE", dataDir+"/state.json")
-	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "0.0.0.0:8080")
+	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "")
 	eventsPath  = envOrDefault("ROUTER_VPN_EVENTS", filepath.Dir(statePath)+"/events.json")
 )
 
@@ -222,6 +229,7 @@ type State struct {
 	OpenVPNPort        int           `json:"openvpn_port,omitempty"`
 	L2TPPort           int           `json:"l2tp_port,omitempty"`
 	WireGuardPort      int           `json:"wireguard_port,omitempty"`
+	PanelPort          int           `json:"panel_port,omitempty"`
 	OpenVPNLZO         *bool         `json:"openvpn_lzo,omitempty"`
 	DNS                []string      `json:"dns"`
 	L2TPPSK            string        `json:"l2tp_psk"`
@@ -280,6 +288,10 @@ func serve() {
 	if err != nil {
 		log.Fatalf("load state: %v", err)
 	}
+	listenAddr := panelListen
+	if listenAddr == "" {
+		listenAddr = fmt.Sprintf("0.0.0.0:%d", panelPortOf(a.State))
+	}
 	a.appendEvent("info", "面板启动")
 	if os.Geteuid() == 0 {
 		// Rewriting managed daemon configs on every start keeps template fixes
@@ -330,7 +342,7 @@ func serve() {
 	})
 	mux.HandleFunc("/", a.handleIndex)
 	srv := &http.Server{
-		Addr:              panelListen,
+		Addr:              listenAddr,
 		Handler:           withAccessLog(withSecurityHeaders(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -340,7 +352,7 @@ func serve() {
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("RouterVPN panel listening on %s", panelListen)
+		log.Printf("RouterVPN panel listening on %s", listenAddr)
 		errCh <- srv.ListenAndServe()
 	}()
 	stop := make(chan os.Signal, 1)
@@ -518,6 +530,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	l2tpPort := l2tpPortOf(a.State)
 	wgPort := wireGuardPortOf(a.State)
 	ovpnLZO := openVPNLZOOf(a.State)
+	panelPort := panelPortOf(a.State)
 	a.mu.Unlock()
 	status := map[string]interface{}{
 		"public_host":          publicHost,
@@ -525,6 +538,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"openvpn_lzo":          ovpnLZO,
 		"l2tp_port":            l2tpPort,
 		"wireguard_port":       wgPort,
+		"panel_port":           panelPort,
 		"dns":                  dns,
 		"l2tp_psk":             psk,
 		"wg_server_public_key": wgPub,

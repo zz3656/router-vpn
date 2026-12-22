@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 )
 
@@ -18,6 +20,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"openvpn_port":         openVPNPortOf(a.State),
 			"l2tp_port":            l2tpPortOf(a.State),
 			"wireguard_port":       wireGuardPortOf(a.State),
+			"panel_port":           panelPortOf(a.State),
 			"dns":                  append([]string(nil), a.State.DNS...),
 			"l2tp_psk":             a.State.L2TPPSK,
 			"wg_server_public_key": a.State.WGServerPublicKey,
@@ -31,6 +34,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			OpenVPNPort   *int     `json:"openvpn_port"`
 			L2TPPort      *int     `json:"l2tp_port"`
 			WireGuardPort *int     `json:"wireguard_port"`
+			PanelPort     *int     `json:"panel_port"`
 			DNS           []string `json:"dns"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
@@ -54,12 +58,16 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if req.WireGuardPort != nil {
 			wgPort = *req.WireGuardPort
 		}
+		panelPort := panelPortOf(a.State)
+		if req.PanelPort != nil {
+			panelPort = *req.PanelPort
+		}
 		for name, p := range map[string]int{"OpenVPN": port, "L2TP": l2tpPort, "WireGuard": wgPort} {
 			if p < 1 || p > 65535 {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": name + " 端口需为 1-65535 之间的整数"})
 				return
 			}
-			if p == 8080 || p == 500 || p == 4500 {
+			if p == panelPort || p == 500 || p == 4500 {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("端口 %d 已被面板或 IPsec 固定端口占用", p)})
 				return
 			}
@@ -68,16 +76,28 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "OpenVPN、L2TP、WireGuard 不能使用相同端口"})
 			return
 		}
+		if panelPort < 1024 || panelPort > 65535 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板端口需为 1024-65535 之间的整数"})
+			return
+		}
+		if panelPort == 500 || panelPort == 4500 || panelPort == port || panelPort == l2tpPort || panelPort == wgPort {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板端口不能与 IPsec 固定端口或 VPN 服务端口相同"})
+			return
+		}
 		dns, err := normalizeDNS(req.DNS)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := a.saveSettings(host, dns, port, l2tpPort, wgPort); err != nil {
+		panelChanged, err := a.saveSettings(host, dns, port, l2tpPort, wgPort, panelPort)
+		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged})
+		if panelChanged {
+			schedulePanelRestart()
+		}
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
@@ -138,15 +158,31 @@ type settingsError struct{ message string }
 
 func (e *settingsError) Error() string { return e.message }
 
+func schedulePanelRestart() {
+	if os.Getenv("ROUTER_VPN_PREVIEW") == "1" || os.Geteuid() != 0 {
+		return
+	}
+	// Restart asynchronously in a transient systemd unit so this HTTP response
+	// is flushed before the panel process is replaced. If systemd-run is not
+	// available fall back to a non-blocking systemctl restart.
+	if err := exec.Command("systemd-run", "--quiet", "--collect", "--unit=router-vpn-panel-restart", "--on-active=1", "systemctl", "restart", "router-vpn.service").Run(); err != nil {
+		log.Printf("schedule panel restart via systemd-run failed: %v", err)
+		_ = exec.Command("systemctl", "--no-block", "restart", "router-vpn.service").Run()
+	}
+}
+
 func (a *App) setServicePort(name string, port int) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("端口需为 1-65535 之间的整数")
 	}
-	if port == 8080 || port == 500 || port == 4500 {
-		return fmt.Errorf("端口 %d 已被面板或 IPsec 固定端口占用", port)
+	if port == 500 || port == 4500 {
+		return fmt.Errorf("端口 %d 已被 IPsec 固定端口占用", port)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if port == panelPortOf(a.State) {
+		return fmt.Errorf("端口 %d 已被面板占用", port)
+	}
 	ovpnPort := openVPNPortOf(a.State)
 	l2tpPort := l2tpPortOf(a.State)
 	wgPort := wireGuardPortOf(a.State)
@@ -229,7 +265,7 @@ func (a *App) setServicePort(name string, port int) error {
 	return nil
 }
 
-func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort int) error {
+func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort, panelPort int) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	hostChanged := host != a.State.PublicHost
@@ -237,70 +273,74 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 	ovpnChanged := ovpnPort != openVPNPortOf(a.State)
 	l2tpChanged := l2tpPort != l2tpPortOf(a.State)
 	wgChanged := wgPort != wireGuardPortOf(a.State)
+	panelChanged := panelPort != panelPortOf(a.State)
 	portChanged := ovpnChanged || l2tpChanged || wgChanged
-	if hostChanged || dnsChanged || portChanged {
+	if hostChanged || dnsChanged || portChanged || panelChanged {
 		oldHost := a.State.PublicHost
 		oldDNS := append([]string(nil), a.State.DNS...)
 		oldOvpn := a.State.OpenVPNPort
 		oldL2TP := a.State.L2TPPort
 		oldWG := a.State.WireGuardPort
+		oldPanel := a.State.PanelPort
 		a.State.PublicHost = host
 		a.State.DNS = append([]string(nil), dns...)
 		a.State.OpenVPNPort = ovpnPort
 		a.State.L2TPPort = l2tpPort
 		a.State.WireGuardPort = wgPort
+		a.State.PanelPort = panelPort
 		if err := a.saveLocked(); err != nil {
 			a.State.PublicHost = oldHost
 			a.State.DNS = oldDNS
 			a.State.OpenVPNPort = oldOvpn
 			a.State.L2TPPort = oldL2TP
 			a.State.WireGuardPort = oldWG
-			return err
+			a.State.PanelPort = oldPanel
+			return false, err
 		}
 	}
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-		return nil
+		return panelChanged, nil
 	}
 	// Rewrite managed config files every time, even when values did not
 	// change: this repairs configs after a previous partially failed save and
 	// is idempotent when nothing drifted.
 	if err := writeOpenVPNServerConfig(a.State); err != nil {
-		return err
+		return panelChanged, err
 	}
 	if err := writeL2TPConfigs(a.State); err != nil {
-		return err
+		return panelChanged, err
 	}
 	if err := writeWireGuardConfig(a.State); err != nil {
-		return err
+		return panelChanged, err
 	}
 	if err := writeNATScript(a.State); err != nil {
-		return err
+		return panelChanged, err
 	}
 	if (dnsChanged || ovpnChanged) && isActive("router-vpn-openvpn.service") {
 		if err := restartUnit("router-vpn-openvpn.service"); err != nil {
-			return err
+			return panelChanged, err
 		}
 	}
-	if portChanged {
+	if portChanged || panelChanged {
 		_ = runSystemctl("restart", "router-vpn-nat.service")
 	}
 	if (hostChanged || l2tpChanged) && isActive("strongswan-starter.service") && isActive("xl2tpd.service") {
 		if err := restartUnit("strongswan-starter.service"); err != nil {
-			return err
+			return panelChanged, err
 		}
 		if err := restartUnit("xl2tpd.service"); err != nil {
-			return err
+			return panelChanged, err
 		}
 	}
 	if wgChanged && isActive("wg-quick@wg0.service") {
 		if err := restartUnit("wg-quick@wg0.service"); err != nil {
-			return err
+			return panelChanged, err
 		}
 	}
-	if hostChanged || dnsChanged || portChanged {
-		a.appendEventLockedC("info", "settings", fmt.Sprintf("更新全局设置：公网地址=%s，OpenVPN 端口=%d，L2TP 端口=%d，WireGuard 端口=%d，DNS=%s", host, ovpnPort, l2tpPort, wgPort, strings.Join(dns, ",")), fmt.Sprintf("public_host=%s openvpn_port=%d l2tp_port=%d wireguard_port=%d dns=%s", host, ovpnPort, l2tpPort, wgPort, strings.Join(dns, ",")))
+	if hostChanged || dnsChanged || portChanged || panelChanged {
+		a.appendEventLockedC("info", "settings", fmt.Sprintf("更新全局设置：公网地址=%s，OpenVPN 端口=%d，L2TP 端口=%d，WireGuard 端口=%d，面板端口=%d，DNS=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")), fmt.Sprintf("public_host=%s openvpn_port=%d l2tp_port=%d wireguard_port=%d panel_port=%d dns=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")))
 	}
-	return nil
+	return panelChanged, nil
 }
 
 func sameStrings(a, b []string) bool {

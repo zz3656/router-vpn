@@ -105,7 +105,7 @@ func initInstall() error {
 	_ = runCmdOK("systemctl", "disable", "--now", "xl2tpd.service")
 	_ = runCmdOK("systemctl", "enable", "--now", "router-vpn-nat.service")
 	fmt.Printf("RouterVPN initialized\n")
-	fmt.Printf("Panel:      http://%s:8080/\n", publicHost)
+	fmt.Printf("Panel:      http://%s:%d/\n", publicHost, panelPortOf(st))
 	fmt.Printf("Admin:      %s\n", st.AdminUser)
 	fmt.Printf("Password:   %s\n", st.AdminPassword)
 	fmt.Printf("L2TP PSK:   %s\n", st.L2TPPSK)
@@ -590,11 +590,11 @@ ip rule show | grep -q '^8002:.*from 10.77.0.0/24 lookup main' || \
 # inbound traffic. Open the panel and protocol ports so a fresh deployment is
 # reachable without manual firewall edits.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    for rule in 8080/tcp %d/udp %d/udp %d/udp 500/udp 4500/udp; do
+    for rule in %d/tcp %d/udp %d/udp %d/udp 500/udp 4500/udp; do
         ufw allow "$rule" >/dev/null 2>&1 || true
     done
 fi
-`, openVPNPortOf(st), l2tpPortOf(st), wireGuardPortOf(st))
+`, panelPortOf(st), openVPNPortOf(st), l2tpPortOf(st), wireGuardPortOf(st))
 }
 
 func writeSystemdUnits() error {

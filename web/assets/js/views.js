@@ -381,7 +381,7 @@
           if (err) err.textContent = '端口需为 1-65535 之间的整数';
           return;
         }
-        if (port === 8080 || port === 500 || port === 4500) {
+        if (port === Number((S.status && S.status.panel_port) || 8080) || port === 500 || port === 4500) {
           if (err) err.textContent = `端口 ${port} 已被面板或 IPsec 固定端口占用`;
           return;
         }
@@ -574,6 +574,7 @@
       const ovpnPort = Number(status.openvpn_port || 1194);
       const l2tpPort = Number(status.l2tp_port || 1701);
       const wgPort = Number(status.wireguard_port || 51820);
+      const panelPort = Number(status.panel_port || 8080);
       const dns = (status.dns || []).join(', ');
       const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
@@ -592,12 +593,17 @@
                 <input id="settings-dns" type="text" value="${esc(dns)}" placeholder="223.5.5.5, 119.29.29.29" autocomplete="off" required>
                 <span class="subtle">IPv4，逗号或空格分隔，最多 4 个。</span>
               </div>
+              <div class="field">
+                <label for="settings-panel-port">面板监听端口（1024-65535）</label>
+                <div class="password-input-line"><input id="settings-panel-port" type="number" min="1024" max="65535" step="1" value="${panelPort}" inputmode="numeric"><button type="button" id="settings-panel-port-random" title="随机生成非常用端口">随机</button></div>
+                <span class="subtle">保存后自动放行防火墙并重启面板；当前页面会跳转到新端口。请勿与 VPN 服务端口或 500/4500 冲突。</span>
+              </div>
             </div>
-            <p class="subtle">保存后，DNS 变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。各协议监听端口请在“服务”页面分别修改。</p>
+            <p class="subtle">保存后，DNS 变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。各协议监听端口请在“服务”页面分别修改。</p>
             <p class="form-error" id="settings-error" role="alert"></p>
             <div class="settings-actions">
               <button class="primary" type="submit" id="settings-save">保存设置</button>
-              <span class="subtle">当前管理地址：<code>${esc(host)}</code></span>
+              <span class="subtle">当前管理地址：<code>${esc(host)}:${panelPort}</code></span>
             </div>
           </form>
         </section>
@@ -655,21 +661,49 @@
         </section>`;
     }
 
+    async function waitForPanelPort(port) {
+      const url = `${location.protocol}//${location.hostname}:${port}/`;
+      for (let i = 0; i < 30; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        try {
+          await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+          location.href = url;
+          return;
+        } catch (_) {}
+      }
+      location.href = url;
+    }
+
     async function saveSettings(ev) {
       ev.preventDefault();
       const err = $('#settings-error');
       const host = $('#settings-host').value.trim();
       const dns = $('#settings-dns').value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+      const panelPortInput = $('#settings-panel-port');
+      const panelPort = Number(panelPortInput ? panelPortInput.value.trim() : ((S.status && S.status.panel_port) || 8080));
       err.textContent = '';
+      if (!Number.isInteger(panelPort) || panelPort < 1024 || panelPort > 65535) {
+        err.textContent = '面板端口需为 1024-65535 之间的整数';
+        return;
+      }
+      const panelChanged = panelPort !== Number((S.status && S.status.panel_port) || 8080);
       const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(','));
-      if (changed && Object.values(S.status.services || {}).some((s) => s.active)) {
+      if (panelChanged) {
+        const ok = await confirmDialog('修改面板监听端口？', `保存后面板将在新端口 ${panelPort} 上重启，当前页面会自动跳转；请确保该端口未被防火墙或其它服务占用。`, '保存并重启面板');
+        if (!ok) return;
+      } else if (changed && Object.values(S.status.services || {}).some((s) => s.active)) {
         const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN 或 L2TP/IPsec 服务可能重启，现有客户端需要重新连接。', '保存设置');
         if (!ok) return;
       }
       const button = $('#settings-save');
       button.disabled = true;
       try {
-        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, dns }) });
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, dns, panel_port: panelPort }) });
+        if (panelChanged) {
+          showToast(`面板端口已改为 ${panelPort}，正在重启并跳转…`, 'success');
+          waitForPanelPort(panelPort);
+          return;
+        }
         showToast('设置已保存', 'success');
         await loadData();
       } catch (e) {
@@ -683,6 +717,11 @@
     function bindSettingsPage() {
       const form = $('#settings-form');
       if (form) form.addEventListener('submit', saveSettings);
+      const portRandom = $('#settings-panel-port-random');
+      if (portRandom) portRandom.addEventListener('click', () => {
+        const input = $('#settings-panel-port');
+        if (input) input.value = generateRandomPort('panel', input.value);
+      });
       const compatPSK = $('#settings-compat-psk');
       const togglePSKBtn = $('#toggle-settings-psk');
       if (compatPSK && togglePSKBtn) togglePSKBtn.addEventListener('click', () => {
