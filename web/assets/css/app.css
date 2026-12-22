@@ -822,3 +822,12 @@
 @media (max-width: 760px) {
   .row-actions button { min-height: 38px; padding: 0 12px; }
 }
+
+
+@media (max-width: 760px) {
+  .service-port-form { gap: 10px; }
+  .service-hint { font-size: 12px; line-height: 1.45; padding-top: 6px; }
+  .service-config-block { padding: 0 14px 12px; }
+  .service-runtime-label, .service-config-head { padding-left: 14px; padding-right: 14px; }
+  .service-port-form ~ .notice, .panel > .notice { margin: 0 14px 12px !important; padding: 10px 12px; font-size: 12px; }
+}
