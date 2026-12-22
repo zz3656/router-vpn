@@ -224,6 +224,19 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 	}
 }
 
+func TestOpenVPNServerConfigLZOSwitch(t *testing.T) {
+	off := false
+	cfg := openVPNServerConfigText(State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &off})
+	if !strings.Contains(cfg, "allow-compression no") || strings.Contains(cfg, "compress migrate") {
+		t.Errorf("LZO off config should disallow compression:\n%s", cfg)
+	}
+	on := true
+	cfg = openVPNServerConfigText(State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &on})
+	if !strings.Contains(cfg, "compress migrate") || strings.Contains(cfg, "allow-compression no") {
+		t.Errorf("LZO on config should enable compression migration:\n%s", cfg)
+	}
+}
+
 func TestOpenVPNClientConfigText(t *testing.T) {
 	user := User{Username: "alice", Password: "secret", Enabled: true}
 	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", user, 1194)

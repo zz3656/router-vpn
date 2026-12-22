@@ -311,6 +311,7 @@
             <div class="service-port-form">
               <div class="field"><label for="service-port-${k}">${esc(def.name)} 监听端口</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div><span class="subtle">${esc(portHints[k])}</span></div>
               <label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
+              ${k === 'openvpn' ? `<label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
             </div>
             <div class="notice" style="margin:0 18px 18px"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
@@ -348,15 +349,18 @@
         const curPort = Number(svc.port || ({ openvpn: 1194, l2tp: 1701, wireguard: 51820 })[name]);
         const curEnabled = !!svc.enabled;
         const nextEnabled = auto ? !!auto.checked : curEnabled;
-        changes.push({ name, port, portChanged: port !== curPort, autoChanged: nextEnabled !== curEnabled, enabled: nextEnabled, active: !!svc.active });
+        const lzo = document.querySelector('[data-service-lzo]');
+        const curLZO = S.status ? S.status.openvpn_lzo !== false : true;
+        const nextLZO = name === 'openvpn' && lzo ? !!lzo.checked : curLZO;
+        changes.push({ name, port, portChanged: port !== curPort, autoChanged: nextEnabled !== curEnabled, enabled: nextEnabled, lzoChanged: name === 'openvpn' && nextLZO !== curLZO, lzoEnabled: nextLZO, active: !!svc.active });
       }
-      const pending = changes.filter((c) => c.portChanged || c.autoChanged);
+      const pending = changes.filter((c) => c.portChanged || c.autoChanged || c.lzoChanged);
       if (!pending.length) {
         showToast('没有需要保存的更改', 'success');
         return;
       }
-      if (pending.some((c) => c.portChanged && c.active)) {
-        const ok = await confirmDialog('修改服务端口并保存？', '修改端口会重写配置并重启对应服务，现有客户端需要改到新端口后重连。', '保存服务设置');
+      if (pending.some((c) => (c.portChanged || c.lzoChanged) && c.active)) {
+        const ok = await confirmDialog('修改服务配置并保存？', '修改端口或 OpenVPN LZO 压缩会重写配置并重启对应服务，现有客户端可能需要重连。', '保存服务设置');
         if (!ok) return;
       }
       button.disabled = true;
@@ -364,6 +368,9 @@
         for (const c of pending) {
           if (c.portChanged) {
             await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'port', port: c.port }) });
+          }
+          if (c.lzoChanged) {
+            await api('/api/services/openvpn', { method: 'POST', body: JSON.stringify({ action: 'lzo', enabled: c.lzoEnabled }) });
           }
           if (c.autoChanged) {
             await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'autostart', enabled: c.enabled }) });

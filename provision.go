@@ -199,6 +199,13 @@ func openVPNServerConfigText(st State) string {
 	for _, dns := range st.DNS {
 		fmt.Fprintf(&dnsPushes, "push \"dhcp-option DNS %s\"\n", dns)
 	}
+	compression := "allow-compression no"
+	if openVPNLZOOf(st) {
+		// iKuai OpenVPN clients enable LZO compression by default; migrate mode
+		// accepts those clients and pushes a compatible compression stub while
+		// still supporting clients that connect without compression.
+		compression = "compress migrate"
+	}
 	return fmt.Sprintf(`port %d
 proto udp
 dev tun
@@ -217,7 +224,7 @@ duplicate-cn
 auth-user-pass-verify %s via-file
 script-security 3
 data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
-compress migrate
+%s
 %s
 persist-key
 persist-tun
@@ -225,7 +232,7 @@ management /var/run/router-vpn-openvpn.sock unix
 status /var/lib/router-vpn/openvpn-status.txt 2
 status-version 3
 verb 3
-`, openVPNPortOf(st), openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, dnsPushes.String())
+`, openVPNPortOf(st), openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, compression, dnsPushes.String())
 }
 
 func openVPNClientConfig(publicHost string, port int, user User) (string, error) {
