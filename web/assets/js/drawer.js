@@ -11,8 +11,8 @@
         body.innerHTML = `<form class="stack" id="add-user-form">
           <div class="form-section-title">接入凭据</div>
           <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(generateRandomUsername())}" required></div>
-          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random" title="同时随机生成用户名、密码和 L2TP 预共享密钥">随机</button></div></div>
-          <div class="field"><label for="new-user-l2tp-psk">L2TP 预共享密钥</label><input id="new-user-l2tp-psk" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(generateRandomPSK())}"><div class="subtle">仅勾选 L2TP 服务时生效；不勾选 L2TP 时此值不会被使用。</div></div>
+          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random" title="同时随机生成用户名、密码和 L2TP 预共享密钥">随机</button></div><div class="subtle">点击“随机”会同时生成用户名、密码和 L2TP 预共享密钥。</div></div>
+          <div class="field"><label for="new-user-l2tp-psk">L2TP 预共享密钥</label><div class="password-input-line"><input id="new-user-l2tp-psk" type="password" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(generateRandomPSK())}"><button type="button" id="new-user-psk-toggle">显示</button></div><div class="subtle">仅勾选 L2TP 服务时生效；不勾选 L2TP 时此值不会被使用。</div></div>
           <div class="form-section-title">服务与限制</div>
           <div class="field"><label>开通服务（至少选择一项）</label>
             <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
@@ -27,13 +27,21 @@
           <div class="field"><label for="new-user-note">备注</label><input id="new-user-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明"></div>
           <div class="notice" id="new-user-summary" aria-live="polite"></div>
           <p class="form-error" id="drawer-error" role="alert"></p>
-          <div class="dialog-actions" style="justify-content:flex-start"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
+          <div class="dialog-actions drawer-form-actions"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
         </form>
         <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
         $('#add-user-form').addEventListener('submit', addUserFromDrawer);
         $('#add-user-form').addEventListener('change', updateNewUserSummary);
         $('#add-user-form').addEventListener('input', updateNewUserSummary);
         updateNewUserSummary();
+        const pskToggle = $('#new-user-psk-toggle');
+        if (pskToggle) pskToggle.addEventListener('click', () => {
+          const input = $('#new-user-l2tp-psk');
+          if (!input) return;
+          const hidden = input.type === 'password';
+          input.type = hidden ? 'text' : 'password';
+          pskToggle.textContent = hidden ? '隐藏' : '显示';
+        });
         const randomBtn = $('#new-user-random');
         if (randomBtn) randomBtn.addEventListener('click', () => {
           $('#new-user-name').value = generateRandomUsername();
