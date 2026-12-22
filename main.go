@@ -78,6 +78,7 @@ func panelPortOf(st State) int {
 // unprivileged user without touching /var/lib/router-vpn or port 8080.
 var (
 	statePath   = envOrDefault("ROUTER_VPN_STATE", dataDir+"/state.json")
+	historyPath = envOrDefault("ROUTER_VPN_HISTORY", filepath.Join(filepath.Dir(statePath), "history.json"))
 	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "")
 	eventsPath  = envOrDefault("ROUTER_VPN_EVENTS", filepath.Dir(statePath)+"/events.json")
 )
@@ -312,7 +313,7 @@ func serve() {
 		}
 	}
 	a.usage = loadUsageManager(usagePath)
-	a.system = newSystemSampler()
+	a.system = newSystemSamplerWithHistory(historyPath)
 	go a.system.run()
 	go a.runL2TPReaper()
 	go a.runSessionWatcher()
@@ -368,6 +369,9 @@ func serve() {
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Printf("shutdown warning: %v", err)
+		}
+		if a.system != nil {
+			a.system.flushHistory()
 		}
 		a.appendEvent("info", "面板停止")
 	}

@@ -91,6 +91,7 @@ type SystemSampler struct {
 	mu            sync.Mutex
 	current       SystemSnapshot
 	history       []SystemHistoryPoint
+	historyPath   string
 	rawHistory    []HistorySeriesPoint
 	minuteHistory []HistorySeriesPoint
 	bucket        historyBucket
@@ -102,7 +103,14 @@ type SystemSampler struct {
 }
 
 func newSystemSampler() *SystemSampler {
-	s := &SystemSampler{prevNet: make(map[string]interfaceCounters), startedAt: time.Now()}
+	return newSystemSamplerWithHistory("")
+}
+
+func newSystemSamplerWithHistory(path string) *SystemSampler {
+	s := &SystemSampler{prevNet: make(map[string]interfaceCounters), startedAt: time.Now(), historyPath: path}
+	if path != "" {
+		s.minuteHistory = loadPersistedHistory(path, time.Now())
+	}
 	s.sample(time.Now())
 	return s
 }

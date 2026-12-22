@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -95,7 +96,7 @@ func TestHistoryResponseRanges(t *testing.T) {
 	}
 
 	resp := s.historyResponse("5m")
-	if resp.Range != "5m" || resp.RetentionSeconds != 86400 {
+	if resp.Range != "5m" || resp.RetentionSeconds != 604800 {
 		t.Fatalf("unexpected meta: %+v", resp)
 	}
 	if len(resp.Points) == 0 || len(resp.Points) > 150 {
@@ -113,7 +114,7 @@ func TestHistoryResponseRanges(t *testing.T) {
 		t.Errorf("6h includes data older than window: %d", long.Points[0].Time)
 	}
 
-	fallback := s.historyResponse("7d")
+	fallback := s.historyResponse("30d")
 	if fallback.Range != "1h" {
 		t.Errorf("unknown range fallback = %q, want 1h", fallback.Range)
 	}
@@ -155,5 +156,30 @@ func TestSystemSamplerRecordsHistory(t *testing.T) {
 	s.sample(base.Add(time.Minute))
 	if len(s.minuteHistory) != 1 {
 		t.Fatalf("minuteHistory len = %d, want 1 after minute rollover", len(s.minuteHistory))
+	}
+}
+
+func TestHistoryPersistenceRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	now := time.Now()
+	s := &SystemSampler{historyPath: path}
+	s.minuteHistory = []HistorySeriesPoint{
+		{Time: now.Unix() - 8*86400, CPU: 1},
+		{Time: now.Unix() - 120, CPU: 20},
+		{Time: now.Unix() - 60, CPU: 30},
+	}
+	s.persistHistoryLocked()
+	loaded := loadPersistedHistory(path, now)
+	if len(loaded) != 2 {
+		t.Fatalf("loaded points = %d, want 2 (8-day-old point filtered)", len(loaded))
+	}
+	if loaded[0].CPU != 20 || loaded[1].CPU != 30 {
+		t.Fatalf("unexpected loaded points: %+v", loaded)
+	}
+	// After restart rawHistory is empty; longer ranges should fall back to persisted minute history.
+	s2 := &SystemSampler{minuteHistory: loaded}
+	resp := s2.historyResponse("6h")
+	if len(resp.Points) != 2 {
+		t.Fatalf("restarted sampler points = %d, want 2", len(resp.Points))
 	}
 }

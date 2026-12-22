@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"log"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -35,12 +38,13 @@ var historyRanges = map[string]historyRangeSpec{
 	"1h":  {Window: time.Hour, MaxPoints: 180},
 	"6h":  {Window: 6 * time.Hour, MaxPoints: 180, UseMinute: true},
 	"24h": {Window: 24 * time.Hour, MaxPoints: 240, UseMinute: true},
+	"7d":  {Window: 7 * 24 * time.Hour, MaxPoints: 240, UseMinute: true},
 }
 
 const (
-	systemRawHistorySize    = 1800 // 1 hour at the 2 second sampling interval
-	systemMinuteHistorySize = 1440 // 24 hours of 1 minute averages
-	historyRetentionSeconds = 24 * 60 * 60
+	systemRawHistorySize    = 1800  // 1 hour at the 2 second sampling interval
+	systemMinuteHistorySize = 10080 // 7 days of 1 minute averages
+	historyRetentionSeconds = 7 * 24 * 60 * 60
 )
 
 type historyResponse struct {
@@ -156,6 +160,71 @@ func selectHistoryWindow(source []HistorySeriesPoint, now time.Time, window time
 	return downsampleHistory(selected, maxPoints)
 }
 
+type persistedHistory struct {
+	Version int                  `json:"version"`
+	SavedAt int64                `json:"saved_at"`
+	Points  []HistorySeriesPoint `json:"points"`
+}
+
+func loadPersistedHistory(path string, now time.Time) []HistorySeriesPoint {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("history load warning: %v", err)
+		}
+		return nil
+	}
+	var file persistedHistory
+	if err := json.Unmarshal(data, &file); err != nil {
+		log.Printf("history parse warning: %v", err)
+		return nil
+	}
+	cutoff := now.Unix() - historyRetentionSeconds
+	points := make([]HistorySeriesPoint, 0, len(file.Points))
+	for _, p := range file.Points {
+		if p.Time >= cutoff {
+			points = append(points, p)
+		}
+	}
+	if len(points) > systemMinuteHistorySize {
+		points = points[len(points)-systemMinuteHistorySize:]
+	}
+	return points
+}
+
+func (s *SystemSampler) flushHistory() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bucket.count > 0 {
+		s.minuteHistory = append(s.minuteHistory, s.bucket.avg())
+		if len(s.minuteHistory) > systemMinuteHistorySize {
+			s.minuteHistory = append([]HistorySeriesPoint(nil), s.minuteHistory[len(s.minuteHistory)-systemMinuteHistorySize:]...)
+		}
+		s.bucket = historyBucket{}
+	}
+	s.persistHistoryLocked()
+}
+
+func (s *SystemSampler) persistHistoryLocked() {
+	if s.historyPath == "" {
+		return
+	}
+	file := persistedHistory{Version: 1, SavedAt: time.Now().Unix(), Points: s.minuteHistory}
+	data, err := json.Marshal(file)
+	if err != nil {
+		log.Printf("history encode warning: %v", err)
+		return
+	}
+	tmp := s.historyPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		log.Printf("history write warning: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, s.historyPath); err != nil {
+		log.Printf("history rename warning: %v", err)
+	}
+}
+
 func (s *SystemSampler) addHistoryLocked(p HistorySeriesPoint, now time.Time) {
 	s.rawHistory = append(s.rawHistory, p)
 	if len(s.rawHistory) > systemRawHistorySize {
@@ -169,6 +238,7 @@ func (s *SystemSampler) addHistoryLocked(p HistorySeriesPoint, now time.Time) {
 		if len(s.minuteHistory) > systemMinuteHistorySize {
 			s.minuteHistory = append([]HistorySeriesPoint(nil), s.minuteHistory[len(s.minuteHistory)-systemMinuteHistorySize:]...)
 		}
+		s.persistHistoryLocked()
 		s.bucket = historyBucket{start: minute}
 	}
 	s.bucket.add(p)
@@ -183,7 +253,7 @@ func (s *SystemSampler) historyResponse(rangeKey string) historyResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	source := s.rawHistory
-	if spec.UseMinute && len(s.minuteHistory) > 0 {
+	if (spec.UseMinute || len(s.rawHistory) == 0) && len(s.minuteHistory) > 0 {
 		source = s.minuteHistory
 	}
 	now := time.Now()
