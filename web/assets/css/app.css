@@ -847,3 +847,10 @@
 /* Make add-user sticky footer flush with drawer bottom */
 .drawer-body:has(.drawer-form-actions) { padding-bottom: 0; }
 .drawer-form-actions { padding-bottom: 18px; }
+
+
+.connections-summary { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.connections-summary .summary-item:last-child .value { font-size: 15px; }
+@media (max-width: 900px) {
+  .connections-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

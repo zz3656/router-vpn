@@ -288,6 +288,12 @@
           render();
           return;
         }
+        const sessionFilterChip = ev.target.closest('[data-session-filter]');
+        if (sessionFilterChip) {
+          S.sessionFilter = sessionFilterChip.dataset.sessionFilter || 'all';
+          render();
+          return;
+        }
         const eventLevelChip = ev.target.closest('[data-event-level]');
         if (eventLevelChip) {
           S.eventFilter = eventLevelChip.dataset.eventLevel || 'all';
