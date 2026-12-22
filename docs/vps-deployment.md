@@ -200,3 +200,12 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - 验证（两台一致）：二进制 SHA 与本地构建一致；六个 systemd 单元全部 active；监听 8080/tcp、1194/udp、1701/udp、500/4500/udp、51820/udp；`ip rule` 8000–8002 存在；`router-vpn.service` 面板本地与公网（绑定 `172.16.0.2`）HTTP 200；API 登录 200、state schema 8、`/api/problems` 为 `items: []`、OpenVPN/L2TP/WireGuard running、4 条计费规则保留、`/api/sessions` 为空。
 - 用户保留：测试 VPS `xunmeng`、`tplinkvps`；生产 VPS `xunmeng`、`ikuai_prod`、`ikuai_prod_ovpn`。
 - 日志启动仅有原有的 `verify-client-cert none` 与 `--keepalive option is missing` 警告，无配置/启动错误。
+
+## 2026-12-22 16:13 两个 VPS 升级到 429229f（修复 L2TP DPD 6 分钟掉线）
+
+测试 VPS `66.245.217.150` 与生产 VPS `23.106.136.88` 升级到提交 `429229f`（`2baf1bc884e11edef2ae6acd32c3cff07cfa84e8f91a21ed349728c6198a68ad`，压缩包 SHA-256 `0266f139635bfcf449981e3c304e7f6d5e33f68a84556bb2ea08d4e9e7beeae1`）。本机内网已先用 `l2tp_rvtest` 验证 439 秒稳定、DPD 请求均收到 `DPD_ACK`、Ping 网关/公网 0% 丢包；提交中同时把 `dpddelay=300s` / `dpdtimeout=120s` 改为 `dpddelay=60s` / `dpdtimeout=180s` 并加回归测试。
+
+- 备份：测试 VPS `router-vpn.prev.20261222161300` / `state.json.prev.20261222161300`；生产 VPS `router-vpn.prev.20261222161307` / `state.json.prev.20261222161307`。
+- 重启：面板启动重写配置并重启 NAT；随后重启 `strongswan-starter.service`、`xl2tpd.service` 以加载新 IPsec 配置；`router-vpn-openvpn.service` 未重启（配置无变化）。
+- 验证（两台一致）：二进制 SHA 与本地一致；`/etc/ipsec.conf` 为 `dpddelay=60s` / `dpdtimeout=180s`；面板 HTTP/API 登录 200；schema 8；OpenVPN/L2TP/WireGuard running；`/api/problems` 为空；4 条计费规则保留；用户保留。
+- 生产 L2TP 实测：客户端 `222.142.101.108`（`xunmeng`，`10.77.0.2`）于 16:13:59 建立 ppp0；连续观察 457 秒（面板会话 491 秒、pppd 运行 7:57）pid 未变、无重拨、无 `DPD check timed out`（近 9 分钟计数 0）；对 `10.77.0.2` Ping 20/20、0% 丢包，RTT avg 75ms。`/api/sessions` 已显示该 L2TP 会话的公网 IP 与在线秒数。
