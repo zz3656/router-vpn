@@ -83,7 +83,8 @@
       const wgAllowed = allowed.includes('wireguard');
       const l2tpPSK = user.l2tp_psk || (S.status && S.status.l2tp_psk) || '';
       S.drawerDirty = false;
-      const userOnline = (S.sessions || []).some((sess) => sess.online && sess.username === user.username);
+      const activeUserSessions = (S.sessions || []).filter((sess) => sess.online && sess.username === user.username);
+      const userOnline = activeUserSessions.length > 0;
       const userStatusLabel = !user.enabled ? (disabledText || '已停用') : (userOnline ? '在线' : '离线');
       const userStatusClass = !user.enabled ? 'disabled' : (userOnline ? 'online' : 'offline');
       body.innerHTML = `<div class="drawer-user-summary">
@@ -105,9 +106,12 @@
             <div class="subtle">${user.enabled ? '当前已启用' : '当前已停用'}${disabledText ? ' · ' + esc(disabledText) : ''}。停用后新连接会被拒绝；状态在点击“保存更改”后生效。</div>
           </div>
           <div class="drawer-section">
+            <h3>当前在线会话</h3>
+            ${activeUserSessions.length ? `<div class="user-session-list">${activeUserSessions.map((sess) => `<div class="user-session-item"><span class="badge accent">${esc((typeof protocolName !== 'undefined' && protocolName[sess.protocol]) || sess.protocol)}</span><code>${esc(sess.tunnel_ip || '—')}</code><span class="subtle">在线 ${esc(fmtDuration(Number(sess.online_seconds) || 0))}</span><span class="subtle">来源 ${esc(sess.remote_ip || '—')}${sess.remote_port ? ':' + esc(sess.remote_port) : ''}</span></div>`).join('')}</div>` : '<div class="subtle">当前没有在线会话。</div>'}
+          </div>
+          <div class="drawer-section">
             <h3 id="services-section-title">开通服务与拨号限制</h3>
-            <div class="form-section-title">服务与限制</div>
-          <div class="field"><label>开通服务（至少选择一项）</label>
+            <div class="field"><label>开通服务（至少选择一项）</label>
               <div class="service-checks">${serviceChecksHtml(allowed, 'user-service')}</div>
               <div class="subtle">当前开通：${allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join('、')}。未勾选的服务会从认证/对端配置移除，正在使用的该协议会话会被断开。</div>
             </div>
