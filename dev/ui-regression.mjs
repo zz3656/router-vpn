@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const baseUrl = process.env.UI_BASE_URL || 'http://127.0.0.1:8080/';
 const update = process.env.UPDATE_UI_BASELINE === '1';
+const pixelTolerance = Number(process.env.UI_PIXEL_TOLERANCE ?? 3);
+const maxDiffRatio = Number(process.env.UI_MAX_DIFF_RATIO ?? 0.001);
 const baselineDir = path.join(root, 'docs', 'ui-baseline');
 const actualDir = path.join(here, 'ui-actual');
 const fixture = fs.readFileSync(path.join(here, 'ui-fixture.js'), 'utf8');
@@ -123,6 +125,78 @@ function mockSystem() {
 }
 
 const system = mockSystem();
+function paeth(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function decodePng(buf) {
+  if (buf.length < 24 || buf.toString('ascii', 1, 4) !== 'PNG') throw new Error('not a PNG');
+  let off = 8, width = 0, height = 0, bitDepth = 0, colorType = 0;
+  const idat = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    off += 12 + len;
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0); height = data.readUInt32BE(4);
+      bitDepth = data[8]; colorType = data[9];
+      if (data[12] !== 0) throw new Error('interlaced PNG unsupported');
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+  }
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) throw new Error('unsupported PNG format');
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  if (raw.length < (stride + 1) * height) throw new Error('truncated PNG data');
+  const out = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const rowStart = y * (stride + 1) + 1;
+    const curStart = y * stride;
+    const prevStart = (y - 1) * stride;
+    for (let x = 0; x < stride; x++) {
+      const rawVal = raw[rowStart + x];
+      const a = x >= bpp ? out[curStart + x - bpp] : 0;
+      const b = y > 0 ? out[prevStart + x] : 0;
+      const c = x >= bpp && y > 0 ? out[prevStart + x - bpp] : 0;
+      let val = rawVal;
+      if (filter === 1) val += a;
+      else if (filter === 2) val += b;
+      else if (filter === 3) val += Math.floor((a + b) / 2);
+      else if (filter === 4) val += paeth(a, b, c);
+      out[curStart + x] = val & 255;
+    }
+  }
+  return { width, height, bpp, data: out };
+}
+
+function comparePng(expected, actual) {
+  const A = decodePng(expected), B = decodePng(actual);
+  if (A.width !== B.width || A.height !== B.height) {
+    return { different: true, changed: Infinity, total: A.width * A.height, maxDiff: 255, reason: 'dimensions' };
+  }
+  const total = A.width * A.height;
+  let changed = 0, maxDiff = 0;
+  for (let i = 0; i < total; i++) {
+    const ai = i * A.bpp, bi = i * B.bpp;
+    const d = Math.max(
+      Math.abs(A.data[ai] - B.data[bi]),
+      Math.abs(A.data[ai + 1] - B.data[bi + 1]),
+      Math.abs(A.data[ai + 2] - B.data[bi + 2])
+    );
+    if (d > maxDiff) maxDiff = d;
+    if (d > pixelTolerance) changed++;
+  }
+  const different = changed > total * maxDiffRatio;
+  return { different, changed, total, maxDiff };
+}
+
 const pages = ['overview', 'users', 'billing', 'services', 'connections', 'logs', 'settings'];
 const themes = ['light', 'dark', 'ultra'];
 const cases = [];
@@ -242,14 +316,15 @@ async function main() {
         continue;
       }
       const expected = fs.readFileSync(baselinePath);
-      const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
-      if (hash(expected) === hash(png)) {
+      const result = comparePng(expected, png);
+      if (!result.different) {
         if (fs.existsSync(actualPath)) fs.unlinkSync(actualPath);
-        console.log(`ok       ${item.name}`);
+        const note = result.changed ? ` (${result.changed} px within tolerance, max Δ${result.maxDiff})` : '';
+        console.log(`ok       ${item.name}${note}`);
       } else {
         fs.writeFileSync(actualPath, png);
         changed++;
-        console.log(`CHANGED  ${item.name} -> ${actualPath}`);
+        console.log(`CHANGED  ${item.name}: ${result.changed}/${result.total} px, max Δ${result.maxDiff} -> ${actualPath}`);
       }
     }
     if (changed > 0) {

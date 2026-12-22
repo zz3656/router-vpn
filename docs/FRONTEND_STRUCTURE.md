@@ -20,7 +20,11 @@ web/
   index.html                 页面语义骨架，只保留 DOM 和外部资源引用
   assets/
     css/
-      app.css                主题变量、布局、组件与页面样式
+      tokens.css             主题变量与基础重置
+      layout.css             控件、应用外壳、侧栏与顶栏
+      components.css         面板、表格、抽屉、弹窗、表单等组件样式
+      responsive.css         响应式断点
+      ui-enhancements.css    后续 UI 优化与局部覆盖
     js/
       theme-init.js          <head> 中提前恢复主题，避免首屏闪烁
       core.js                状态、工具函数、API/鉴权、路由、全局加载、问题提示横幅
