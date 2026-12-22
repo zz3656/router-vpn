@@ -169,8 +169,8 @@
 
     function sessionTable(sessions) {
       if (!sessions.length) return '<div class="empty"><strong>当前没有在线会话</strong>路由器或客户端连接后会显示在这里。</div>';
-      return `<div class="panel table-wrap"><table>
-        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源 IP</th><th>端口</th><th>连接时间</th><th>在线时长</th><th>实时速率</th><th>累计流量</th><th>操作</th></tr></thead>
+      return `<div class="panel table-wrap"><table class="session-table">
+        <thead><tr><th>用户 / 协议</th><th>隧道 IP</th><th>来源</th><th>连接时间 / 在线时长</th><th>实时速率</th><th>累计流量</th><th>操作</th></tr></thead>
         <tbody>${sessions.map((s) => {
           let action = '<span class="muted">—</span>';
           if (s.protocol === 'l2tp' && s.interface) {
@@ -178,17 +178,15 @@
           } else if (s.protocol === 'openvpn') {
             action = `<button type="button" class="link-btn danger" data-close-protocol="openvpn" data-close-client-id="${esc(s.client_id || '')}" data-close-user="${esc(s.username || '')}">断开</button>`;
           }
+          const source = `${esc(s.remote_ip || s.remote || '—')}${s.remote_port ? ':' + esc(s.remote_port) : ''}`;
           return `<tr>
-          <td><span class="badge accent">${esc(protocolName[s.protocol] || s.protocol)}</span></td>
-          <td>${s.username ? esc(s.username) : '<span class="muted">—</span>'}</td>
-          <td><code>${esc(s.tunnel_ip || '—')}</code>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</td>
-          <td><code>${esc(s.remote_ip || s.remote || '—')}</code></td>
-          <td><code>${esc(s.remote_port || '—')}</code></td>
-          <td class="muted">${esc(fmtTime(s.since))}</td>
-          <td class="muted">${esc(fmtDuration(Number(s.online_seconds) || 0))}</td>
-          <td><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div></td>
-          <td><div>本次连接累计 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期累计 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
-          <td>${action}</td>
+          <td data-label="用户 / 协议"><div class="user-cell">${s.username ? `<strong>${esc(s.username)}</strong>` : '<span class="muted">—</span>'}<div class="service-badges"><span class="badge accent">${esc(protocolName[s.protocol] || s.protocol)}</span></div>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</div></td>
+          <td data-label="隧道 IP"><code>${esc(s.tunnel_ip || '—')}</code></td>
+          <td data-label="来源"><code>${source}</code></td>
+          <td data-label="连接时间 / 在线时长" class="muted"><div title="连接时间 ${esc(fmtTime(s.since))}">在线 ${esc(fmtDuration(Number(s.online_seconds) || 0))}</div><div class="subtle">${esc(fmtTime(s.since))}</div></td>
+          <td data-label="实时速率"><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div></td>
+          <td data-label="累计流量"><div>本次 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
+          <td data-label="操作">${action}</td>
         </tr>`;
         }).join('')}</tbody></table></div>`;
     }

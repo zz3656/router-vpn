@@ -5,7 +5,7 @@
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
-      drawer: null, confirmResolve: null
+      drawer: null, drawerTab: 'access', drawerDirty: false, confirmResolve: null
     };
     const pageMeta = {
       overview: { title: '概览', sub: 'RouterVPN 运行状态' },
@@ -181,13 +181,23 @@
         if (system) S.system = system;
         if (problems) S.problems = problems.items || [];
         S.loading = false;
-        render();
-        if (S.drawer) renderDrawer();
+        if (!hasUnsavedDrafts()) {
+          render();
+          if (S.drawer) renderDrawer();
+        }
       } catch (err) {
         S.loading = false;
         render();
         if (!quiet) showToast(err.message, 'error');
       }
+    }
+
+    function hasUnsavedDrafts() {
+      if (S.drawer && S.drawerDirty) return true;
+      if (document.querySelector('form[data-dirty="1"], [data-service-settings][data-dirty="1"]')) return true;
+      const active = document.activeElement;
+      if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && active.closest('.drawer.open, .page')) return true;
+      return false;
     }
 
     async function refreshOverviewData() {

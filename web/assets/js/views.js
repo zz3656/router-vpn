@@ -9,11 +9,7 @@
           <span class="subtle">实时指标与在线会话 2 秒刷新 · 列表 10 秒刷新</span>
         </div>
         <div class="overview-actions">
-          <a class="btn" href="#/services">管理服务</a>
           <button type="button" class="btn" id="open-history-btn">历史趋势</button>
-          <a class="btn" href="#/logs">日志</a>
-          <a class="btn" href="#/settings">设置</a>
-          <button type="button" class="btn" id="restart-all-vpn">重启全部 VPN</button>
         </div>
       </div>
       <section class="summary-strip">
@@ -22,10 +18,13 @@
         <a class="summary-item" href="#/users" title="管理用户"><div class="label">用户</div><div class="value">${S.users.length} 个</div></a>
         <a class="summary-item" href="#/connections" title="查看在线会话"><div class="label">在线连接</div><div class="value" id="summary-online-count">${activeSessions.length} 个</div></a>
       </section>
-      ${renderResourcesSection()}
-      ${renderMonitorSection()}
-      ${renderHostSection()}
-      ${renderInterfaceSection()}
+      <details class="section-fold">
+        <summary><span>系统监控与接口状态</span><span class="subtle">CPU / 内存 / 主机 / 面板接口</span></summary>
+        ${renderResourcesSection()}
+        ${renderMonitorSection()}
+        ${renderHostSection()}
+        ${renderInterfaceSection()}
+      </details>
       <section class="section">
         <div class="section-head"><h2>服务状态</h2><a class="link" href="#/services">管理服务</a></div>
         <div class="service-list">${defs.map((k) => serviceRow({ key: k, ...services[k] }, true)).join('')}</div>
@@ -42,14 +41,20 @@
 
     function renderUsers() {
       const count = S.users.length;
-      return `<div class="toolbar">
-          <div class="search"><input id="user-search" type="search" placeholder="搜索用户名" value="${esc(S.userQuery)}" aria-label="搜索用户"></div>
-          <select id="user-filter" aria-label="筛选用户">
-            <option value="all" ${S.userFilter === 'all' ? 'selected' : ''}>全部用户</option>
-            <option value="online" ${S.userFilter === 'online' ? 'selected' : ''}>在线</option>
-            <option value="offline" ${S.userFilter === 'offline' ? 'selected' : ''}>离线</option>
-            <option value="disabled" ${S.userFilter === 'disabled' ? 'selected' : ''}>已停用</option>
-          </select>
+      const online = onlineUsers();
+      const stats = {
+        all: S.users.length,
+        online: S.users.filter((u) => u.enabled && online.has(u.username)).length,
+        offline: S.users.filter((u) => u.enabled && !online.has(u.username)).length,
+        disabled: S.users.filter((u) => !u.enabled && u.disabled_reason !== 'quota').length,
+        quota: S.users.filter((u) => !u.enabled && u.disabled_reason === 'quota').length
+      };
+      const chip = (key, label) => `<button type="button" class="filter-chip" data-user-filter-set="${key}" aria-pressed="${S.userFilter === key ? 'true' : 'false'}">${label} <span>${stats[key]}</span></button>`;
+      return `<div class="filter-chips" role="group" aria-label="按用户状态筛选">
+          ${chip('all', '全部')}${chip('online', '在线')}${chip('offline', '离线')}${chip('disabled', '已停用')}${chip('quota', '配额耗尽')}
+        </div>
+        <div class="toolbar">
+          <div class="search"><input id="user-search" type="search" placeholder="搜索用户名、备注或隧道 IP" value="${esc(S.userQuery)}" aria-label="搜索用户"></div>
           <button class="primary" type="button" id="add-user-btn">添加用户</button>
           <span class="count" id="users-count">${count} 个用户</span>
         </div>
@@ -57,18 +62,18 @@
           <thead><tr><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
           <tbody id="users-body"></tbody>
         </table></div>
-        <div class="subtle" style="margin-top:12px">点击“计费”设置周期、流量配额、上/下行限速和流量单价；点击“详情”查看凭据、充值，并在“开通服务与拨号限制”中选择该账号可用的协议、设置最大同时拨号数（OpenVPN + L2TP，0 = 不限制）。新账号必须至少开通一项服务，未勾选的服务不可连接；旧账号未设置时保持全部服务和原有拨号行为。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
+        <div class="subtle" style="margin-top:12px">点击“详情”查看状态、开通服务、拨号限制与备注，并在计费标签中设置周期/配额/限速或充值。新账号必须至少开通一项服务；未勾选的服务不可连接。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
     }
 
     function userRows() {
       const online = onlineUsers();
       const q = S.userQuery.trim().toLowerCase();
       const rows = S.users.filter((u) => {
-        if (q && !u.username.toLowerCase().includes(q) && !(u.note || '').toLowerCase().includes(q)) return false;
-        if (S.userFilter === 'disabled' && u.enabled) return false;
+        if (q && !u.username.toLowerCase().includes(q) && !(u.note || '').toLowerCase().includes(q) && !(u.l2tp_address || '').toLowerCase().includes(q) && !(u.wg_address || '').toLowerCase().includes(q)) return false;
+        if (S.userFilter === 'disabled' && (u.enabled || u.disabled_reason === 'quota')) return false;
+        if (S.userFilter === 'quota' && !(!u.enabled && u.disabled_reason === 'quota')) return false;
         if (S.userFilter === 'online' && !(u.enabled && online.has(u.username))) return false;
         if (S.userFilter === 'offline' && !(u.enabled && !online.has(u.username))) return false;
-        if (S.userFilter === 'online' && !u.enabled) return false;
         return true;
       });
       if (!rows.length) return `<tr><td colspan="6"><div class="empty"><strong>没有匹配的用户</strong>${S.users.length ? '调整搜索条件或筛选条件。' : '点击“添加用户”创建第一个账号。'}</div></td></tr>`;
@@ -84,13 +89,13 @@
         else if (online.has(u.username)) { state = '在线'; cls = 'online'; }
         const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽'
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
-        return `<tr data-open-user="${esc(u.username)}">
-          <td class="user-cell">${esc(u.username)}${u.note ? `<div class="subtle">备注：${esc(u.note)}</div>` : ''}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
+        return `<tr>
+          <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle">备注：${esc(u.note)}</div>` : ''}<div class="service-badges">${serviceBadgesHtml(u)}</div>${u.max_sessions > 0 ? `<div class="subtle">最多 ${u.max_sessions} 路拨号</div>` : `<div class="subtle">拨号不限</div>`}</td>
           <td><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
           <td><code>${esc(u.l2tp_address || '—')}</code></td>
           <td><code>${esc(u.wg_address || '—')}</code></td>
           <td class="subtle">${esc(usageText)}</td>
-          <td><div class="row-actions"><button type="button" class="primary" data-open-billing="${esc(u.username)}">计费</button><button type="button" data-open-user="${esc(u.username)}">详情</button></div></td>
+          <td><div class="row-actions"><button type="button" class="primary" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
         </tr>`;
       }).join('');
     }
@@ -301,22 +306,34 @@
         wireguard: 'UDP 监听端口，默认 51820；保存会重写 wg0.conf、客户端 Endpoint 并重启 WireGuard，同时自动在 VPS 防火墙放行新端口。'
       };
       return `<section class="section">
-        <div class="section-head"><h2>协议服务</h2><span class="subtle">启停操作会直接作用于 systemd 服务</span></div>
-        <div class="stack">${defs.map((k) => {
+        <div class="section-head"><h2>协议服务</h2><span class="subtle">启停/重启立即生效；端口、开机自启、LZO 点击“保存服务设置”后生效</span></div>
+        <div class="stack" data-service-settings>${defs.map((k) => {
           const svc = services[k] || {};
           const def = serviceDefs[k];
           const port = svc.port || defaultPorts[k];
           return `<div class="panel">
+            <div class="service-runtime-label">运行控制（立即生效）</div>
             ${serviceRow({ key: k, ...svc }, false)}
+            <div class="service-config-head">接入配置（保存后生效）</div>
             <div class="service-port-form">
               <div class="field"><label for="service-port-${k}">${esc(def.name)} 监听端口</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div><span class="subtle">${esc(portHints[k])}</span></div>
               <label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
-              ${k === 'openvpn' ? `<label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
+              ${k === 'openvpn' ? `<label class="service-check" style="padding-bottom:8px"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label><div class="subtle" style="padding-bottom:8px">开启：兼容爱快默认勾选 LZO，服务端使用压缩迁移模式；关闭：客户端也必须取消 LZO，否则可能无法连接。</div>` : ''}
             </div>
             <div class="notice" style="margin:0 18px 18px"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
         }).join('')}</div>
-        <div class="service-save-bar"><button type="button" class="primary" id="save-service-settings">保存服务设置</button><p class="form-error" id="service-settings-error" role="alert"></p></div>
+        <div class="service-save-bar">
+          <span class="subtle" id="service-dirty-hint" hidden>有未保存更改</span>
+          <button type="button" id="discard-service-settings" hidden>放弃</button>
+          <button type="button" class="primary" id="save-service-settings" disabled>保存服务设置</button>
+          <p class="form-error" id="service-settings-error" role="alert"></p>
+        </div>
+        <div class="drawer-section drawer-danger-zone">
+          <h3>危险操作</h3>
+          <div class="subtle">重启全部 VPN 会中断所有服务上的在线会话，仅在异常时使用。</div>
+          <button type="button" class="danger" id="restart-all-vpn">重启全部 VPN</button>
+        </div>
       </section>`;
     }
 
@@ -565,7 +582,7 @@
         <section class="section">
           <div class="section-head"><h2>访问信息与凭据</h2><span class="subtle">凭据只显示在当前页面</span></div>
           <div class="panel info-list">
-            <div class="info-row"><span class="info-label">L2TP/IPsec PSK</span><span class="subtle">每个用户独立；请在用户详情查看或复制该用户的 L2TP 预共享密钥（旧账号未设置时使用下方兼容密钥）</span><code>${esc(psk || '—')}</code><button type="button" data-copy="${esc(psk)}">复制兼容密钥</button></div>
+            <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK</span><div class="password-line"><code id="settings-compat-psk" data-psk="${esc(psk)}">••••••••</code><button type="button" id="toggle-settings-psk">显示</button><button type="button" data-copy="${esc(psk)}">复制</button></div></div>
             <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
             <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">客户端配置内已包含；路由器手动配置时可直接粘贴</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
             <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
@@ -578,7 +595,7 @@
               <summary>爱快 OpenVPN</summary>
               <div class="guide-body"><ol>
                 <li>在用户详情下载该用户的 OpenVPN 配置；认证方式选账号认证，CA 已内嵌，不要填写 tls-crypt、tls-auth 或客户端证书。</li>
-                <li>服务端使用 UDP ${ovpnPort}。爱快客户端必须在“线路”选择可用的 WAN，并在“添加路由”中至少加入 <code>10.8.0.0/24</code>，否则可能拨号成功但拿不到数据；如当前网络屏蔽了 1194，可在设置中修改端口后重新保存客户端配置。</li>
+                <li>服务端使用 UDP ${ovpnPort}。爱快客户端必须在“线路”选择可用的 WAN，并在“添加路由”中至少加入 <code>10.8.0.0/24</code>，否则可能拨号成功但拿不到数据；如当前网络屏蔽了默认端口，可在“服务”页修改 OpenVPN 端口并重新保存客户端配置。</li>
                 <li>把配置导入设备后测试访问 <code>10.8.0.1</code>；如需访问其他网段，再追加对应的目标路由。</li>
               </ol></div>
             </details>
@@ -638,6 +655,13 @@
     function bindSettingsPage() {
       const form = $('#settings-form');
       if (form) form.addEventListener('submit', saveSettings);
+      const compatPSK = $('#settings-compat-psk');
+      const togglePSKBtn = $('#toggle-settings-psk');
+      if (compatPSK && togglePSKBtn) togglePSKBtn.addEventListener('click', () => {
+        const hidden = compatPSK.textContent === '••••••••';
+        compatPSK.textContent = hidden ? (compatPSK.dataset.psk || '—') : '••••••••';
+        togglePSKBtn.textContent = hidden ? '隐藏' : '显示';
+      });
       const passwordBtn = $('#settings-password-btn');
       if (passwordBtn) passwordBtn.addEventListener('click', openPasswordDialog);
       const resetProblemsBtn = $('#reset-dismissed-problems');

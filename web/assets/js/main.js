@@ -139,7 +139,30 @@
         menu.hidden = !menu.hidden;
         $('#account-btn').setAttribute('aria-expanded', String(!menu.hidden));
       });
+      document.addEventListener('input', (ev) => {
+        const form = ev.target && ev.target.closest ? ev.target.closest('form') : null;
+        if (form && form.id !== 'login-form') form.dataset.dirty = '1';
+        const svc = ev.target && ev.target.closest ? ev.target.closest('[data-service-settings]') : null;
+        if (svc) {
+          svc.dataset.dirty = '1';
+          const bar = $('#service-dirty-hint'); const discard = $('#discard-service-settings'); const save = $('#save-service-settings');
+          if (bar) bar.hidden = false; if (discard) discard.hidden = false; if (save) save.disabled = false;
+        }
+      });
+      document.addEventListener('change', (ev) => {
+        const form = ev.target && ev.target.closest ? ev.target.closest('form') : null;
+        if (form && form.id !== 'login-form') form.dataset.dirty = '1';
+        const svc = ev.target && ev.target.closest ? ev.target.closest('[data-service-settings]') : null;
+        if (svc) {
+          svc.dataset.dirty = '1';
+          const bar = $('#service-dirty-hint'); const discard = $('#discard-service-settings'); const save = $('#save-service-settings');
+          if (bar) bar.hidden = false; if (discard) discard.hidden = false; if (save) save.disabled = false;
+        }
+      });
       document.addEventListener('click', (ev) => {
+        if (ev.target.closest('#discard-service-settings')) {
+          S.status = S.status; render(); showToast('已放弃未保存的服务设置', 'success'); return;
+        }
         if (!ev.target.closest('.account')) {
           $('#account-menu').hidden = true;
           $('#account-btn').setAttribute('aria-expanded', 'false');
@@ -163,8 +186,8 @@
       });
       $('#password-dialog').addEventListener('cancel', () => { $('#password-error').textContent = ''; });
 
-      $('#drawer-close').addEventListener('click', closeDrawer);
-      $('#drawer-backdrop').addEventListener('click', closeDrawer);
+      $('#drawer-close').addEventListener('click', requestCloseDrawer);
+      $('#drawer-backdrop').addEventListener('click', requestCloseDrawer);
 
       document.addEventListener('click', (ev) => {
         if (ev.target.closest('[data-dismiss-problems]')) {
@@ -172,21 +195,15 @@
           showToast('已不再提示当前问题', 'success');
           return;
         }
+        const userFilterChip = ev.target.closest('[data-user-filter-set]');
+        if (userFilterChip) {
+          S.userFilter = userFilterChip.dataset.userFilterSet || 'all';
+          render();
+          return;
+        }
         const billingUser = ev.target.closest('[data-open-billing]');
         if (billingUser) {
-          const username = billingUser.dataset.openBilling;
-          openDrawer('edit', username);
-          setTimeout(() => {
-            const form = $('#billing-form');
-            if (form) form.scrollIntoView({ block: 'start' });
-            const heading = $('#billing-section-title');
-            if (heading) heading.classList.add('focus-flash');
-            const summary = document.querySelector('#drawer-body .usage-summary');
-            if (summary) {
-              summary.classList.add('billing-focus');
-              setTimeout(() => summary.classList.remove('billing-focus'), 1500);
-            }
-          }, 30);
+          openDrawer('edit', billingUser.dataset.openBilling, 'billing');
           return;
         }
         const openUser = ev.target.closest('[data-open-user]');
