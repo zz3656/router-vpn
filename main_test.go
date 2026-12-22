@@ -199,6 +199,12 @@ func TestL2TPConfigTexts(t *testing.T) {
 			t.Errorf("ipsec config missing %q", want)
 		}
 	}
+	if !strings.Contains(ipsec, "dpddelay=60s") || !strings.Contains(ipsec, "dpdtimeout=180s") {
+		t.Error("ipsec config must use dpddelay=60s with dpdtimeout=180s (dpdtimeout must exceed dpddelay or iKuai SAs drop every ~6 minutes)")
+	}
+	if strings.Contains(ipsec, "dpddelay=300s") || strings.Contains(ipsec, "dpdtimeout=120s") {
+		t.Error("ipsec config still has the old 300s/120s DPD timers that kill iKuai L2TP SAs after ~5 minutes")
+	}
 	if strings.Contains(ipsec, "uniqueids=no") {
 		t.Error("ipsec config must replace old SAs from the same peer (uniqueids=yes)")
 	}
