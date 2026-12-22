@@ -27,6 +27,9 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y wireguard-tools
+
       - name: Compute version and release notes
         id: meta
         run: python3 scripts/ci-release.py --output-dir dist/release --write-version
