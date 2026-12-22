@@ -396,6 +396,9 @@
     }
     .service-row:last-child { border-bottom: 0; }
     .service-row.overview { grid-template-columns: minmax(200px, 1.3fr) minmax(150px, 1fr) auto auto; }
+    .service-port-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; padding: 0 18px 16px; }
+    .service-port-form .field { flex: 1 1 240px; margin: 0; }
+    .service-port-form .form-error { flex: 1 1 100%; margin: 0; }
     .service-name { font-weight: 650; font-size: 15px; }
     .service-desc { color: var(--muted); font-size: 12px; margin-top: 3px; }
     .service-endpoint { color: var(--ink); overflow-wrap: anywhere; }
@@ -2297,17 +2300,59 @@
     function renderServices() {
       const services = S.status ? S.status.services : {};
       const defs = Object.keys(serviceDefs);
+      const defaultPorts = { openvpn: 1194, l2tp: 1701, wireguard: 51820 };
+      const portHints = {
+        openvpn: 'UDP 监听端口，默认 1194；保存会重写服务端配置并重启 OpenVPN，客户端需同步改端口。',
+        l2tp: 'xl2tpd UDP 端口，默认 1701；IPsec IKE 仍使用固定 500/4500；保存会重启 strongSwan 与 xl2tpd。',
+        wireguard: 'UDP 监听端口，默认 51820；保存会重写 wg0.conf、客户端 Endpoint 并重启 WireGuard。'
+      };
       return `<section class="section">
         <div class="section-head"><h2>协议服务</h2><span class="subtle">启停操作会直接作用于 systemd 服务</span></div>
         <div class="stack">${defs.map((k) => {
           const svc = services[k] || {};
           const def = serviceDefs[k];
+          const port = svc.port || defaultPorts[k];
           return `<div class="panel">
             ${serviceRow({ key: k, ...svc }, false)}
+            <div class="service-port-form">
+              <div class="field"><label for="service-port-${k}">${esc(def.name)} 监听端口</label><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><span class="subtle">${esc(portHints[k])}</span></div>
+              <button type="button" data-service-port-save="${k}">保存端口</button>
+              <p class="form-error" data-service-port-error="${k}" role="alert"></p>
+            </div>
             <div class="notice" style="margin:0 18px 18px"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
         }).join('')}</div>
       </section>`;
+    }
+
+    async function saveServicePort(button) {
+      const name = button.dataset.servicePortSave;
+      const input = document.querySelector(`[data-service-port-input="${name}"]`);
+      const err = document.querySelector(`[data-service-port-error="${name}"]`);
+      const label = (serviceDefs[name] && serviceDefs[name].name) || name;
+      if (!input) return;
+      const port = Number(input.value.trim());
+      if (err) err.textContent = '';
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        if (err) err.textContent = '端口需为 1-65535 之间的整数';
+        return;
+      }
+      const active = S.status && S.status.services && S.status.services[name] && S.status.services[name].active;
+      if (active) {
+        const ok = await confirmDialog(`修改 ${label} 端口？`, `保存后会重写配置并重启 ${label}，现有客户端需要改到新端口后重连。`, '保存端口');
+        if (!ok) return;
+      }
+      button.disabled = true;
+      try {
+        await api('/api/services/' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify({ action: 'port', port }) });
+        showToast(`${label} 端口已保存为 ${port}`, 'success');
+        await loadData();
+      } catch (e) {
+        if (err) err.textContent = e.message;
+        else showToast(e.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function filteredSessions() {
@@ -2404,23 +2449,8 @@
                 <input id="settings-dns" type="text" value="${esc(dns)}" placeholder="223.5.5.5, 119.29.29.29" autocomplete="off" required>
                 <span class="subtle">IPv4，逗号或空格分隔，最多 4 个。</span>
               </div>
-              <div class="field">
-                <label for="settings-openvpn-port">OpenVPN 端口</label>
-                <input id="settings-openvpn-port" type="number" min="1" max="65535" step="1" value="${ovpnPort}" inputmode="numeric" required>
-                <span class="subtle">默认 1194，可改为自定义 UDP 端口；请避免占用 443 等常用端口，并同步修改路由器客户端。</span>
-              </div>
-              <div class="field">
-                <label for="settings-l2tp-port">L2TP 端口</label>
-                <input id="settings-l2tp-port" type="number" min="1" max="65535" step="1" value="${l2tpPort}" inputmode="numeric" required>
-                <span class="subtle">默认 1701；IPsec IKE 仍使用固定 UDP 500/4500。修改后路由器 L2TP 的“服务器端口”需同步修改。</span>
-              </div>
-              <div class="field">
-                <label for="settings-wireguard-port">WireGuard 端口</label>
-                <input id="settings-wireguard-port" type="number" min="1" max="65535" step="1" value="${wgPort}" inputmode="numeric" required>
-                <span class="subtle">默认 51820；修改后下载的 WireGuard 配置 Endpoint 端口会同步更新，并重启 WireGuard。</span>
-              </div>
             </div>
-            <p class="subtle">保存后，DNS 或 OpenVPN 端口变化会重启运行中的 OpenVPN，公网地址或 L2TP 端口变化会重启运行中的 L2TP/IPsec，WireGuard 端口变化会重启 WireGuard；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。</p>
+            <p class="subtle">保存后，DNS 变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。各协议监听端口请在“服务”页面分别修改。</p>
             <p class="form-error" id="settings-error" role="alert"></p>
             <div class="settings-actions">
               <button class="primary" type="submit" id="settings-save">保存设置</button>
@@ -2480,35 +2510,17 @@
       ev.preventDefault();
       const err = $('#settings-error');
       const host = $('#settings-host').value.trim();
-      const portRaw = $('#settings-openvpn-port').value.trim();
-      const openvpn_port = Number(portRaw);
-      const l2tp_port = Number($('#settings-l2tp-port').value.trim());
-      const wireguard_port = Number($('#settings-wireguard-port').value.trim());
       const dns = $('#settings-dns').value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
       err.textContent = '';
-      for (const [name, p] of [['OpenVPN', openvpn_port], ['L2TP', l2tp_port], ['WireGuard', wireguard_port]]) {
-        if (!Number.isInteger(p) || p < 1 || p > 65535) {
-          err.textContent = `${name} 端口需为 1-65535 之间的整数`;
-          return;
-        }
-        if (p === 8080 || p === 500 || p === 4500) {
-          err.textContent = `端口 ${p} 已被面板或 IPsec 固定端口占用`;
-          return;
-        }
-      }
-      if (new Set([openvpn_port, l2tp_port, wireguard_port]).size !== 3) {
-        err.textContent = 'OpenVPN、L2TP、WireGuard 不能使用相同端口';
-        return;
-      }
-      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(',')) || openvpn_port !== Number(S.status.openvpn_port || 1194) || l2tp_port !== Number(S.status.l2tp_port || 1701) || wireguard_port !== Number(S.status.wireguard_port || 51820);
+      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(','));
       if (changed && Object.values(S.status.services || {}).some((s) => s.active)) {
-        const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN、L2TP/IPsec 或 WireGuard 服务可能重启，现有客户端需要重新连接。', '保存设置');
+        const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN 或 L2TP/IPsec 服务可能重启，现有客户端需要重新连接。', '保存设置');
         if (!ok) return;
       }
       const button = $('#settings-save');
       button.disabled = true;
       try {
-        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, openvpn_port, l2tp_port, wireguard_port, dns }) });
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, dns }) });
         showToast('设置已保存', 'success');
         await loadData();
       } catch (e) {
@@ -3168,6 +3180,8 @@
         if (ev.target.closest('#open-history-btn')) { openHistoryDialog(); return; }
         const svcBtn = ev.target.closest('[data-service-action]');
         if (svcBtn) { handleServiceAction(svcBtn); return; }
+        const svcPortBtn = ev.target.closest('[data-service-port-save]');
+        if (svcPortBtn) { saveServicePort(svcPortBtn); return; }
         const closeSessionBtn = ev.target.closest('[data-close-protocol]');
         if (closeSessionBtn) { closeSession(closeSessionBtn); return; }
         const copyBtn = ev.target.closest('[data-copy]');

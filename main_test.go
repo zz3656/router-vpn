@@ -131,6 +131,42 @@ func TestNormalizeStateDefaultsOpenVPNPort(t *testing.T) {
 	}
 }
 
+func TestServicePortUpdatesAndConflicts(t *testing.T) {
+	dir := t.TempDir()
+	oldState, oldEvents := statePath, eventsPath
+	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
+	defer func() { statePath, eventsPath = oldState, oldEvents }()
+	a := &App{State: State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}, skipApplyFiles: true}
+	if err := a.setServicePort("openvpn", 8443); err != nil {
+		t.Fatalf("openvpn port update: %v", err)
+	}
+	if a.State.OpenVPNPort != 8443 {
+		t.Fatalf("openvpn port = %d, want 8443", a.State.OpenVPNPort)
+	}
+	if err := a.setServicePort("l2tp", 8443); err == nil {
+		t.Fatal("expected duplicate port to be rejected")
+	}
+	if err := a.setServicePort("l2tp", 1702); err != nil {
+		t.Fatalf("l2tp port update: %v", err)
+	}
+	if err := a.setServicePort("wireguard", 51821); err != nil {
+		t.Fatalf("wireguard port update: %v", err)
+	}
+	if a.State.L2TPPort != 1702 || a.State.WireGuardPort != 51821 {
+		t.Fatalf("ports = %d/%d, want 1702/51821", a.State.L2TPPort, a.State.WireGuardPort)
+	}
+	// Settings save without port fields must preserve custom service ports.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"public_host":"vpn.example.com","dns":["1.1.1.1"]}`))
+	a.handleSettings(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settings save status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if a.State.OpenVPNPort != 8443 || a.State.L2TPPort != 1702 || a.State.WireGuardPort != 51821 {
+		t.Fatalf("settings save reset custom ports: %+v", []int{a.State.OpenVPNPort, a.State.L2TPPort, a.State.WireGuardPort})
+	}
+}
+
 func TestCustomL2TPAndWireGuardPorts(t *testing.T) {
 	st := State{DNS: []string{"1.1.1.1"}, L2TPPort: 1702, WireGuardPort: 51821}
 	if xl2tp := xl2tpdConfText(st); !strings.Contains(xl2tp, "port = 1702\n") || strings.Contains(xl2tp, "port = 1701\n") {
