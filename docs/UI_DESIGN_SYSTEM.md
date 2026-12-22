@@ -1,6 +1,6 @@
 # RouterVPN UI 设计规范
 
-本文件记录当前管理面板的视觉与交互约定，供后续改动保持一致；实现位于 `web/assets/css/app.css`、`web/assets/js/*.js`。
+本文件记录当前管理面板的视觉与交互约定，供后续改动保持一致；实现位于 `web/assets/css/*.css`（按 tokens / layout / components / responsive / ui-enhancements 拆分）与 `web/assets/js/*.js`。
 
 ## 1. 布局与断点
 
@@ -64,7 +64,7 @@
 - `uiStatusBadge(text, cls, title)`：语义状态徽标
 - `uiEmptyState(title, body)`：统一空状态
 
-按钮、输入框、表格、抽屉等复杂组件仍通过 `app.css` 中的语义类名实现，相关约定见第 4、6 节。
+按钮、输入框、表格、抽屉等复杂控件样式位于 `web/assets/css/components.css`（响应式覆盖在 `responsive.css`，后续增强在 `ui-enhancements.css`），语义约定见第 4、6 节。
 
 ## 7. 视觉回归
 
@@ -99,5 +99,5 @@ UI_BASE_URL=http://127.0.0.1:8080/ UI_ADMIN_USER=admin UI_ADMIN_PASSWORD=... nod
 
 ## 8. 当前限制
 
-- 按钮、输入框、表格、抽屉等复杂组件仍以 `app.css` 语义类名维护；`components.js` 目前覆盖摘要条、筛选 chips、状态徽标与空状态等基础渲染组件。
-- 视觉回归基线为字节级 PNG 对比，对 Chrome 版本与字体环境敏感；跨机器对比时应重新生成基线。
+- 按钮、输入框、表格、抽屉等复杂控件样式已按 CSS 文件拆分维护，`components.js` 负责摘要条、筛选 chips、状态徽标与空状态等共享渲染函数。
+- 视觉回归默认容忍每通道 ≤3 色阶、最多 0.1% 像素差异（可用 `UI_PIXEL_TOLERANCE` / `UI_MAX_DIFF_RATIO` 调整）；跨 Chrome 版本或字体环境仍建议重新生成基线。

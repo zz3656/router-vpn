@@ -56,6 +56,6 @@ sudo -n /usr/local/sbin/router-vpn-admin status
 
 ## UI 检查脚本
 
-- `node dev/ui-regression.mjs`：无依赖 Chrome CDP 截图对比（基线 `docs/ui-baseline/`，50 张；需要本机 Chrome 和运行中的面板）。
+- `node dev/ui-regression.mjs`：无依赖 Chrome CDP 截图对比（基线 `docs/ui-baseline/`，50 张；需要本机 Chrome 和运行中的面板；默认允许每通道 ≤3 色阶、0.1% 像素差异，可用 `UI_PIXEL_TOLERANCE` / `UI_MAX_DIFF_RATIO` 调整）。
   - `UPDATE_UI_BASELINE=1 node dev/ui-regression.mjs` 更新基线。
 - `UI_BASE_URL=... UI_ADMIN_USER=... UI_ADMIN_PASSWORD=... node dev/ui-live-smoke.mjs`：真实后端逐页 UI 冒烟（桌面 + 移动，检查 JS 错误与横向溢出）。
