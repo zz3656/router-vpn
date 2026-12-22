@@ -174,3 +174,11 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - 在线连接表拆分为独立“实时速率”和“累计流量”两列，“累计流量”下明确区分“本次连接累计”和“本期累计”，并注明单位/口径。
 - 修复本期累计小于本次连接的问题：`settleUsage` 首次见到在线会话时计入其当前累计计数；旧账本若本期累计低于在线会话计数，下一轮自动补齐差额。本机/VPS/预览的 `/api/sessions` 现均满足 `period_rx_bytes`/`period_tx_bytes` 不小于对应会话的 `bytes_rx`/`bytes_tx`（VPS `xunmeng` 本次累计与本期累计已对齐为 48,312 B；预览 `alice` 本次累计与本期累计已对齐为 123,456 / 654,321 B）。
 - 新增 `TestSettleUsageCountsInitialSessionAndHealsShortLedger`；`gofmt`、`go vet ./...`、`go test -count=1 ./...`、`node --check` 通过；预览 1440px 验证表头“实时速率 | 累计流量”和两行累计口径。
+
+## 2026-12-22 20:25 重新部署 GitHub 最新 main（7cfac26）
+
+部署二进制 SHA256：`3a8e95ad5e10474b8f113bf1892fb017796cc393ca714953297bae16e2bef792`（由当前 `main` HEAD `7cfac26` 重新构建并上传 VPS `/opt/router-vpn/router-vpn`；仅重启 `router-vpn.service`，其余五个协议/NAT 单元保持 active）。
+
+- 部署前本地 `go test ./...` 通过；VPS 面板启动后 state 为 schema 8，`/api/problems` 返回 `items: []`。
+- 验证：VPS `router-vpn.service` active，二进制 SHA 与本地构建一致；面板公网 HTTP 200；API 登录 200，`/api/status` 显示 `public_host=66.245.217.150`、OpenVPN/L2TP/WireGuard 均 running；用户 `xunmeng` 保持原有全协议行为、`tplinkvps` 为仅 L2TP 且 `max_sessions=1`；4 条计费规则均在；`/api/sessions` 当前为空。
+- 旧二进制保留为 `/opt/router-vpn/router-vpn.prev.<时间戳>`，未改动 `/var/lib/router-vpn` 下的用户与计费数据。
