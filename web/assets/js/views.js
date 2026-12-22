@@ -98,11 +98,11 @@
         return `<tr>
           <td class="col-select"><input type="checkbox" class="user-select" data-select-user="${esc(u.username)}" aria-label="选择用户 ${esc(u.username)}" ${S.selectedUsers.has(u.username) ? 'checked' : ''}></td>
           <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle user-note-line" title="${esc(u.note)}">${esc(u.note)}</div>` : ''}<div class="user-meta-line"><span class="service-badges">${serviceBadgesHtml(u)}</span><span class="subtle">${u.max_sessions > 0 ? `最多 ${u.max_sessions} 路` : '拨号不限'}</span></div></td>
-          <td><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
-          <td><code>${esc(u.l2tp_address || '—')}</code></td>
-          <td><code>${esc(u.wg_address || '—')}</code></td>
-          <td class="subtle">${esc(usageText)}</td>
-          <td><div class="row-actions"><button type="button" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
+          <td data-label="状态"><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
+          <td data-label="L2TP IP"><code>${esc(u.l2tp_address || '—')}</code></td>
+          <td data-label="WireGuard IP"><code>${esc(u.wg_address || '—')}</code></td>
+          <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
+          <td data-label="操作"><div class="row-actions"><button type="button" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
         </tr>`;
       }).join('');
     }
@@ -201,7 +201,16 @@
           <td><div class="row-actions"><button type="button" data-edit-rule="${esc(r.id)}">编辑</button><button type="button" class="danger" data-delete-rule="${esc(r.id)}">删除</button></div></td>
         </tr>`;
       }).join('');
+      const assignedUsers = S.users.filter((u) => u.billing_rule_id).length;
+      const limitedRules = rules.filter((r) => Number(r.upload_kbps || 0) > 0 || Number(r.download_kbps || 0) > 0).length;
+      const pricedRules = rules.filter((r) => Number(r.price_per_gb_cents || 0) > 0).length;
       return `<section class="section">
+        <section class="summary-strip billing-summary" aria-label="计费规则概览">
+          <div class="summary-item"><div class="label">规则总数</div><div class="value">${rules.length} 条</div></div>
+          <div class="summary-item"><div class="label">已套用用户</div><div class="value">${assignedUsers} / ${S.users.length} 人</div></div>
+          <div class="summary-item"><div class="label">限速规则</div><div class="value">${limitedRules} 条</div></div>
+          <div class="summary-item"><div class="label">按量计费规则</div><div class="value">${pricedRules} 条</div></div>
+        </section>
         <div class="section-head"><h2>计费规则</h2><span class="subtle">规则是模板：添加用户时选择套用；编辑规则会同步到仍在套用该规则的用户</span></div>
         <div class="toolbar">
           <span class="count">共 ${rules.length} 条规则</span>
@@ -463,8 +472,10 @@
     }
 
     function renderLogs() {
+      const counts = { all: (S.events || []).length, info: 0, warn: 0, error: 0 };
+      (S.events || []).forEach((e) => { if (counts[e.level] !== undefined) counts[e.level]++; });
       const levels = [['all', '全部'], ['info', '信息'], ['warn', '警告'], ['error', '错误']];
-      const levelChips = levels.map(([value, label]) => `<button type="button" class="filter-chip" data-event-level="${value}" aria-pressed="${S.eventFilter === value ? 'true' : 'false'}">${label}</button>`).join('');
+      const levelChips = levels.map(([value, label]) => `<button type="button" class="filter-chip" data-event-level="${value}" aria-pressed="${S.eventFilter === value ? 'true' : 'false'}">${label} <span>${counts[value]}</span></button>`).join('');
       const categoryOptions = Object.entries(EVENT_CATEGORY_LABELS)
         .map(([value, label]) => `<option value="${value}" ${S.eventCategory === value ? 'selected' : ''}>${label}</option>`).join('');
       return `<div class="filter-chips" role="group" aria-label="按事件级别筛选">${levelChips}</div>

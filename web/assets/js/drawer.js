@@ -83,7 +83,16 @@
       const wgAllowed = allowed.includes('wireguard');
       const l2tpPSK = user.l2tp_psk || (S.status && S.status.l2tp_psk) || '';
       S.drawerDirty = false;
-      body.innerHTML = `<div class="drawer-tabs" role="tablist" aria-label="用户详情分区">
+      const userOnline = (S.sessions || []).some((sess) => sess.online && sess.username === user.username);
+      const userStatusLabel = !user.enabled ? (disabledText || '已停用') : (userOnline ? '在线' : '离线');
+      const userStatusClass = !user.enabled ? 'disabled' : (userOnline ? 'online' : 'offline');
+      body.innerHTML = `<div class="drawer-user-summary">
+          <span class="badge ${userStatusClass}">${esc(userStatusLabel)}</span>
+          <span class="subtle">开通：${esc(allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join(' / ') || '无')}</span>
+          ${l2tpAllowed ? `<span class="subtle">L2TP ${esc(user.l2tp_address || '—')}</span>` : ''}
+          ${wgAllowed ? `<span class="subtle">WireGuard ${esc(user.wg_address || '—')}</span>` : ''}
+        </div>
+        <div class="drawer-tabs" role="tablist" aria-label="用户详情分区">
           <button type="button" class="drawer-tab" data-drawer-tab="access" role="tab">接入与权限</button>
           <button type="button" class="drawer-tab" data-drawer-tab="billing" role="tab">计费与配额</button>
           <button type="button" class="drawer-tab" data-drawer-tab="credentials" role="tab">凭据与配置</button>
