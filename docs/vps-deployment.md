@@ -182,3 +182,11 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - 部署前本地 `go test ./...` 通过；VPS 面板启动后 state 为 schema 8，`/api/problems` 返回 `items: []`。
 - 验证：VPS `router-vpn.service` active，二进制 SHA 与本地构建一致；面板公网 HTTP 200；API 登录 200，`/api/status` 显示 `public_host=66.245.217.150`、OpenVPN/L2TP/WireGuard 均 running；用户 `xunmeng` 保持原有全协议行为、`tplinkvps` 为仅 L2TP 且 `max_sessions=1`；4 条计费规则均在；`/api/sessions` 当前为空。
 - 旧二进制保留为 `/opt/router-vpn/router-vpn.prev.<时间戳>`，未改动 `/var/lib/router-vpn` 下的用户与计费数据。
+
+## 2026-12-22 20:38 生产 VPS 23.106.136.88 升级到最新 main（7cfac26）
+
+生产 VPS `23.106.136.88` 从旧二进制 SHA `29701950...` 升级到 `3a8e95ad5e10474b8f113bf1892fb017796cc393ca714953297bae16e2bef792`（由当前 `main` 构建；仅重启 `router-vpn.service`，其余五个 VPN/NAT 单元保持 active）。
+
+- 升级前备份：旧二进制 `/opt/router-vpn/router-vpn.prev.<时间戳>`、旧状态 `/var/lib/router-vpn/state.json.prev.<时间戳>`。
+- 启动后 state 从 schema 3 自动迁移到 schema 8；原生产用户 `xunmeng` 保留，补入 4 条预置计费规则。
+- 验证：面板 `http://23.106.136.88:8080/` HTTP 200；API 登录 200；`/api/problems` 为 `items: []`；OpenVPN/L2TP/WireGuard 均 running；`/api/sessions` 当前为空。
