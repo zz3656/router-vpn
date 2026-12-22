@@ -62,3 +62,36 @@ bash install-vps-remote.sh --host VPS_IP --binary /tmp/router-vpn [--panel-port 
 ```
 
 重复运行是幂等的：已有 state 时只替换二进制并重启面板服务，不重启正在运行的 OpenVPN/L2TP/WireGuard 守护进程。
+
+## 基于 GitHub 的在线安装 / 更新
+
+适合已有 GitHub 访问权限的 VPS；不需要本地仓库。仓库为私有，需要 `GITHUB_TOKEN`（repo 读取权限）。
+
+```sh
+export GITHUB_TOKEN=ghp_xxx
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+  -H "Accept: application/vnd.github.raw+json" \
+  "https://api.github.com/repos/zz3656/router-vpn/contents/scripts/install-vps-online.sh?ref=main" \
+  | sudo -E bash -s -- --host VPS_IP [--panel-port 28473]
+```
+
+脚本流程：
+1. 通过 GitHub API 拉取 `main` 分支的 `scripts/install-vps-remote.sh`
+2. 读取 GitHub 最新 Release，找到资产 `router-vpn-linux-amd64` 并下载
+3. 校验 ELF 头后执行远程安装脚本：首次安装执行 `init`；已有 `state.json` 时进入升级模式
+4. 临时文件在结束后自动清理，Token 只从环境变量读取，不落盘
+
+### 发布带二进制的 Release
+
+在线安装依赖最新 Release 中的 `router-vpn-linux-amd64` 资产。每次发布新版本前：
+
+```sh
+cd ~/projects/router-vpn
+# 修改 version.go，运行测试并构建
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dist/router-vpn .
+git add -A && git commit -m 'Release vX.Y.Z: ...' && git push origin main
+gh release create vX.Y.Z dist/router-vpn#router-vpn-linux-amd64 --title vX.Y.Z --generate-notes
+```
+
+如果仓库改为公开，在线命令可以去掉 `GITHUB_TOKEN` 和 `Authorization` 头。
+

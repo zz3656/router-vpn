@@ -17,6 +17,28 @@
 
 尚未包含的协议：IKEv2、PPTP、SSTP。PPTP 已过时且在 Ubuntu 26.04 官方源中不可用。
 
+## GitHub 在线安装 / 更新
+
+仓库为私有仓库，VPS 需要设置具有 repo 读取权限的 `GITHUB_TOKEN`（不要在命令行参数或仓库中明文保存）：
+
+```sh
+export GITHUB_TOKEN=ghp_xxx
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+  -H "Accept: application/vnd.github.raw+json" \
+  "https://api.github.com/repos/zz3656/router-vpn/contents/scripts/install-vps-online.sh?ref=main" \
+  | sudo -E bash -s -- --host VPS_IP
+```
+
+脚本会从 GitHub 获取最新 Release 的预编译 Linux amd64 二进制（资产名 `router-vpn-linux-amd64`）和 `main` 上的远程安装脚本，自动完成首次安装或升级（已有 `state.json` 时只替换二进制并重启面板）。首次安装可追加 `--panel-port 28473`。
+
+如果仓库改为公开，可以去掉 `GITHUB_TOKEN` 和 `Authorization` 请求头。发布新版本时需同时上传 Release 资产：
+
+```sh
+gh release create v1.0.1 dist/router-vpn#router-vpn-linux-amd64 --title v1.0.1 --generate-notes
+```
+
+详细说明见 `docs/vps-install.md`。
+
 ## 当前部署
 
 - 局域网实验环境：服务端 `172.16.0.2`，面板 `http://172.16.0.2:8080/`
