@@ -259,6 +259,9 @@ type App struct {
 	bandwidthMu    sync.Mutex
 	bandwidthSig   string
 	skipApplyFiles bool // tests only: avoid writing system VPN configs
+
+	updateMu sync.Mutex
+	update   UpdateStatus
 }
 
 func main() {
@@ -314,15 +317,30 @@ func serve() {
 	}
 	a.usage = loadUsageManager(usagePath)
 	a.system = newSystemSamplerWithHistory(historyPath)
+	if cached := loadUpdateCache(); cached.CheckedAt != "" || cached.LatestVersion != "" {
+		a.update = UpdateStatus{
+			LatestVersion: cached.LatestVersion,
+			LatestTag:     cached.LatestTag,
+			ReleaseNotes:  cached.ReleaseNotes,
+			ReleaseURL:    cached.ReleaseURL,
+			PublishedAt:   cached.PublishedAt,
+			CheckedAt:     cached.CheckedAt,
+			Error:         cached.Error,
+		}
+	}
 	go a.system.run()
 	go a.runL2TPReaper()
 	go a.runSessionWatcher()
+	a.startUpdateScheduler()
 	_ = runSystemctl("restart", "router-vpn-nat.service")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth/login", a.handleLogin)
 	mux.HandleFunc("/api/auth/logout", a.withSession(a.handleLogout))
 	mux.HandleFunc("/api/auth/password", a.withSession(a.handleAdminPassword))
 	mux.HandleFunc("/api/version", a.handleVersion)
+	mux.HandleFunc("/api/update", a.withSession(a.handleUpdate))
+	mux.HandleFunc("/api/update/check", a.withSession(a.handleUpdateCheck))
+	mux.HandleFunc("/api/update/apply", a.withSession(a.handleUpdateApply))
 	mux.HandleFunc("/api/me", a.withSession(a.handleMe))
 	mux.HandleFunc("/api/status", a.withSession(a.handleStatus))
 	mux.HandleFunc("/api/system", a.withSession(a.handleSystem))

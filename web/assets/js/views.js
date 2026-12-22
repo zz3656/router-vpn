@@ -627,6 +627,34 @@
       return 28471;
     }
 
+    function releaseNotesHTML(md) {
+      const text = String(md || '').replace(/\r/g, '').trim();
+      if (!text) return '<p class="subtle">该版本没有填写更新说明。</p>';
+      const inline = (s) => esc(s)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      let html = '';
+      let inList = false;
+      const closeList = () => { if (inList) { html += '</ul>'; inList = false; } };
+      text.split('\n').forEach((raw) => {
+        const line = raw.trim();
+        if (!line) { closeList(); return; }
+        const heading = line.match(/^#{1,6}\s+(.*)$/);
+        if (heading) { closeList(); html += `<h4>${inline(heading[1])}</h4>`; return; }
+        const item = line.match(/^[-*]\s+(.*)$/);
+        if (item) {
+          if (!inList) { html += '<ul>'; inList = true; }
+          html += `<li>${inline(item[1])}</li>`;
+          return;
+        }
+        closeList();
+        html += `<p>${inline(line)}</p>`;
+      });
+      closeList();
+      return html;
+    }
+
     function renderSettings() {
       const status = S.status || {};
       const host = status.public_host || '';
@@ -638,6 +666,14 @@
       const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
       const ca = status.openvpn_ca || '';
+      const upd = S.update || {};
+      const currentVersion = upd.current_version || (S.status && S.status.version) || '';
+      const latestVersion = upd.latest_version || '';
+      const updateAvailable = !!upd.update_available;
+      const updateBusy = !!upd.checking || !!upd.applying;
+      const updateStatusText = upd.checking ? '正在检查…' : upd.applying ? '正在更新…'
+        : updateAvailable ? `发现新版本 v${latestVersion}` : (latestVersion ? '已是最新版本' : '尚未检查');
+      const updateNotes = upd.release_notes || '';
       return `<section class="section">
           <div class="section-head"><h2>服务器设置</h2><span class="subtle">修改后保存会重写配置</span></div>
           <form id="settings-form" class="panel settings-form">
@@ -665,6 +701,28 @@
               <span class="subtle">当前管理地址：<code>${esc(host)}:${panelPort}</code></span>
             </div>
           </form>
+        </section>
+        <section class="section" id="update-section">
+          <div class="section-head"><h2>版本更新</h2><span class="subtle">每天 00:00 自动检查 GitHub Releases</span></div>
+          <div class="panel update-panel">
+            <div class="info-list">
+              <div class="info-row"><span class="info-label">当前版本</span><code>v${esc(currentVersion || '—')}</code><span class="subtle">${esc(updateStatusText)}</span></div>
+              <div class="info-row"><span class="info-label">最新版本</span><code>${latestVersion ? 'v' + esc(latestVersion) : '—'}</code><span class="subtle">${upd.published_at ? '发布日期 ' + esc(String(upd.published_at).slice(0, 10)) : ''}</span></div>
+              <div class="info-row"><span class="info-label">上次检查</span><span class="subtle">${upd.checked_at ? esc(fmtTime(upd.checked_at)) : '尚未检查'}</span><span class="subtle">下次自动检查：${upd.next_check_at ? esc(fmtTime(upd.next_check_at)) : '—'}</span></div>
+              ${upd.error ? `<div class="info-row"><span class="info-label">检查结果</span><span class="form-error">${esc(upd.error)}</span></div>` : ''}
+            </div>
+            <div class="update-actions">
+              <button type="button" id="update-check" ${updateBusy ? 'disabled' : ''}>${upd.checking ? '检查中…' : '立即检查'}</button>
+              ${updateAvailable ? `<button type="button" class="primary" id="update-apply" ${updateBusy ? 'disabled' : ''}>${upd.applying ? '更新中…' : '立即更新到 v' + esc(latestVersion)}</button>` : ''}
+            </div>
+            ${latestVersion ? `<details class="update-notes" ${updateAvailable ? 'open' : ''}>
+              <summary>版本说明 v${esc(latestVersion)}</summary>
+              <div class="release-notes">${releaseNotesHTML(updateNotes)}</div>
+              ${upd.release_url ? `<p class="subtle"><a href="${esc(upd.release_url)}" target="_blank" rel="noopener noreferrer">在 GitHub Releases 查看</a></p>` : ''}
+            </details>` : ''}
+            <p class="subtle update-hint">更新会从 GitHub 下载最新 Release 二进制并自动重启面板；VPN 服务与在线连接不会中断。</p>
+            <p class="form-error" id="update-error" role="alert"></p>
+          </div>
         </section>
         <section class="section">
           <div class="section-head"><h2>问题提示</h2><span class="subtle">页面顶部黄色提醒的显示设置</span></div>
@@ -773,9 +831,73 @@
       }
     }
 
+    async function checkForUpdate() {
+      const err = $('#update-error');
+      const btn = $('#update-check');
+      if (err) err.textContent = '';
+      if (btn) { btn.disabled = true; btn.textContent = '检查中…'; }
+      try {
+        const res = await api('/api/update/check', { method: 'POST' });
+        S.update = res;
+        render();
+        showToast(res && res.update_available ? `发现新版本 v${res.latest_version}` : '已检查更新', 'success');
+      } catch (e) {
+        if (err) err.textContent = e.message;
+        showToast(e.message, 'error');
+        const b = $('#update-check'); if (b) b.disabled = false;
+      }
+    }
+
+    async function applyUpdate() {
+      const err = $('#update-error');
+      const upd = S.update || {};
+      const target = upd.latest_version || '';
+      if (!target) return;
+      const ok = await confirmDialog(`更新到 v${target}？`, '将从 GitHub Releases 下载最新二进制并替换面板程序，随后自动重启面板；已运行的 VPN 服务不会中断。', '立即更新');
+      if (!ok) return;
+      if (err) err.textContent = '';
+      const btn = $('#update-apply');
+      if (btn) { btn.disabled = true; btn.textContent = '更新中…'; }
+      let res;
+      try {
+        res = await api('/api/update/apply', { method: 'POST' });
+      } catch (e) {
+        if (err) err.textContent = e.message;
+        showToast(e.message, 'error');
+        const b = $('#update-apply'); if (b) b.disabled = false;
+        return;
+      }
+      if (res && res.restarting === false) {
+        showToast(res.message || '当前已是最新版本', 'success');
+        await loadData();
+        return;
+      }
+      showToast(`正在更新到 v${target}，面板重启后自动刷新…`, 'success');
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      for (let i = 0; i < 80; i++) {
+        try {
+          const r = await fetch('/api/version?_=' + Date.now(), { cache: 'no-store' });
+          if (r.ok) {
+            const data = await r.json();
+            if (String(data.version || '').replace(/^v/i, '') === String(target).replace(/^v/i, '')) {
+              location.reload();
+              return;
+            }
+          }
+        } catch (_) {}
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      if (err) err.textContent = '面板重启超时，请刷新页面确认版本。';
+      showToast('面板重启超时，请刷新页面确认版本', 'error');
+    }
+
     function bindSettingsPage() {
       const form = $('#settings-form');
       if (form) form.addEventListener('submit', saveSettings);
+      const updateCheckBtn = $('#update-check');
+      if (updateCheckBtn) updateCheckBtn.addEventListener('click', checkForUpdate);
+      const updateApplyBtn = $('#update-apply');
+      if (updateApplyBtn) updateApplyBtn.addEventListener('click', applyUpdate);
       const portRandom = $('#settings-panel-port-random');
       if (portRandom) portRandom.addEventListener('click', () => {
         const input = $('#settings-panel-port');

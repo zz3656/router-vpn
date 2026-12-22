@@ -1,6 +1,6 @@
     const S = {
       user: '', csrf: '', page: 'overview', theme: 'light',
-      status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [],
+      status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [], update: null,
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
@@ -175,12 +175,14 @@
 
     async function loadData(quiet = false) {
       try {
-        const [status, users, sessions, events, system, problems, usage, rules] = await Promise.all([
+        const [status, users, sessions, events, system, problems, usage, rules, update] = await Promise.all([
           api('/api/status'), api('/api/users'), api('/api/sessions'), api('/api/events?limit=500'),
           api('/api/system').catch(() => null), api('/api/problems').catch(() => null),
-          api('/api/usage').catch(() => null), api('/api/billing/rules').catch(() => null)
+          api('/api/usage').catch(() => null), api('/api/billing/rules').catch(() => null),
+          api('/api/update').catch(() => null)
         ]);
         S.status = status;
+        if (update) S.update = update;
         S.users = users.users || [];
         S.sessions = sessions.sessions || [];
         S.events = events.events || [];

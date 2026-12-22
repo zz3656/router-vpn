@@ -218,6 +218,14 @@ async function main() {
         closeDrawer();
         return JSON.stringify({ ok: open && !document.querySelector('#drawer').classList.contains('open'), open });
       })()`],
+      ['settings-update-section', `(async () => {
+        goPage('settings'); await new Promise(r => setTimeout(r, 250));
+        const section = document.querySelector('#update-section');
+        const checkBtn = document.querySelector('#update-check');
+        const notes = document.querySelector('.release-notes');
+        const ok = !!section && !!checkBtn && !!document.querySelector('#settings-form');
+        return JSON.stringify({ ok, hasSection: !!section, hasButton: !!checkBtn, hasNotes: !!notes });
+      })()`],
       ['confirm-dialog', `(async () => {
         confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');
         await new Promise(r => setTimeout(r, 120));
