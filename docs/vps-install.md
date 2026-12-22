@@ -65,21 +65,20 @@ bash install-vps-remote.sh --host VPS_IP --binary /tmp/router-vpn [--panel-port 
 
 ## 基于 GitHub 的在线安装 / 更新
 
-适合已有 GitHub 访问权限的 VPS；不需要本地仓库。仓库为私有，需要 `GITHUB_TOKEN`（repo 读取权限）。
+仓库已公开，无需本地仓库，也无需 Token，在 VPS 上直接执行：
 
 ```sh
-export GITHUB_TOKEN=ghp_xxx
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-  -H "Accept: application/vnd.github.raw+json" \
-  "https://api.github.com/repos/zz3656/router-vpn/contents/scripts/install-vps-online.sh?ref=main" \
-  | sudo -E bash -s -- --host VPS_IP [--panel-port 28473]
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
+  | sudo bash -s -- --host VPS_IP [--panel-port 28473]
 ```
 
 脚本流程：
 1. 通过 GitHub API 拉取 `main` 分支的 `scripts/install-vps-remote.sh`
 2. 读取 GitHub 最新 Release，找到资产 `router-vpn-linux-amd64` 并下载
 3. 校验 ELF 头后执行远程安装脚本：首次安装执行 `init`；已有 `state.json` 时进入升级模式
-4. 临时文件在结束后自动清理，Token 只从环境变量读取，不落盘
+4. 临时文件在结束后自动清理
+
+可选设置 `GITHUB_TOKEN` 仅用于提高 GitHub API 速率限制（未认证 API 为每小时 60 次），不是必需。
 
 ### 发布带二进制的 Release
 
@@ -94,5 +93,5 @@ cp dist/router-vpn dist/router-vpn-linux-amd64
 gh release create vX.Y.Z dist/router-vpn-linux-amd64 --title vX.Y.Z --generate-notes
 ```
 
-如果仓库改为公开，在线命令可以去掉 `GITHUB_TOKEN` 和 `Authorization` 头。
+如果后续将仓库重新改为私有，可在命令中设置 `GITHUB_TOKEN`，脚本会自动携带 `Authorization: Bearer` 请求头。
 
