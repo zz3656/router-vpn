@@ -65,6 +65,7 @@ func initInstall() error {
 		AdminUser:          "admin",
 		AdminPassword:      adminPass,
 		PublicHost:         publicHost,
+		OpenVPNPort:        defaultOpenVPNPort,
 		DNS:                append([]string(nil), defaultDNS...),
 		L2TPPSK:            psk,
 		WGServerPrivateKey: wgPriv,
@@ -89,7 +90,7 @@ func initInstall() error {
 	if err := writeWireGuardConfig(st); err != nil {
 		return err
 	}
-	if err := writeNATScript(); err != nil {
+	if err := writeNATScript(st); err != nil {
 		return err
 	}
 	if err := writeSystemdUnits(); err != nil {
@@ -222,18 +223,24 @@ management /var/run/router-vpn-openvpn.sock unix
 status /var/lib/router-vpn/openvpn-status.txt 2
 status-version 3
 verb 3
-`, openVPNPort, openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, dnsPushes.String())
+`, openVPNPortOf(st), openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, dnsPushes.String())
 }
 
-func openVPNClientConfig(publicHost string, user User) (string, error) {
+func openVPNClientConfig(publicHost string, port int, user User) (string, error) {
+	if port < 1 || port > 65535 {
+		port = defaultOpenVPNPort
+	}
 	ca, err := os.ReadFile(filepath.Join(openVPNDir, "ca.crt"))
 	if err != nil {
 		return "", err
 	}
-	return openVPNClientConfigText(publicHost, string(ca), user), nil
+	return openVPNClientConfigText(publicHost, string(ca), user, port), nil
 }
 
-func openVPNClientConfigText(publicHost, ca string, user User) string {
+func openVPNClientConfigText(publicHost, ca string, user User, port int) string {
+	if port < 1 || port > 65535 {
+		port = defaultOpenVPNPort
+	}
 	return fmt.Sprintf(`client
 dev tun
 proto udp
@@ -251,7 +258,7 @@ verb 3
 <ca>
 %s
 </ca>
-`, publicHost, openVPNPort, strings.TrimSpace(ca))
+`, publicHost, port, strings.TrimSpace(ca))
 }
 
 func writeL2TPConfigs(st State) error {
@@ -512,12 +519,12 @@ func wgGenPSK() (string, error) {
 	return execute("wg", "genpsk")
 }
 
-func writeNATScript() error {
-	return os.WriteFile(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText()), 0755)
+func writeNATScript(st State) error {
+	return os.WriteFile(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText(st)), 0755)
 }
 
-func natScriptText() string {
-	return `#!/bin/sh
+func natScriptText(st State) string {
+	return fmt.Sprintf(`#!/bin/sh
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 WAN=$(ip -4 route show default | awk '{print $5}' | head -n1)
@@ -549,11 +556,11 @@ ip rule show | grep -q '^8002:.*from 10.77.0.0/24 lookup main' || \
 # inbound traffic. Open the panel and protocol ports so a fresh deployment is
 # reachable without manual firewall edits.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    for rule in 8080/tcp 1194/udp 1701/udp 500/udp 4500/udp 51820/udp; do
+    for rule in 8080/tcp %d/udp 1701/udp 500/udp 4500/udp 51820/udp; do
         ufw allow "$rule" >/dev/null 2>&1 || true
     done
 fi
-`
+`, openVPNPortOf(st))
 }
 
 func writeSystemdUnits() error {

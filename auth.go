@@ -185,6 +185,10 @@ func normalizeState(st *State) bool {
 		st.DNS = append([]string(nil), defaultDNS...)
 		changed = true
 	}
+	if st.OpenVPNPort < 1 || st.OpenVPNPort > 65535 {
+		st.OpenVPNPort = defaultOpenVPNPort
+		changed = true
+	}
 	if st.Schema < 3 {
 		st.Schema = 3
 		changed = true
