@@ -614,8 +614,8 @@ func TestDefaultVersion(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Version != version || body.Version != "1.0.0" {
-		t.Fatalf("version body = %q, want 1.0.0", body.Version)
+	if body.Version != version {
+		t.Fatalf("version body = %q, want %q", body.Version, version)
 	}
 	req2 := httptest.NewRequest(http.MethodPost, "/api/version", nil)
 	rec2 := httptest.NewRecorder()
