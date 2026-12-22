@@ -190,3 +190,13 @@ VPS 与本机部署二进制 SHA256：`5185436340173bfa9311ed9005ae08e6014f56c22
 - 升级前备份：旧二进制 `/opt/router-vpn/router-vpn.prev.<时间戳>`、旧状态 `/var/lib/router-vpn/state.json.prev.<时间戳>`。
 - 启动后 state 从 schema 3 自动迁移到 schema 8；原生产用户 `xunmeng` 保留，补入 4 条预置计费规则。
 - 验证：面板 `http://23.106.136.88:8080/` HTTP 200；API 登录 200；`/api/problems` 为 `items: []`；OpenVPN/L2TP/WireGuard 均 running；`/api/sessions` 当前为空。
+
+## 2026-12-22 23:12 两个 VPS 升级到最新 main（0066e15）
+
+测试 VPS `66.245.217.150` 与生产 VPS `23.106.136.88` 均由 `3a8e95ad5e10474b8f113bf1892fb017796cc393ca714953297bae16e2bef792` 升级到 `4a45f91c140d0bfbb56e00acaa67eb080b5b77891575ec5859d724f1006c052f`（本地 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 构建，提交 `0066e15`）。上传前校验压缩包 SHA-256 `b7bcdcc7e1116140c770bef69ee8af0ac497900246e06684fc3f8719b8184ee2`；升级前两台 `/api/sessions` 均为空，未中断任何在线用户。
+
+- 备份：测试 VPS `router-vpn.prev.20261222151147` / `state.json.prev.20261222151147`；生产 VPS `router-vpn.prev.20261222151152` / `state.json.prev.20261222151152`。
+- 面板启动自动重写受管配置并重启 `router-vpn-nat.service`；为加载新配置，同时重启了 `router-vpn-openvpn.service`、`strongswan-starter.service`、`xl2tpd.service`（OpenVPN 移除 `keepalive 10 60`；IPsec `forceencaps=no`；NAT 增加 `ip rule ... lookup main pref 8000-8002`）。WireGuard 未重启。
+- 验证（两台一致）：二进制 SHA 与本地构建一致；六个 systemd 单元全部 active；监听 8080/tcp、1194/udp、1701/udp、500/4500/udp、51820/udp；`ip rule` 8000–8002 存在；`router-vpn.service` 面板本地与公网（绑定 `172.16.0.2`）HTTP 200；API 登录 200、state schema 8、`/api/problems` 为 `items: []`、OpenVPN/L2TP/WireGuard running、4 条计费规则保留、`/api/sessions` 为空。
+- 用户保留：测试 VPS `xunmeng`、`tplinkvps`；生产 VPS `xunmeng`、`ikuai_prod`、`ikuai_prod_ovpn`。
+- 日志启动仅有原有的 `verify-client-cert none` 与 `--keepalive option is missing` 警告，无配置/启动错误。
