@@ -1337,7 +1337,7 @@
     function sessionTable(sessions) {
       if (!sessions.length) return '<div class="empty"><strong>当前没有在线会话</strong>路由器或客户端连接后会显示在这里。</div>';
       return `<div class="panel table-wrap"><table>
-        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源</th><th>连接时间</th><th>实时速率</th><th>累计流量</th><th>操作</th></tr></thead>
+        <thead><tr><th>协议</th><th>用户</th><th>隧道 IP</th><th>来源 IP</th><th>端口</th><th>连接时间</th><th>在线时长</th><th>实时速率</th><th>累计流量</th><th>操作</th></tr></thead>
         <tbody>${sessions.map((s) => {
           let action = '<span class="muted">—</span>';
           if (s.protocol === 'l2tp' && s.interface) {
@@ -1349,8 +1349,10 @@
           <td><span class="badge accent">${esc(protocolName[s.protocol] || s.protocol)}</span></td>
           <td>${s.username ? esc(s.username) : '<span class="muted">—</span>'}</td>
           <td><code>${esc(s.tunnel_ip || '—')}</code>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</td>
-          <td><code>${esc(s.remote || '—')}</code></td>
+          <td><code>${esc(s.remote_ip || s.remote || '—')}</code></td>
+          <td><code>${esc(s.remote_port || '—')}</code></td>
           <td class="muted">${esc(fmtTime(s.since))}</td>
+          <td class="muted">${esc(fmtDuration(Number(s.online_seconds) || 0))}</td>
           <td><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div></td>
           <td><div>本次连接累计 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期累计 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
           <td>${action}</td>
@@ -1380,6 +1382,17 @@
     function fmtMoney(cents) {
       const v = Number(cents || 0) / 100;
       return (v < 0 ? '-¥' : '¥') + Math.abs(v).toFixed(2);
+    }
+
+    function fmtDuration(seconds) {
+      seconds = Math.max(0, Math.floor(Number(seconds) || 0));
+      const days = Math.floor(seconds / 86400);
+      const hours = Math.floor((seconds % 86400) / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      const secs = seconds % 60;
+      const pad = (n) => String(n).padStart(2, '0');
+      if (days > 0) return `${days} 天 ${pad(hours)}:${pad(minutes)}:${pad(secs)}`;
+      return `${pad(hours)}:${pad(minutes)}:${pad(secs)}`;
     }
 
     function fmtUptime(seconds) {

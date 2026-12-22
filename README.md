@@ -73,7 +73,7 @@ systemd 单元：
 - 历史趋势弹窗：`/api/system/history?range=5m|30m|1h|6h|24h`，展示 CPU、内存/Swap、网络吞吐、TCP/UDP 连接、存储、系统负载、面板内存 7 张图；2 秒原始序列保留 1 小时，1 分钟平均序列保留 24 小时（内存内，进程重启后重新开始）
 - 用户：搜索/筛选、新增、停用、重置密码、重新生成 WG 密钥、删除、配置下载；停用、删除、改密或取消某协议开通会立即断开对应用户的活动 L2TP 会话和 OpenVPN 会话（取消 WireGuard 通过 `wg syncconf` 移除 peer）。添加用户时必须勾选至少一项开通服务并设置最大同时拨号数（默认 1）；用户列表在用户名下显示已开通服务徽标与拨号上限。用户行提供独立的“计费”按钮（直接打开并定位到“流量与计费规则”，不需要在详情里向下寻找）和“详情”按钮；详情中可修改“开通服务与拨号限制”、下载已开通服务的配置；计费区域显示当前周期起止、双向累计/配额进度、预付费余额，可设置自然月/自定义周期（起始日期）、每周期配额、上/下行限速、流量单价，并支持管理员手工充值。
 - 服务：OpenVPN / L2TP/IPsec / WireGuard 的启停、重启与故障提示
-- 连接：在线隧道协议筛选，表格分列显示**实时速率**（`rx_rate`/`tx_rate`，B/s）、**本次连接累计**（`bytes_rx`/`bytes_tx`，重连归零）和**本期累计**（`period_rx_bytes`/`period_tx_bytes`，来自持久账本，含本次连接、重连不清零；旧版账本低于本次连接计数时会在下一轮采样自动补齐），有配额时显示本期累计/配额；L2TP 会话和 OpenVPN 会话都可手动断开（L2TP 断开 ppp 接口；OpenVPN 通过 `/var/run/router-vpn-openvpn.sock` 管理接口 `client-kill`，路由器随后会自动重拨）
+- 连接：在线隧道协议筛选，表格分列显示**来源 IP**、**来源端口**、**连接时间**、**在线时长**（`remote_ip`/`remote_port`/`online_seconds`）、**实时速率**（`rx_rate`/`tx_rate`，B/s）、**本次连接累计**（`bytes_rx`/`bytes_tx`，重连归零）和**本期累计**（`period_rx_bytes`/`period_tx_bytes`，来自持久账本，含本次连接、重连不清零；旧版账本低于本次连接计数时会在下一轮采样自动补齐），有配额时显示本期累计/配额；L2TP 会话和 OpenVPN 会话都可手动断开（L2TP 断开 ppp 接口；OpenVPN 通过 `/var/run/router-vpn-openvpn.sock` 管理接口 `client-kill`，路由器随后会自动重拨）
 - 日志：按级别、分类和关键词筛选事件，包含客户端上下线记录（OpenVPN/L2TP/WireGuard 上线、下线及自动断开重复 OpenVPN 会话）；事件同时写入服务端 journal（`journalctl -u router-vpn`，`event[info][client]: ... | protocol=... user=... tunnel=...`），并持久化到 `/var/lib/router-vpn/events.json`（0600，最多保留 1000 条，面板重启后仍在）。事件带 `category`（system/auth/client/user/service/billing/settings）与结构化 `details`，支持 API `category`/`level` 过滤；管理端非 GET API 与 5xx 响应另记 `access[api]` 访问日志，详见 `docs/logging.md`。
 - 设置：公网访问地址、DNS、L2TP PSK、WireGuard 公钥、CA（支持一键复制 PEM 或下载文件）、管理员密码和路由器接入指南
 

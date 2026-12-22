@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -25,6 +26,9 @@ type VPNSession struct {
 	ClientID      string  `json:"client_id,omitempty"`
 	Username      string  `json:"username"`
 	TunnelIP      string  `json:"tunnel_ip"`
+	RemoteIP      string  `json:"remote_ip,omitempty"`
+	RemotePort    string  `json:"remote_port,omitempty"`
+	OnlineSeconds int64   `json:"online_seconds"`
 	Remote        string  `json:"remote"`
 	Since         string  `json:"since"`
 	BytesRx       int64   `json:"bytes_rx"`
@@ -42,6 +46,47 @@ type VPNSession struct {
 	PeriodTotalBytes int64  `json:"period_total_bytes,omitempty"`
 	QuotaBytes       int64  `json:"quota_bytes,omitempty"`
 	PeriodKey        string `json:"period_key,omitempty"`
+}
+
+func sessionOnlineSeconds(s VPNSession, now time.Time) int64 {
+	started := sessionStartedAt(s)
+	if started.IsZero() {
+		return 0
+	}
+	secs := int64(now.Sub(started).Seconds())
+	if secs < 0 {
+		return 0
+	}
+	return secs
+}
+
+func splitRemoteIPPort(raw string) (string, string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	// OpenVPN reports "udp4:1.2.3.4:51820" or "udp6:[2001:db8::1]:51820";
+	// WireGuard reports "1.2.3.4:51820" or "[2001:db8::1]:51820".
+	if idx := strings.IndexByte(s, ':'); idx > 0 {
+		prefix := strings.ToLower(s[:idx])
+		switch prefix {
+		case "udp4", "udp6", "tcp4", "tcp6":
+			s = s[idx+1:]
+		}
+	}
+	if host, port, err := net.SplitHostPort(s); err == nil {
+		host = strings.Trim(strings.TrimSpace(host), "[]")
+		if host == "" {
+			return "", ""
+		}
+		return host, port
+	}
+	// L2TP peers are reported as a bare IP (xl2tpd userspace logs do not
+	// include the UDP source port); return the IP and leave the port empty.
+	if ip := net.ParseIP(strings.Trim(s, "[]")); ip != nil {
+		return ip.String(), ""
+	}
+	return s, ""
 }
 
 func serviceHealth(units ...string) (active, enabled, failed bool) {
@@ -179,6 +224,11 @@ func (a *App) collectSessions() []VPNSession {
 		}
 		return sessions[i].Username < sessions[j].Username
 	})
+	now := time.Now()
+	for i := range sessions {
+		sessions[i].RemoteIP, sessions[i].RemotePort = splitRemoteIPPort(sessions[i].Remote)
+		sessions[i].OnlineSeconds = sessionOnlineSeconds(sessions[i], now)
+	}
 	a.applySessionRates(sessions, time.Now())
 	return sessions
 }
