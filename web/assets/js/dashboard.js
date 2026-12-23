@@ -138,7 +138,7 @@
           ? `${esc(host)}:${l2tpPort}/udp`
           : `${esc(host)}:${wgPort}/udp`;
       const actionButton = (action, label, primary = false) =>
-        `<button type="button" ${primary ? 'class="primary" ' : ''}data-service-name="${esc(svc.key)}" data-service-action="${action}">${label}</button>`;
+        `<button type="button" ${action === 'stop' ? 'class="danger" ' : primary ? 'class="primary" ' : ''}data-service-name="${esc(svc.key)}" data-service-action="${action}">${label}</button>`;
       const compactActions = compact
         ? `<div class="service-actions"><a class="link" href="#/services">管理</a></div>`
         : `<div class="service-actions">${active ? actionButton('stop', '停止') + actionButton('restart', '重启') : cls === 'failed' ? actionButton('restart', '重启', true) + actionButton('stop', '停止') : actionButton('start', '启动', true)}</div>`;
@@ -339,7 +339,7 @@
     function resourceCard(key, label) {
       return `<article class="resource-card">
         <div class="resource-head"><span class="resource-icon" aria-hidden="true">${resourceIcon(key)}</span><span>${label}</span></div>
-        <div class="resource-value"><strong id="res-${key}-value">—</strong><span class="resource-unit">%</span></div>
+        <div class="resource-value"><strong id="res-${key}-value">—</strong><span class="resource-unit" id="res-${key}-unit">%</span></div>
         <div class="resource-detail" id="res-${key}-detail">—</div>
         <div class="resource-foot"><span id="res-${key}-min">最低 —</span><span id="res-${key}-max">最高 —</span></div>
         <canvas id="spark-${key}" role="img" aria-label="${label} 最近趋势"></canvas>
@@ -375,7 +375,7 @@
 
     function renderMonitorSection() {
       return `<section class="section">
-        <div class="section-head"><h2>实时监控</h2><span class="subtle">接口吞吐与主机连接 · 每 2 秒</span></div>
+        <div class="section-head"><h2>实时监控</h2><span class="subtle">接口吞吐与主机 TCP/UDP 连接 · 每 2 秒</span></div>
         <div class="monitor-grid">
           <div class="panel traffic-panel">
             <div class="monitor-head">
@@ -402,9 +402,9 @@
           </div>
           <div class="panel connections-panel">
             <div class="connections-head">
-              <div class="monitor-title">连接</div>
-              <div class="connections-total"><strong id="conn-total">—</strong><span>当前打开</span></div>
-              <div class="connections-legend"><span><i class="legend-swatch tcp"></i>TCP <b id="conn-tcp">—</b></span><span><i class="legend-swatch udp"></i>UDP <b id="conn-udp">—</b></span></div>
+              <div class="monitor-title">主机 TCP/UDP 连接</div>
+              <div class="connections-total"><strong id="conn-total">—</strong><span>当前连接数</span></div>
+              <div class="connections-legend"><span><i class="legend-swatch tcp"></i>主机 TCP <b id="conn-tcp">—</b></span><span><i class="legend-swatch udp"></i>主机 UDP <b id="conn-udp">—</b></span></div>
             </div>
             <div class="connections-chart-wrap"><canvas id="connections-chart" role="img" aria-label="主机连接趋势图">主机连接趋势图</canvas><div class="chart-tip" id="connections-tip" hidden></div></div>
           </div>
@@ -517,7 +517,7 @@
       const ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
-      ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
       const safeTimes = Array.isArray(times) ? times : [];
       const hasData = safeTimes.length >= 2 && series.some((item) => item.values && item.values.length >= 2);
       if (!hasData) {
@@ -700,7 +700,7 @@
       }
       const system = S.system;
       ['cpu', 'mem', 'swap', 'disk'].forEach((key) => {
-        const values = resourceSeries(key);
+        const values = key === 'swap' && !(system && system.swap_total) ? [] : resourceSeries(key);
         const percent = Number(system ? system[`${key}_percent`] : 0) || 0;
         drawSparkline($(`#spark-${key}`), values, usageLineColor(percent));
       });
@@ -761,17 +761,20 @@
       const loads = Array.isArray(system.load) ? system.load.map((value) => Number(value).toFixed(2)).join(' / ') : '—';
       const setCard = (key, detail) => {
         const percent = Number(system[`${key}_percent`]) || 0;
+        const disabled = key === 'swap' && !system.swap_total;
         const value = $(`#res-${key}-value`);
         if (value) {
-          value.textContent = percent.toFixed(1);
-          value.style.color = usageTextColor(percent);
+          value.textContent = disabled ? '—' : percent.toFixed(1);
+          value.style.color = disabled ? cssColor('--muted', '#58636f') : usageTextColor(percent);
         }
+        const unit = $(`#res-${key}-unit`);
+        if (unit) unit.textContent = disabled ? '' : '%';
         const detailEl = $(`#res-${key}-detail`);
         if (detailEl) detailEl.textContent = detail;
         const range = statsRange(resourceSeries(key));
         const min = $(`#res-${key}-min`), max = $(`#res-${key}-max`);
-        if (min) min.textContent = `最低 ${Math.round(range.min)}%`;
-        if (max) max.textContent = `最高 ${Math.round(range.max)}%`;
+        if (min) min.textContent = disabled ? '' : `最低 ${Math.round(range.min)}%`;
+        if (max) max.textContent = disabled ? '' : `最高 ${Math.round(range.max)}%`;
       };
       setCard('cpu', `${system.cpu_cores || '—'} 核 · 负载 ${loads}`);
       setCard('mem', `${fmtBytes(system.mem_used)} / ${fmtBytes(system.mem_total)}`);

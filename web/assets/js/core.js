@@ -12,9 +12,9 @@
       users: { title: '用户', sub: '创建和管理 VPN 接入账号' },
       billing: { title: '计费', sub: '设置计费规则，添加用户时选择套用' },
       services: { title: '服务', sub: '协议守护进程的启停与健康状态' },
-      connections: { title: '连接', sub: '当前在线隧道' },
-      logs: { title: '日志', sub: '客户端上下线、最近操作与认证事件' },
-      settings: { title: '设置', sub: '公网地址、DNS 与接入指南' }
+      connections: { title: '在线会话', sub: '当前在线的 VPN 隧道' },
+      logs: { title: '日志', sub: '事件与审计：上下线、操作与认证记录' },
+      settings: { title: '设置', sub: '面板、全局设置与接入指南' }
     };
     const THEME_MODES = ['light', 'dark', 'ultra'];
     const THEME_LABELS = { light: '浅色', dark: '深色', ultra: '纯黑' };
@@ -235,11 +235,11 @@
       if (box) box.innerHTML = sessionTable(liveSessions());
       const online = S.sessions.filter((s) => s.online);
       const badge = $('#online-count-badge');
-      if (badge) badge.textContent = `${online.length} 个连接`;
+      if (badge) badge.textContent = `${online.length} 个会话`;
       const summary = $('#summary-online-count');
       if (summary) summary.textContent = `${online.length} 个`;
       const count = $('#session-count');
-      if (count) count.textContent = `${filteredSessions().length} 个在线连接`;
+      if (count) count.textContent = `${filteredSessions().length} 个在线会话`;
     }
 
     async function refreshSessions() {
@@ -276,6 +276,11 @@
         if (el.dataset.nav === S.page) el.setAttribute('aria-current', 'page');
         else el.removeAttribute('aria-current');
       });
+      const moreBtn = $('#mobile-more-btn');
+      if (moreBtn) {
+        if (['billing', 'connections', 'logs', 'settings'].includes(S.page)) moreBtn.setAttribute('aria-current', 'page');
+        else moreBtn.removeAttribute('aria-current');
+      }
       $('#sidebar-host').textContent = (S.status && S.status.public_host) || '—';
       renderProblems();
       if (S.loading) {

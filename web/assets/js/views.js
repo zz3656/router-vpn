@@ -2,37 +2,40 @@
       const services = S.status ? S.status.services : {};
       const defs = Object.keys(serviceDefs);
       const running = defs.filter((k) => stateClass(services[k]) === 'running').length;
+      const failed = defs.some((k) => stateClass(services[k]) === 'failed');
       const activeSessions = S.sessions.filter((s) => s.online);
-      return `<div class="overview-bar">
-        <div class="overview-state">
-          <span class="state-pill ${running === defs.length ? '' : 'bad'}"><i class="dot"></i>${running} / ${defs.length} 服务运行中</span>
-          <span class="subtle">实时指标与在线会话 2 秒刷新 · 列表 10 秒刷新</span>
+      const healthy = running === defs.length;
+      const verdict = healthy ? '全部协议运行中' : failed ? '部分协议异常，请检查' : `还有 ${defs.length - running} 个协议未运行`;
+      const pills = defs.map((k) => {
+        const cls = stateClass(services[k]);
+        return `<span class="protocol-pill ${cls}"><span class="dot ${cls}" aria-hidden="true"></span><strong>${esc(serviceDefs[k].name)}</strong> · ${stateLabel(services[k])}</span>`;
+      }).join('');
+      return `<section class="health-rail">
+        <div class="health-main">
+          <h2 class="health-verdict ${healthy ? '' : 'bad'}">${esc(verdict)}</h2>
+          <div class="health-pills">${pills}</div>
         </div>
-        <div class="overview-actions">
+        <div class="health-meta">
+          <span>服务器 <code>${esc(S.status ? S.status.public_host : '—')}</code></span>
+          <span>${S.users.length} 个用户</span>
+          <a class="link" href="#/connections">${activeSessions.length} 个在线会话</a>
           <button type="button" class="btn" id="open-history-btn">历史趋势</button>
         </div>
-      </div>
-      <section class="summary-strip">
-        <a class="summary-item" href="#/settings" title="打开设置"><div class="label">服务器地址</div><div class="value mono">${esc(S.status ? S.status.public_host : '—')}</div></a>
-        <a class="summary-item" href="#/services" title="管理服务"><div class="label">协议状态</div><div class="value">${running} / ${defs.length} 运行中</div></a>
-        <a class="summary-item" href="#/users" title="管理用户"><div class="label">用户</div><div class="value">${S.users.length} 个</div></a>
-        <a class="summary-item" href="#/connections" title="查看在线会话"><div class="label">在线连接</div><div class="value" id="summary-online-count">${activeSessions.length} 个</div></a>
       </section>
       ${renderResourcesSection()}
       ${renderMonitorSection()}
-      ${renderHostSection()}
-      ${renderInterfaceSection()}
       <section class="section">
-        <div class="section-head"><h2>服务状态</h2><a class="link" href="#/services">管理服务</a></div>
-        <div class="service-list">${defs.map((k) => serviceRow({ key: k, ...services[k] }, true)).join('')}</div>
-      </section>
-      <section class="section">
-        <div class="section-head"><h2>在线会话</h2><span class="subtle" id="online-count-badge">${activeSessions.length} 个连接</span></div>
+        <div class="section-head"><h2>在线会话</h2><a class="link" href="#/connections">查看全部</a></div>
         <div id="sessions-live">${sessionTable(activeSessions)}</div>
       </section>
+      <details class="section-fold">
+        <summary>主机与接口<span class="subtle">运行时间、面板进程、网络接口</span></summary>
+        ${renderHostSection()}
+        ${renderInterfaceSection()}
+      </details>
       <section class="section">
-        <div class="section-head"><h2>最近事件</h2><span class="subtle">包含客户端上下线与操作记录</span></div>
-        ${eventList(S.events)}
+        <div class="section-head"><h2>最近事件</h2><a class="link" href="#/logs">查看全部</a></div>
+        ${eventList(S.events, 5)}
       </section>`;
     }
 
@@ -50,7 +53,7 @@
         { value: 'all', label: '全部', count: stats.all },
         { value: 'online', label: '在线', count: stats.online },
         { value: 'offline', label: '离线', count: stats.offline },
-        { value: 'disabled', label: '已停用', count: stats.disabled },
+        { value: 'disabled', label: '手动停用', count: stats.disabled },
         { value: 'quota', label: '配额耗尽', count: stats.quota }
       ], S.userFilter, 'data-user-filter-set', '按用户状态筛选');
       return `${userChips}
@@ -72,7 +75,10 @@
           <thead><tr><th class="col-select"><input type="checkbox" id="users-select-all" aria-label="选择当前筛选下的全部用户"></th><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
           <tbody id="users-body"></tbody>
         </table></div>
-        <div class="subtle" style="margin-top:12px">点击“详情”查看状态、开通服务、拨号限制与备注，并在计费标签中设置周期/配额/限速或充值。新账号必须至少开通一项服务；未勾选的服务不可连接。本期流量为账号计费周期累计（双向），重连不清零。</div>`;
+        <details class="section-fold">
+          <summary>说明：字段与计费口径<span class="subtle">展开查看</span></summary>
+          <div class="subtle" style="padding-bottom:14px">点击“详情”查看状态、开通服务、拨号限制与备注，并在计费标签中设置周期/配额/限速或充值。新账号必须至少开通一项服务；未勾选的服务不可连接。本期流量为账号计费周期累计（双向），重连不清零。</div>
+        </details>`;
     }
 
     function userRows() {
@@ -370,22 +376,23 @@
           const svc = services[k] || {};
           const def = serviceDefs[k];
           const port = svc.port || defaultPorts[k];
-          return `<div class="panel">
-            <div class="service-runtime-label">运行控制（立即生效）</div>
+          return `<div class="panel service-card">
             ${serviceRow({ key: k, ...svc }, false)}
-            <div class="service-config-head">接入配置（保存后生效）</div>
-            <div class="service-config-block">
-              <div class="service-port-form">
-                <div class="field service-port-field"><label for="service-port-${k}">监听端口（UDP）</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div></div>
-                <div class="service-toggles">
-                  <label class="service-check"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
-                  ${k === 'openvpn' ? `<label class="service-check"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
+            <details class="service-config-details">
+              <summary>接入配置（保存后生效）</summary>
+              <div class="service-config-block">
+                <div class="service-port-form">
+                  <div class="field service-port-field"><label for="service-port-${k}">监听端口（UDP）</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div></div>
+                  <div class="service-toggles">
+                    <label class="service-check"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
+                    ${k === 'openvpn' ? `<label class="service-check"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
+                  </div>
                 </div>
+                <div class="service-hint">${esc(portHints[k])}</div>
+                ${k === 'openvpn' ? '<div class="service-hint">LZO：开启兼容爱快默认勾选压缩；关闭后客户端也必须取消 LZO，否则可能无法连接。</div>' : ''}
               </div>
-              <div class="service-hint">${esc(portHints[k])}</div>
-              ${k === 'openvpn' ? '<div class="service-hint">LZO：开启兼容爱快默认勾选压缩；关闭后客户端也必须取消 LZO，否则可能无法连接。</div>' : ''}
-            </div>
-            <div class="notice" style="margin:0 18px 18px"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
+            </details>
+            <div class="notice service-note"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
         }).join('')}</div>
         <div class="service-save-bar">
@@ -486,15 +493,18 @@
         { label: 'L2TP / IPsec', value: `${counts.l2tp} 个` },
         { label: 'WireGuard', value: `${counts.wireguard} 个` },
         { label: '实时总吞吐', value: `↓ ${fmtRate(totalRx)} · ↑ ${fmtRate(totalTx)}` }
-      ], 'connections-summary', '在线连接概览');
-      const sessionChips = uiFilterChips(labels.map(([value, label]) => ({ value, label, count: counts[value] })), S.sessionFilter, 'data-session-filter', '按协议筛选在线连接');
+      ], 'connections-summary', '在线会话概览');
+      const sessionChips = uiFilterChips(labels.map(([value, label]) => ({ value, label, count: counts[value] })), S.sessionFilter, 'data-session-filter', '按协议筛选在线会话');
       return `${connSummary}
         ${sessionChips}
         <div class="toolbar">
-          <span class="count" id="session-count">${sessions.length} 个在线连接</span>
+          <span class="count" id="session-count">${sessions.length} 个在线会话</span>
         </div>
         <div id="sessions-live">${sessionTable(sessions)}</div>
-        <div class="subtle" style="margin-top:12px">会话来自 OpenVPN 状态文件、WireGuard 对端握手和 PPP 接口。实时速率是每秒流量（B/s）；“本次连接累计”从本次连接建立起算（重连归零），“本期累计”是账号当前计费周期累计（含本次连接，重连不清零）。</div>`;
+        <details class="section-fold">
+          <summary>说明：会话来源与流量口径<span class="subtle">展开查看</span></summary>
+          <div class="subtle" style="padding-bottom:14px">会话来自 OpenVPN 状态文件、WireGuard 对端握手和 PPP 接口。实时速率是每秒流量（B/s）；“本次连接累计”从本次连接建立起算（重连归零），“本期累计”是账号当前计费周期累计（含本次连接，重连不清零）。</div>
+        </details>`;
     }
 
     function filteredEvents() {
@@ -530,7 +540,10 @@
           <span class="count" id="event-count"></span>
         </div>
         <div id="event-log"></div>
-        <div class="subtle" style="margin-top:12px">事件持久化在服务端 events.json，保留最近 1000 条；包含级别、分类、时间和服务端结构化详情（客户端、隧道 IP、接口、来源地址、流量计数等）。</div>`;
+        <details class="section-fold">
+          <summary>说明：事件存储与保留策略<span class="subtle">展开查看</span></summary>
+          <div class="subtle" style="padding-bottom:14px">事件持久化在服务端 events.json，保留最近 1000 条；包含级别、分类、时间和服务端结构化详情（客户端、隧道 IP、接口、来源地址、流量计数等）。</div>
+        </details>`;
     }
 
     function syncEventRows() {
