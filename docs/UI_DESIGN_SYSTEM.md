@@ -71,7 +71,7 @@
 仓库提供无额外依赖的 Chrome CDP 截图回归脚本：
 
 ```bash
-node dev/ui-regression.mjs                        # 与 docs/ui-baseline 对比
+node dev/ui-regression.mjs                        # 与本地 docs/ui-baseline 对比（基线不入库）
 UPDATE_UI_BASELINE=1 node dev/ui-regression.mjs   # 有意的 UI 改动后更新基线
 UI_BASE_URL=http://127.0.0.1:8080/ node dev/ui-regression.mjs
 ```
