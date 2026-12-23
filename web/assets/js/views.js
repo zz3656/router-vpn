@@ -59,16 +59,13 @@
         <div class="toolbar">
           <div class="search"><input id="user-search" type="search" placeholder="搜索用户名、备注或隧道 IP" value="${esc(S.userQuery)}" aria-label="搜索用户"></div>
           <button class="primary" type="button" id="add-user-btn">添加用户</button>
+          <select id="bulk-action" aria-label="批量操作用户" title="先勾选用户，再选择批量操作" disabled>
+            <option value="" selected>批量操作</option>
+            <option value="enable">启用</option>
+            <option value="disable">停用</option>
+            <option value="delete">删除</option>
+          </select>
           <span class="count" id="users-count">${count} 个用户</span>
-        </div>
-        <div class="bulk-bar" id="bulk-bar" hidden>
-          <span id="bulk-count">已选择 0 个用户</span>
-          <div class="row-actions">
-            <button type="button" id="bulk-enable">批量启用</button>
-            <button type="button" id="bulk-disable">批量停用</button>
-            <button type="button" class="danger" id="bulk-delete">批量删除</button>
-            <button type="button" id="bulk-clear">取消选择</button>
-          </div>
         </div>
         <div class="panel table-wrap"><table class="users-table">
           <thead><tr><th class="col-select"><input type="checkbox" id="users-select-all" aria-label="选择当前筛选下的全部用户"></th><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
@@ -128,10 +125,13 @@
       const existing = new Set((S.users || []).map((u) => u.username));
       Array.from(S.selectedUsers).forEach((name) => { if (!existing.has(name)) S.selectedUsers.delete(name); });
       const n = S.selectedUsers.size;
-      const bar = $('#bulk-bar');
-      if (bar) bar.hidden = n === 0;
-      const label = $('#bulk-count');
-      if (label) label.textContent = `已选择 ${n} 个用户`;
+      const select = $('#bulk-action');
+      if (select) {
+        select.disabled = n === 0;
+        if (n === 0) select.value = '';
+      }
+      const count = $('#users-count');
+      if (count) count.textContent = n ? `已选 ${n} 个 · 共 ${S.users.length} 个用户` : `${S.users.length} 个用户`;
       const all = $('#users-select-all');
       if (all) {
         const boxes = Array.from(document.querySelectorAll('.user-select'));
