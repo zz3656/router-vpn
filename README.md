@@ -2,45 +2,58 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/zz3656/router-vpn)](https://github.com/zz3656/router-vpn/releases/latest)
 
-RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客户端的轻量 VPN 服务端与管理面板。服务端使用纯 Go 标准库实现，单一二进制部署，提供 OpenVPN、L2TP/IPsec、WireGuard 三种接入方式，以及对应用户、会话、计费和流量管理能力。
+RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客户端的轻量 VPN 服务端与管理面板。服务端使用纯 Go 标准库实现，单一二进制内嵌管理面板，提供 OpenVPN、L2TP/IPsec、WireGuard 三种接入方式，以及用户、在线会话、流量计费、带宽限制、版本更新和系统状态管理。
 
 ## 功能概览
 
-### VPN 协议
+### VPN 接入
 
-- **OpenVPN**：UDP，自定义端口，CA + 用户名/密码认证，不要求 tls-crypt，支持 LZO 压缩开关，兼容爱快 OpenVPN 客户端
-- **L2TP/IPsec**：IKEv1 PSK + CHAP/MSCHAPv2，默认 UDP 1701（IKE 500/4500），每个用户独立 PSK，兼容爱快、RouterOS；爱快客户端建议保持 1701 端口
-- **WireGuard**：UDP，自定义端口，每个用户独立密钥与隧道 IP，支持下载客户端配置
+- **OpenVPN**：UDP 自定义端口，CA + 用户名/密码认证，不要求 tls-crypt，支持 LZO 压缩开关，兼容爱快 OpenVPN 客户端；客户端地址在连接时从地址池动态分配。
+- **L2TP/IPsec**：IKEv1 PSK + CHAP/MSCHAPv2，UDP 1701（IPsec 使用 UDP 500/4500），支持每个用户独立 L2TP PSK，兼容爱快、RouterOS；**不为用户保存固定 IP**，拨号时由 `xl2tpd` 从地址池按从低到高动态分配。
+- **WireGuard**：UDP 自定义端口，每个用户独立密钥与预共享密钥；由于 WireGuard 没有 DHCP，客户端地址在创建用户时从地址池按从低到高分配固定 IP，支持下载/复制客户端配置。
+
+### 地址池管理
+
+- 服务页可分别为 OpenVPN、L2TP、WireGuard 设置地址池起止 IP，默认：
+  - OpenVPN：`10.8.0.2` - `10.8.0.253`
+  - L2TP：`10.77.0.2` - `10.77.0.254`
+  - WireGuard：`10.66.0.2` - `10.66.0.254`
+- 地址池必须位于对应服务的 `/24` 网段内，并排除网络地址 `.0`、服务端地址 `.1` 和广播地址 `.255`，起始 IP 不能大于结束 IP。
+- 修改 OpenVPN / L2TP 地址池会重写协议配置并重启对应服务，现有客户端需要重连；修改 WireGuard 地址池只影响后续新建用户，已有用户地址不变。
 
 ### 管理面板
 
-- 实时概览：服务状态、在线会话、系统负载/内存/磁盘、实时速率与历史趋势
-- 用户管理：创建/编辑/启用/停用/删除用户，按用户选择开通的协议、并发在线数、流量配额与计费规则，下载或复制各协议客户端配置
-- 会话管理：查看在线连接来源、时长、流量，支持手动断开
-- 服务管理：OpenVPN / L2TP / WireGuard 启停、重启与开机自启，端口可视化和随机生成
-- 网络设置：公网地址、DNS、面板端口、自定义各服务端口；保存后自动重写配置并放行防火墙
-- 日志与审计：客户端上下线、认证、服务操作、设置变更和系统事件，支持分类筛选与搜索
-- 版本更新：面板每天 00:00 自动检查 GitHub Releases，也可手动检查；发现新版本后可一键从 GitHub 拉取最新 Release 并重启面板，更新说明来自 GitHub Releases，VPN 服务不中断
-- 界面：浅色 / 深色 / 纯黑三套主题，桌面与移动端适配
+- **实时概览**：资源卡（CPU / 内存 / Swap / 存储）、接口吞吐、TCP/UDP 连接图、主机与面板摘要、接口状态、服务/会话/事件；"主机与接口"区块默认展开。
+- **用户管理**：创建、编辑、启用、停用、删除用户，设置开通协议、最大同时拨号数、流量配额与计费规则，下载或复制 OpenVPN / L2TP / WireGuard 客户端配置；L2TP 栏位显示当前在线隧道 IP 或"动态分配"。
+- **在线会话**：查看在线连接来源、接口、协议、时长、实时速率、本次连接累计和本期累计流量，支持手动断开。L2TP 会话通过 ppp ip-up/ip-down 钩子把接口映射到用户名，减少多拨、动态 IP 场景下的识别偏差。
+- **服务管理**：OpenVPN / L2TP / WireGuard 启停、重启、开机自启、端口修改、LZO 开关、地址池修改与随机端口生成；接入配置在进入页面时默认收起，展开后保持状态直到保存。
+- **网络设置**：公网地址、DNS、面板端口和各服务端口；保存后自动重写配置、放行防火墙并重启相关服务。
+- **日志与审计**：记录上下线、认证、服务操作、设置变更和系统事件，支持分类筛选与搜索。
+- **显示与刷新**：顶栏提供自动刷新开关和间隔下拉（2 / 5 / 10 / 30 / 60 秒，默认开启 2 秒），保存设置到浏览器本地；自动刷新不会重置服务页展开状态、表单编辑态和滚动位置。
+- **主题与适配**：浅色 / 深色 / 纯黑三套主题，适配桌面端和移动端。
+- **版本更新**：面板每天本地时间 00:00 自动检查 GitHub Releases，也可手动检查；可一键下载最新 Release、校验 ELF 头与 SHA-256、备份旧二进制并替换，只重启 `router-vpn.service`，不重启 VPN 守护进程。
 
-### 计费与流量
+### 流量计费与限制
 
-- 按用户统计上传/下载流量，支持流量周期性（日/周/月）与一次性流量套餐
-- 余额扣减、流量配额告警、超额自动停用，支持计费规则复用
-- 可选按用户配置带宽限制
+- 按用户统计上传 + 下载双向流量，流量账本按 2 秒周期采样并持久化。
+- 套餐类型支持流量包（一次性、不按周期清零）、自然周、自然季度、自然月、自然年，以及旧版自定义天数周期。
+- 支持流量配额、每 GiB 单价、预付费余额与手工充值；配额用尽或余额不足时自动停用，下一周期或充值后按规则恢复。
+- 计费规则模板集中管理，添加用户和用户详情中均可套用；规则只定义周期、配额、带宽和单价，不包含余额。
+- 可为用户设置上传/下载带宽上限，由面板生成 `tc` 规则并限制在线隧道；带宽限制依赖 root 权限和 iproute2，且按单条在线隧道 IP 下发，不跨协议聚合。
+- 计费时区默认 `Asia/Shanghai`，可用环境变量 `ROUTER_VPN_BILLING_TZ` 覆盖；1 GiB 按 `1024³` 字节计费和展示。
 
-### 部署与运维
+### 当前限制
 
-- 支持 Ubuntu / Debian，安装脚本自动安装系统依赖、初始化证书/密钥/管理员账号并配置 systemd 服务
-- 一键在线安装/升级：自动识别 VPS 公网 IP 与可用面板端口，无需手动传参
-- 升级已有安装时只替换二进制并重启面板，保留用户/计费/配置，已建立的 VPN 连接不中断
-- 状态文件与凭据权限为 `0600`
-
-暂不支持：IKEv2、PPTP、SSTP。
+- 暂不支持 IKEv2、PPTP、SSTP。
+- 不提供在线支付；余额由管理员在面板中手工充值。
+- 不提供“首次登录绑定 MAC 地址”或“绑定公网 IP”功能：VPN 隧道是三层隧道，无法可靠获取客户端以太网 MAC；客户端使用 PPPoE 时公网 IP 也会变化。
+- 流量会话最后不足 2 秒的部分可能未计入；`usage.json` 损坏或删除会丢失历史累计。
+- 登录失败锁定（10 次 / 5 分钟 / 按直连 IP）保存在面板内存中，面板重启后清空；面板位于反向代理后时按代理 IP 计数。
+- 爱快客户端可能周期性重拨 L2TP 产生多个 `ppp` 会话；服务端已提高 `xl2tpd` 重试上限，但该兼容性问题仍可能发生。
 
 ## 一键安装 / 更新
 
-在 Ubuntu / Debian VPS 上以 root 执行，**无需填写 IP 或端口**：
+在 Ubuntu / Debian VPS 上以 root 执行，无需填写 IP 或端口：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
@@ -48,39 +61,69 @@ curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/inst
 
 脚本会：
 
-1. 自动识别 VPS 公网 IPv4 并写入服务器地址
-2. 自动选择面板端口：8080 可用则使用 8080，否则随机选择 5 位非常用端口
-3. 下载最新 GitHub Release 的 Linux amd64 二进制
-4. 首次安装时初始化配置、证书、管理员账号和 systemd 服务；已有 `state.json` 时进入升级模式
+1. 自动识别 VPS 公网 IPv4 并写入服务器地址；
+2. 自动选择面板端口：8080 可用则使用 8080，否则随机选择 5 位非常用端口；
+3. 下载最新 GitHub Release 的 Linux amd64 二进制；
+4. 首次安装时安装缺失依赖、初始化证书/密钥/管理员账号和 systemd 服务；已有 `/var/lib/router-vpn/state.json` 时进入升级模式，只替换二进制并重启面板，保留全部配置、用户和计费数据。
 
-首次安装的初始管理员账号和密码保存在 VPS 的 `/root/router-vpn-init.txt`（权限 `0600`），安装完成会输出面板地址。请在云厂商安全组放行面板 TCP 端口及所需的 VPN UDP 端口（OpenVPN、L2TP 1701、IPsec 500/4500、WireGuard）；本机 UFW 会自动放行。
+首次安装的初始管理员账号和密码保存在 VPS 的 `/root/router-vpn-init.txt`（权限 `0600`），安装完成会输出面板地址。请在云厂商安全组放行面板 TCP 端口及所需的 VPN UDP 端口（OpenVPN 1194、L2TP 1701、IPsec 500/4500、WireGuard 51820）；本机 UFW 会自动尝试放行。
 
 可选覆盖（通常不需要）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh \
-  | sudo bash -s -- --host vpn.example.com --panel-port 28473
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh   | sudo bash -s -- --host vpn.example.com --panel-port 28473
 ```
 
-## 使用说明
+首次安装后的常用工作：
 
-- 登录面板后在“设置”中确认公网地址、DNS、面板端口，并查看各客户端接入指南
-- 在“用户”页创建账号，按需开通 OpenVPN / L2TP / WireGuard 并下载配置
-- 在“服务”页可启停服务、修改各协议端口或随机生成端口，保存后面板自动放行防火墙
-- 在“计费”页配置套餐规则，在“连接/日志”页排查在线会话与断线原因
-- 公网使用建议绑定域名并通过 HTTPS 反向代理访问面板
-- 安装与升级细节见 [`docs/vps-install.md`](docs/vps-install.md)，版本规则见 [`docs/VERSIONING.md`](docs/VERSIONING.md)
+- 登录面板后在“设置”中确认公网地址、DNS、面板端口，并查看各客户端接入指南；
+- 在“用户”页创建账号，至少开通一项协议，并下载对应客户端配置；
+- 在“服务”页按需修改端口、地址池、LZO 或开机自启；保存相关配置时可能重启对应协议服务；
+- 在“计费”页维护套餐规则，在“会话”“日志”页排查在线连接和断线原因；
+- 公网长期使用建议绑定域名并通过 HTTPS 反向代理访问面板。
+
+## 数据与运维
+
+- 面板以 root 运行，运行文件位于 `/opt/router-vpn/`，持久化数据位于 `/var/lib/router-vpn/`：
+  - `state.json`（schema 9）：管理员与用户账号、密钥、服务权限、地址池、计费规则等，权限 `0600`；
+  - `usage.json`：流量/计费账本，权限 `0600`，部署或重启时不要删除；
+  - `events.json`：事件记录，权限 `0600`；
+  - `update.json`：版本检查缓存。
+- 受管系统服务：`router-vpn.service`（面板）、`router-vpn-openvpn.service`、`strongswan-starter.service`、`xl2tpd.service`、`wg-quick@wg0.service`、`router-vpn-nat.service`。
+- 部署或升级面板只替换 `/opt/router-vpn/router-vpn` 并重启 `router-vpn.service`；不要随意重启 OpenVPN/L2TP/WireGuard 守护进程，重启会断开现有客户端。
+- 带宽限速脚本位于 `/opt/router-vpn/bandwidth.sh`，依赖 iproute2 的 `tc`，只修改面板管理的 `tun0` / `wg0` / `pppN` HTB/ingress qdisc，不要手工叠加其它 root qdisc。
+- 安装与升级细节见 [`docs/vps-install.md`](docs/vps-install.md)，版本与自动发布规则见 [`docs/VERSIONING.md`](docs/VERSIONING.md)，日志字段见 [`docs/logging.md`](docs/logging.md)。
 
 ## 开发
 
+项目无第三方 Go 依赖，前端为原生 HTML/CSS/JS，通过 `go:embed` 打包进单一二进制。
+
 ```sh
+export PATH="$PWD/.toolchain/go/bin:$PATH"   # 项目自带工具链；系统有 go 时可直接使用 go
+go vet ./...
 go test ./...
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dist/router-vpn .
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/router-vpn .
 ```
+
+本地预览（使用 `dev/state.json` 中的假数据，非生产配置）：
+
+```sh
+./dev/run-preview.sh
+```
+
+前端脚本校验与 UI 回归：
+
+```sh
+for f in web/assets/js/*.js; do node --check "$f"; done
+node dev/ui-regression.mjs        # 基线保存在本地 docs/ui-baseline/，不入库；首次运行会自动生成
+```
+
+项目结构、前端约定与设计规范见 [`docs/FRONTEND_STRUCTURE.md`](docs/FRONTEND_STRUCTURE.md)、[`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md)。发布说明由 `scripts/ci-release.py` 根据提交标题和中文正文自动生成，每次推送到 `main` 会运行测试、交叉编译并创建 GitHub Release。
 
 ## 安全说明
 
-- 面板使用登录会话、HttpOnly Cookie 和 CSRF 校验；面板默认 HTTP，公网使用请配置 HTTPS
-- L2TP/CHAP 需要明文保存账号密码；状态文件与更新缓存权限均为 `0600`
-- 管理员密码在首次 `init` 时随机生成，没有固定默认值
-- 面板更新仅从本仓库 GitHub Releases 下载二进制，并校验 ELF 文件头与 GitHub 提供的 SHA-256 摘要
+- 面板使用登录会话、HttpOnly Cookie 和 CSRF 校验；面板自身默认监听 HTTP，公网使用请配置 HTTPS 反向代理。
+- L2TP/CHAP 与客户端配置需要保存明文密码和 PSK；状态文件与更新缓存权限为 `0600`，禁止将真实 `state.json` 提交到仓库。
+- 管理员密码在首次 `init` 时随机生成，没有固定默认值。
+- 面板更新仅从本仓库 GitHub Releases 下载二进制，并校验 ELF 文件头与 GitHub 提供的 SHA-256 摘要；替换后只重启面板服务。
+- 面板内登录失败锁定在重启后清空，公网暴露面板前请配合 HTTPS、访问控制和安全组。

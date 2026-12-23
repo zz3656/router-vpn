@@ -5,10 +5,35 @@
 dist/
 /router-vpn
 *.tmp
+*.bak
+*.prev.*
 
 # Preview event/usage logs
 /dev/events.json
 /dev/usage.json
+/dev/ui-actual/
 
-# Large local UI review captures (curated copies live in docs/ui-review/)
+# Local agent and design working notes (kept on disk, not published)
+AGENTS.md
+PRODUCT.md
+DESIGN.md
+.impeccable/
+
+# Local-only internal research / operation records
+docs/UI_OPTIMIZATION_PLAN.md
+docs/billing-implementation.md
+docs/billing-research.md
+docs/stability-test-2026-12-21.md
+docs/technical-audit.md
+docs/vps-deployment.md
+docs/w-ui-research/
+docs/ui-review/
 docs/ui-review-2026-12-23/
+
+# Visual regression baselines and screenshots (generated locally)
+docs/ui-baseline/
+docs/*.png
+docs/**/*.png
+
+# OS / editor junk
+.DS_Store
