@@ -138,7 +138,7 @@
       const actions = [
         { label: '新建用户', sub: '打开添加用户弹窗', run: () => openDrawer('add') },
         { label: '服务配置', sub: '打开服务页：端口、开机自启、LZO', run: () => goPage('services') },
-        { label: '系统监控与接口状态', sub: '概览页展开系统监控', run: () => { goPage('overview'); setTimeout(() => { const d = document.querySelector('.section-fold'); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }, 50); } }
+        { label: '系统监控与接口状态', sub: '概览页定位到主机与接口', run: () => { goPage('overview'); setTimeout(() => { const d = document.querySelector('.host-fold'); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }, 50); } }
       ].filter((a) => !q || a.label.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
       actions.forEach((a) => items.push({ type: 'action', ...a }));
       S.commandItems = items;
@@ -188,6 +188,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       S.theme = readTheme();
       applyTheme(S.theme);
+      initRefreshControls();
       loadVersion();
       const themeButton = $('#theme-btn');
       if (themeButton) themeButton.addEventListener('click', cycleTheme);
@@ -461,8 +462,5 @@
         const historyDialog = $('#history-dialog');
         if (historyDialog && historyDialog.open) drawHistoryCharts();
       });
-      setInterval(refreshSystem, 2000);
-      setInterval(refreshSessions, 2000);
-      setInterval(refreshOverviewData, 10000);
       boot();
     });
