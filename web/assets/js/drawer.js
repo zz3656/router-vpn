@@ -86,13 +86,14 @@
       const l2tpPSK = user.l2tp_psk || (S.status && S.status.l2tp_psk) || '';
       S.drawerDirty = false;
       const activeUserSessions = (S.sessions || []).filter((sess) => sess.online && sess.username === user.username);
+      const activeL2TPSession = activeUserSessions.find((sess) => sess.protocol === 'l2tp');
       const userOnline = activeUserSessions.length > 0;
       const userStatusLabel = !user.enabled ? (disabledText || '已停用') : (userOnline ? '在线' : '离线');
       const userStatusClass = !user.enabled ? 'disabled' : (userOnline ? 'online' : 'offline');
       body.innerHTML = `<div class="drawer-user-summary">
           <span class="badge ${userStatusClass}">${esc(userStatusLabel)}</span>
           <span class="subtle">开通：${esc(allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join(' / ') || '无')}</span>
-          ${l2tpAllowed ? `<span class="subtle">L2TP ${esc(user.l2tp_address || '—')}</span>` : ''}
+          ${l2tpAllowed ? `<span class="subtle">L2TP ${esc(activeL2TPSession && activeL2TPSession.tunnel_ip ? activeL2TPSession.tunnel_ip : '动态分配')}</span>` : ''}
           ${wgAllowed ? `<span class="subtle">WireGuard ${esc(user.wg_address || '—')}</span>` : ''}
         </div>
         <div class="drawer-tabs" role="tablist" aria-label="用户详情分区">
@@ -194,7 +195,7 @@
           <div class="drawer-section">
             <h3>接入地址</h3>
             <dl class="kv">
-              <dt>L2TP / IPsec</dt><dd>${l2tpAllowed ? `<code>${esc(user.l2tp_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
+              <dt>L2TP / IPsec</dt><dd>${l2tpAllowed ? '<span class="muted">动态分配（由服务地址池在拨号时分配）</span>' : '<span class="muted">未开通</span>'}</dd>
               <dt>WireGuard</dt><dd>${wgAllowed ? `<code>${esc(user.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
               <dt>OpenVPN</dt><dd>${openAllowed ? `<code>${esc(user.username)}@${esc(S.status.public_host)}</code>` : '<span class="muted">未开通</span>'}</dd>
               <dt>L2TP PSK</dt><dd><span class="muted">已遮罩，可在上方显示或复制</span></dd>

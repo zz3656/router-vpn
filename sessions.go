@@ -19,6 +19,7 @@ import (
 )
 
 var openVPNStatusPath = envOrDefault("ROUTER_VPN_OPENVPN_STATUS", "/var/lib/router-vpn/openvpn-status.txt")
+var l2tpUserMapDir = envOrDefault("ROUTER_VPN_L2TP_MAP_DIR", "/run/router-vpn-l2tp")
 
 type VPNSession struct {
 	Protocol      string  `json:"protocol"`
@@ -525,7 +526,7 @@ func l2tpSessions(users []User) []VPNSession {
 	if err != nil {
 		return nil
 	}
-	sessions := parseL2TPSessions(string(out), users, l2tpRemoteEndpoints())
+	sessions := parseL2TPSessions(string(out), users, l2tpRemoteEndpoints(), l2tpUsersByInterface())
 	for i := range sessions {
 		iface := sessions[i].Interface
 		if data, err := os.ReadFile("/sys/class/net/" + iface + "/statistics/rx_bytes"); err == nil {
@@ -547,10 +548,12 @@ func l2tpSessions(users []User) []VPNSession {
 // ppp interface the local address is the server's tunnel address (10.77.0.1)
 // and the peer address is the address assigned to the user, so the peer is
 // reported as the tunnel IP.
-func parseL2TPSessions(out string, users []User, remoteByInterface map[string]string) []VPNSession {
+func parseL2TPSessions(out string, users []User, remoteByInterface, userByInterface map[string]string) []VPNSession {
 	byAddress := make(map[string]string, len(users))
 	for _, u := range users {
-		byAddress[u.L2TPAddress] = u.Username
+		if u.L2TPAddress != "" {
+			byAddress[u.L2TPAddress] = u.Username
+		}
 	}
 	var sessions []VPNSession
 	for _, line := range strings.Split(out, "\n") {
@@ -580,16 +583,46 @@ func parseL2TPSessions(out string, users []User, remoteByInterface map[string]st
 			clientIP = local
 		}
 		iface := fields[1]
+		username := userByInterface[iface]
+		if username == "" {
+			username = byAddress[clientIP]
+		}
 		sessions = append(sessions, VPNSession{
 			Protocol:  "l2tp",
 			Interface: iface,
-			Username:  byAddress[clientIP],
+			Username:  username,
 			TunnelIP:  clientIP,
 			Remote:    remoteByInterface[iface],
 			Online:    true,
 		})
 	}
 	return sessions
+}
+
+// l2tpUsersByInterface reads the pppd ip-up hook records under
+// /run/router-vpn-l2tp. With the L2TP pool assigned dynamically, this is the
+// authoritative username mapping for each ppp interface.
+func l2tpUsersByInterface() map[string]string {
+	result := make(map[string]string)
+	entries, err := os.ReadDir(l2tpUserMapDir)
+	if err != nil {
+		return result
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !pppInterfaceRE.MatchString(entry.Name()) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(l2tpUserMapDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) == 0 || !usernameRE.MatchString(fields[0]) {
+			continue
+		}
+		result[entry.Name()] = fields[0]
+	}
+	return result
 }
 
 // l2tpRemoteEndpoints maps ppp interface names to the public IP of the L2TP

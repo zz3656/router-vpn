@@ -618,10 +618,8 @@ func (a *App) setBillingEnabled(username string, enable bool, reason, message st
 	if err := terminateOpenVPNSessionsForUser(username); err == nil {
 		a.appendEventLocked("info", "断开用户 "+username+" 的 OpenVPN 会话")
 	}
-	if u.L2TPAddress != "" {
-		if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
-			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
-		}
+	if n := terminateL2TPSessionsForAccount(username, u.L2TPAddress); n > 0 {
+		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
 	}
 	a.appendEventLocked("warn", message)
 }

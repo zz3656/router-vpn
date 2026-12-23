@@ -87,8 +87,11 @@ func TestNormalizeStateMigration(t *testing.T) {
 	if !normalizeState(&st) {
 		t.Fatal("expected state to change")
 	}
-	if st.Schema != 8 {
-		t.Errorf("schema = %d, want 8", st.Schema)
+	if st.Schema != 9 {
+		t.Errorf("schema = %d, want 9", st.Schema)
+	}
+	if st.OpenVPNPoolStart != "10.8.0.2" || st.OpenVPNPoolEnd != "10.8.0.253" || st.L2TPPoolStart != "10.77.0.2" || st.WGPoolStart != "10.66.0.2" {
+		t.Errorf("default pools not migrated: %+v", st)
 	}
 	if len(st.BillingRules) != 4 {
 		t.Fatalf("default billing rules = %d, want 4", len(st.BillingRules))
@@ -108,7 +111,8 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}
+	st := State{Schema: 9, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820,
+		OpenVPNPoolStart: "10.8.0.2", OpenVPNPoolEnd: "10.8.0.253", L2TPPoolStart: "10.77.0.2", L2TPPoolEnd: "10.77.0.254", WGPoolStart: "10.66.0.2", WGPoolEnd: "10.66.0.254"}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
 	}
@@ -201,7 +205,8 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 	cfg := openVPNServerConfigText(st)
 	for _, want := range []string{
 		"port 1194",
-		"server 10.8.0.0 255.255.255.0",
+		"server 10.8.0.0 255.255.255.0 nopool",
+		"ifconfig-pool 10.8.0.2 10.8.0.253 255.255.255.0",
 		"status /var/lib/router-vpn/openvpn-status.txt 2",
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
@@ -281,7 +286,7 @@ func TestL2TPConfigTexts(t *testing.T) {
 		t.Error("ppp options still enable LCP echo failure that iKuai clients fail")
 	}
 	xl2tpd := xl2tpdConfText(st)
-	for _, want := range []string{"force userspace = yes", "require chap = yes", "pppoptfile = /etc/ppp/options.xl2tpd"} {
+	for _, want := range []string{"force userspace = yes", "require chap = yes", "assign ip = yes", "ip range = 10.77.0.2-10.77.0.254", "pppoptfile = /etc/ppp/options.xl2tpd"} {
 		if !strings.Contains(xl2tpd, want) {
 			t.Errorf("xl2tpd config missing %q", want)
 		}
@@ -342,8 +347,11 @@ func TestL2TPChapSecretsTextOnlyEnabledUsers(t *testing.T) {
 		{Username: "bob", Password: "pw2", Enabled: false, L2TPAddress: "10.77.0.3"},
 	}}
 	text := l2tpChapSecretsText(st)
-	if !strings.Contains(text, `alice * "pw1" 10.77.0.2`) {
+	if !strings.Contains(text, `alice * "pw1"`) {
 		t.Errorf("missing enabled user: %q", text)
+	}
+	if strings.Contains(text, "10.77.0.") {
+		t.Errorf("chap-secrets must not contain static L2TP addresses: %q", text)
 	}
 	if strings.Contains(text, "bob") {
 		t.Errorf("disabled user leaked: %q", text)

@@ -264,6 +264,57 @@ func (a *App) setServicePort(name string, port int) error {
 	return nil
 }
 
+func (a *App) setServicePool(name, start, end string) error {
+	r, err := parsePoolRange(name, start, end)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	curStart, curEnd := poolForService(a.State, name)
+	if curStart == r.Start && curEnd == r.End {
+		return nil
+	}
+	oldState := a.State
+	switch name {
+	case "openvpn":
+		a.State.OpenVPNPoolStart, a.State.OpenVPNPoolEnd = r.Start, r.End
+	case "l2tp":
+		a.State.L2TPPoolStart, a.State.L2TPPoolEnd = r.Start, r.End
+	case "wireguard":
+		a.State.WGPoolStart, a.State.WGPoolEnd = r.Start, r.End
+	default:
+		return fmt.Errorf("未知服务：%s", name)
+	}
+	if err := a.saveLocked(); err != nil {
+		a.State = oldState
+		return err
+	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
+	switch name {
+	case "openvpn":
+		if err := writeOpenVPNServerConfig(a.State); err != nil {
+			return err
+		}
+		if isActive("router-vpn-openvpn.service") {
+			return restartUnit("router-vpn-openvpn.service")
+		}
+	case "l2tp":
+		if err := writeL2TPConfigs(a.State); err != nil {
+			return err
+		}
+		if isActive("xl2tpd.service") {
+			return restartUnit("xl2tpd.service")
+		}
+	case "wireguard":
+		// WireGuard has no DHCP: a pool change only affects future user
+		// creation, so no daemon restart is needed.
+	}
+	return nil
+}
+
 func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort, panelPort int) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
