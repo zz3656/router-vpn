@@ -260,8 +260,8 @@ async function main() {
       await cdp.eval(`loadVersion = async () => {}; showLogin = () => {}; showApp = () => { document.querySelector('#login-view').hidden = true; document.querySelector('#app').hidden = false; document.querySelector('#account-name').textContent = S.user || 'admin'; }; 'ok'`);
       await cdp.eval(fixture);
       const renderExpr = `(() => {
-        document.documentElement.dataset.theme = ${JSON.stringify(item.theme === 'light' ? '' : item.theme)};
-        if (${JSON.stringify(item.theme === 'light')}) delete document.documentElement.dataset.theme;
+        if (typeof applyTheme === 'function') applyTheme(${JSON.stringify(item.theme)});
+        S.theme = ${JSON.stringify(item.theme)};
         S.system = ${JSON.stringify(system)};
         showApp();
         S.page = ${JSON.stringify(item.page)};

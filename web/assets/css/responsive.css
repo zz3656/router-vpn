@@ -1,80 +1,102 @@
-    @media (max-width: 760px) {
-      .history-grid { grid-template-columns: minmax(0, 1fr); }
-      .history-head { grid-template-columns: minmax(0, 1fr) auto; }
-      .history-ranges { grid-column: 1 / -1; grid-row: 2; gap: 2px; }
-      .history-ranges button { flex: 1 1 auto; padding: 0 8px; }
-    }
-    .toast-wrap { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 100; max-width: min(420px, calc(100vw - 32px)); }
-    .toast { padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow-toast); color: var(--ink); font-size: 13px; line-height: 1.45; }
-    .toast.error { border-color: var(--red-border); background: var(--red-soft); color: var(--red); }
-    .toast.success { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
-    .login-view { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-    .login-card { width: min(410px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 30px; box-shadow: var(--shadow-panel); }
-    .login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; }
-    .login-card h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: -.02em; }
-    .login-card .lead { margin: 0 0 22px; color: var(--muted); font-size: 13px; }
-    .login-form { display: flex; flex-direction: column; gap: 14px; }
-    .login-note { margin-top: 18px; color: var(--muted); font-size: 12px; }
-    .mobile-nav { display: none; }
-    @media (max-width: 1100px) {
-      .resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .monitor-grid { grid-template-columns: minmax(0, 1fr); }
-      .host-strip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (max-width: 900px) {
-      .app { display: block; }
-      .sidebar { display: none; }
-      .topbar { min-height: 64px; padding: 10px 16px; }
-      .topbar h1 { font-size: 19px; }
-      .content { padding: 4px 16px 96px; }
-      .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-      .traffic-chart-wrap { height: 200px; padding: 8px 6px 4px; }
-      .traffic-meta { width: 100%; margin-left: 0; text-align: left; }
-      .connections-chart-wrap { min-height: 180px; padding: 8px 6px 4px; }
-      .service-row, .service-row.overview { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 14px; }
-      .service-row .service-endpoint, .service-row .service-status-cell { grid-column: 1 / -1; }
-      .service-row .service-actions { grid-column: 1 / -1; justify-content: flex-start; }
-      .mobile-nav {
-        display: flex;
-        position: fixed; left: 0; right: 0; bottom: 0;
-        background: var(--surface); border-top: 1px solid var(--line);
-        padding: 4px 10px env(safe-area-inset-bottom);
-        z-index: 30;
-      }
-      .mobile-nav a {
-        flex: 1; min-height: 56px; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; gap: 2px;
-        color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 550;
-      }
-      .mobile-nav a[aria-current="page"] { color: var(--accent); }
-      .mobile-nav .nav-icon { width: 20px; height: 20px; }
-      .account-name { display: none; }
-      .theme-label { display: none; }
-      .toast-wrap { bottom: 76px; right: 16px; }
-      .drawer { width: min(460px, 100vw); }
-    }
-    @media (max-width: 560px) {
-      .topbar-actions { gap: 4px; }
-      .toolbar .count { width: 100%; margin-left: 0; }
-      .kv { grid-template-columns: 92px minmax(0, 1fr); }
-      .users-table th:nth-child(3), .users-table td:nth-child(3),
-      .users-table th:nth-child(4), .users-table td:nth-child(4) { display: none; }
-      .settings-grid { grid-template-columns: 1fr; }
-      .info-row { grid-template-columns: 1fr; gap: 4px; }
-      .traffic-summary { gap: 16px; padding: 14px; }
-      .traffic-rate .value { font-size: 20px; }
-      .traffic-legend { width: 100%; }
-      .resource-grid, .host-strip-grid { grid-template-columns: minmax(0, 1fr); }
-      .monitor-head { padding: 14px 14px 0; }
-      .traffic-foot { grid-template-columns: minmax(0, 1fr); }
-      .traffic-foot > div + div { border-left: 0; border-top: 1px solid var(--line); }
-      .overview-actions { width: 100%; }
-      .overview-actions .btn { flex: 1 1 auto; }
-      .interface-table th:nth-child(3), .interface-table td:nth-child(3),
-      .interface-table th:nth-child(5), .interface-table td:nth-child(5) { display: none; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; scroll-behavior: auto !important; }
-    }
-
-
+/* RouterVPN · Signal Desk responsive rules */
+@media (max-width: 760px) {
+  .history-grid { grid-template-columns: minmax(0, 1fr); }
+  .history-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .history-ranges { grid-column: 1 / -1; grid-row: 2; gap: 2px; }
+  .history-ranges button { flex: 1 1 auto; padding: 0 8px; }
+}
+.toast-wrap { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 100; max-width: min(420px, calc(100vw - 32px)); }
+.toast { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-toast); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.toast.error { border-color: var(--red-border); background: var(--red-soft); color: var(--red); }
+.toast.success { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
+.login-view { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.login-card { width: min(410px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 30px; box-shadow: none; }
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; }
+.login-card h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -.02em; }
+.login-card .lead { margin: 0 0 22px; color: var(--muted); font-size: 13px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-note { margin-top: 18px; color: var(--muted); font-size: 12px; }
+.mobile-nav { display: none; }
+@media (max-width: 1100px) {
+  .resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .resource-card:nth-child(3) { border-left: 0; border-top: 1px solid var(--line); }
+  .resource-card:nth-child(4) { border-top: 1px solid var(--line); }
+  .monitor-grid { grid-template-columns: minmax(0, 1fr); }
+  .host-strip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .app { display: block; }
+  .sidebar { display: none; }
+  .topbar { min-height: 64px; padding: 10px 16px; }
+  .topbar h1 { font-size: 20px; }
+  .page-sub { display: none; }
+  .content { padding: 16px 16px 96px; }
+  .health-rail { gap: 12px; }
+  .health-verdict { font-size: 18px; }
+  .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 0; }
+  .summary-item:nth-child(odd) { padding-left: 0; }
+  .summary-item:nth-child(even) { border-left: 1px solid var(--line); }
+  .summary-item:nth-child(n+3) { border-top: 1px solid var(--line); padding-top: 12px; }
+  .summary-item:nth-child(3) { padding-left: 0; }
+  .traffic-chart-wrap { height: 200px; padding: 8px 6px 4px; }
+  .traffic-meta { width: 100%; margin-left: 0; text-align: left; }
+  .connections-chart-wrap { min-height: 180px; padding: 8px 6px 4px; }
+  .service-row, .service-row.overview { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 14px; }
+  .service-row .service-endpoint, .service-row .service-status-cell { grid-column: 1 / -1; }
+  .service-row .service-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: var(--surface); border-top: 1px solid var(--line);
+    padding: 2px 8px env(safe-area-inset-bottom);
+    z-index: 30;
+  }
+  .mobile-nav a, .mobile-nav button {
+    min-height: 56px; width: 100%; padding: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 3px;
+    color: var(--muted); text-decoration: none; background: transparent;
+    border: 0; border-radius: 0;
+    font-size: 12px; font-weight: 550;
+  }
+  .mobile-nav a[aria-current="page"], .mobile-nav button[aria-current="page"] { color: var(--accent); font-weight: 650; }
+  .mobile-nav .nav-icon { width: 20px; height: 20px; }
+  .account-name { display: none; }
+  .theme-label { display: none; }
+  .topbar-tools button { padding: 0 8px; }
+  .toast-wrap { bottom: 76px; right: 16px; }
+  .drawer { width: min(460px, 100vw); }
+}
+@media (max-width: 560px) {
+  .topbar-actions { gap: 2px; }
+  .topbar-tools button { padding: 0 7px; font-size: 12px; }
+  .toolbar .count { width: 100%; margin-left: 0; }
+  .kv { grid-template-columns: 92px minmax(0, 1fr); }
+  .users-table th:nth-child(3), .users-table td:nth-child(3),
+  .users-table th:nth-child(4), .users-table td:nth-child(4) { display: none; }
+  .settings-grid { grid-template-columns: 1fr; }
+  .info-row { grid-template-columns: 1fr; gap: 4px; }
+  .traffic-summary { gap: 16px; padding: 14px; }
+  .traffic-rate .value { font-size: 20px; }
+  .traffic-legend { width: 100%; }
+  .resource-grid, .host-strip-grid { grid-template-columns: minmax(0, 1fr); }
+  .resource-card + .resource-card { border-left: 0; border-top: 1px solid var(--line); }
+  .monitor-head { padding: 14px 14px 0; }
+  .traffic-foot { grid-template-columns: minmax(0, 1fr); }
+  .traffic-foot > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .overview-actions { width: 100%; }
+  .overview-actions .btn { flex: 1 1 auto; }
+  .health-meta { width: 100%; justify-content: space-between; }
+  .interface-table th:nth-child(3), .interface-table td:nth-child(3),
+  .interface-table th:nth-child(5), .interface-table td:nth-child(5) { display: none; }
+}
+@media (max-width: 760px) {
+  .service-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .service-row .service-actions { grid-column: 1 / -1; }
+  .section-fold { margin-left: -16px; margin-right: -16px; border-radius: 0; border-left: 0; border-right: 0; }
+  .section-fold > summary { padding-left: 16px; padding-right: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; scroll-behavior: auto !important; }
+}

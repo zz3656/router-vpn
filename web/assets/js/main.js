@@ -38,19 +38,31 @@
       });
     }
 
-    function handleServiceAction(button) {
+    async function handleServiceAction(button) {
       const name = button.dataset.serviceName;
       const action = button.dataset.serviceAction;
       if (!name || !action) return;
       const label = (serviceDefs[name] && serviceDefs[name].name) || name;
+      if (action === 'stop' || action === 'restart') {
+        const ok = await confirmDialog(
+          `${action === 'stop' ? '停止' : '重启'} ${label} 服务？`,
+          action === 'stop'
+            ? '停止后该协议上的在线客户端会被断开，直到重新启动服务。'
+            : '重启会短暂中断该协议上的在线客户端，客户端需要重连。',
+          action === 'stop' ? '停止服务' : '重启服务'
+        );
+        if (!ok) return;
+      }
       button.disabled = true;
-      api('/api/services/' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify({ action }) })
-        .then(() => {
-          showToast(label + ' 已' + ({ start: '启动', stop: '停止', restart: '重启' }[action] || '操作'), 'success');
-          return loadData();
-        })
-        .catch((err) => showToast(err.message, 'error'))
-        .finally(() => { button.disabled = false; });
+      try {
+        await api('/api/services/' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify({ action }) });
+        showToast(label + ' 已' + ({ start: '启动', stop: '停止', restart: '重启' }[action] || '操作'), 'success');
+        await loadData();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
     }
 
     async function restartAllVPN(button) {
@@ -276,6 +288,20 @@
 
       $('#drawer-close').addEventListener('click', requestCloseDrawer);
       $('#drawer-backdrop').addEventListener('click', requestCloseDrawer);
+
+      const mobileMoreDialog = $('#mobile-more-dialog');
+      if (mobileMoreDialog) {
+        const moreBtn = $('#mobile-more-btn');
+        if (moreBtn) moreBtn.addEventListener('click', () => mobileMoreDialog.showModal());
+        const moreClose = $('#mobile-more-close');
+        if (moreClose) moreClose.addEventListener('click', () => mobileMoreDialog.close());
+        mobileMoreDialog.addEventListener('click', (ev) => {
+          if (ev.target === mobileMoreDialog || ev.target.closest('a[href^="#/"]')) mobileMoreDialog.close();
+        });
+        const closeMoreOnNav = () => { if (mobileMoreDialog.open) mobileMoreDialog.close(); };
+        window.addEventListener('hashchange', closeMoreOnNav);
+        window.addEventListener('popstate', closeMoreOnNav);
+      }
 
       document.addEventListener('click', (ev) => {
         if (ev.target.closest('[data-dismiss-problems]')) {
