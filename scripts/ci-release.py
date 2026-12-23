@@ -6,8 +6,9 @@
 - 新增功能（feat: 或包含 新增/增加/支持、add/feature 等）：minor +1
 - 其他更新（fix:、docs:、chore: 等）：patch +1
 
-生成的 Release Notes 只包含有内容的分类（破坏性变更 / 新增功能 / 修复 Bug / 其他更新）；
-没有变更的分类不会写入。
+生成的 Release Notes 只包含有内容的分类（破坏性变更 / 新增与更新 / 修复内容 / 其他更新）；
+没有变更的分类不会写入。提交正文中的逐条说明会作为次级条目一并写入，因此面向用户的提交
+应带中文正文，写清修复、更新或解决的问题。
 """
 import argparse
 import os
@@ -66,6 +67,24 @@ def classify(subject, body):
     return "other", desc
 
 
+def extract_details(body):
+    details = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith(("co-authored-by:", "signed-off-by:", "reviewed-by:")):
+            continue
+        if line.startswith(("- ", "* ")):
+            line = line[2:].strip()
+        else:
+            line = re.sub(r"^\d+\.\s+", "", line)
+        if line:
+            details.append(line)
+    return details
+
+
 def collect_commits(range_spec):
     raw = git("log", "--no-merges", "--pretty=format:%H%x1f%s%x1f%b%x1e", range_spec)
     commits = []
@@ -82,7 +101,7 @@ def collect_commits(range_spec):
         if not subject:
             continue
         category, desc = classify(subject, body)
-        commits.append((category, desc, sha[:7]))
+        commits.append((category, desc, sha[:7], extract_details(body)))
     return commits
 
 
@@ -98,13 +117,18 @@ def bump(base, commits):
 def build_notes(commits):
     sections = [
         ("breaking", "破坏性变更"),
-        ("feat", "新增功能"),
-        ("fix", "修复 Bug"),
+        ("feat", "新增与更新"),
+        ("fix", "修复内容"),
         ("other", "其他更新"),
     ]
     lines = []
     for key, title in sections:
-        items = [f"- {desc} ({sha})" for cat, desc, sha in commits if cat == key]
+        items = []
+        for cat, desc, sha, details in commits:
+            if cat != key:
+                continue
+            items.append(f"- {desc} ({sha})")
+            items.extend(f"  - {detail}" for detail in details)
         if not items:
             continue
         lines.append(f"## {title}")
