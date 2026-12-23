@@ -64,6 +64,10 @@
   .mobile-nav .nav-icon { width: 20px; height: 20px; }
   .account-name { display: none; }
   .theme-label { display: none; }
+  .refresh-controls { margin-left: 0; padding-left: 4px; }
+  .refresh-switch { padding: 0 2px; }
+  .refresh-switch-label { display: none; }
+  .refresh-controls select { min-width: 58px; padding-left: 6px; padding-right: 22px; background-position: right 5px center; font-size: 12px; }
   .topbar-tools button { padding: 0 8px; }
   .toast-wrap { bottom: 76px; right: 16px; }
   .drawer { width: min(460px, 100vw); }

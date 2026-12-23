@@ -348,7 +348,7 @@
 
     function renderResourcesSection() {
       return `<section class="section">
-        <div class="section-head"><h2>资源监控</h2><span class="subtle" id="resource-updated">每 2 秒自动采样</span></div>
+        <div class="section-head"><h2>资源监控</h2><span class="subtle" id="resource-updated">${refreshCadenceText()}</span></div>
         <div class="resource-grid">
           ${resourceCard('cpu', 'CPU')}
           ${resourceCard('mem', 'RAM')}
@@ -375,7 +375,7 @@
 
     function renderMonitorSection() {
       return `<section class="section">
-        <div class="section-head"><h2>实时监控</h2><span class="subtle">接口吞吐与主机 TCP/UDP 连接 · 每 2 秒</span></div>
+        <div class="section-head"><h2>实时监控</h2><span class="subtle" id="monitor-updated">接口吞吐与主机 TCP/UDP 连接 · ${refreshCadenceText()}</span></div>
         <div class="monitor-grid">
           <div class="panel traffic-panel">
             <div class="monitor-head">
@@ -391,7 +391,7 @@
             <div class="traffic-summary">
               <div class="traffic-rate rx"><span class="label">下行 RX</span><strong class="value" id="traffic-rx">—</strong></div>
               <div class="traffic-rate tx"><span class="label">上行 TX</span><strong class="value" id="traffic-tx">—</strong></div>
-              <div class="traffic-meta" id="traffic-meta">每 2 秒自动采样</div>
+              <div class="traffic-meta" id="traffic-meta">${refreshCadenceText()}</div>
             </div>
             <div class="traffic-chart-wrap"><canvas id="traffic-chart" role="img" aria-label="接口流量趋势图">接口流量趋势图</canvas><div class="chart-tip" id="traffic-tip" hidden></div></div>
             <div class="traffic-foot">
@@ -414,7 +414,7 @@
 
     function renderHostSection() {
       return `<section class="section">
-        <div class="section-head"><h2>主机与面板</h2><span class="subtle" id="sys-updated">每 2 秒自动刷新</span></div>
+        <div class="section-head"><h2>主机与面板</h2><span class="subtle" id="sys-updated">${refreshCadenceText()}</span></div>
         <div class="panel">
           <div class="host-strip-grid">
             <div class="host-cell">
@@ -780,7 +780,7 @@
       setCard('mem', `${fmtBytes(system.mem_used)} / ${fmtBytes(system.mem_total)}`);
       setCard('swap', system.swap_total ? `${fmtBytes(system.swap_used)} / ${fmtBytes(system.swap_total)}` : '未启用');
       setCard('disk', `${fmtBytes(system.disk_used)} / ${fmtBytes(system.disk_total)}`);
-      if ($('#resource-updated')) $('#resource-updated').textContent = `每 2 秒自动采样 · ${fmtClock(system.time)}`;
+      if ($('#resource-updated')) $('#resource-updated').textContent = `${refreshCadenceText()} · ${fmtClock(system.time)}`;
       const allInterfaces = S.trafficIface === '__all__';
       const iface = interfaces.find((item) => item.name === S.trafficIface);
       let rx = 0, tx = 0, rxBytes = 0, txBytes = 0;
@@ -800,8 +800,8 @@
       if ($('#traffic-rx')) $('#traffic-rx').textContent = fmtRate(rx);
       if ($('#traffic-tx')) $('#traffic-tx').textContent = fmtRate(tx);
       if ($('#traffic-meta')) $('#traffic-meta').textContent = allInterfaces
-        ? `全部接口 · ${interfaces.length} 个 · 每 2 秒自动采样`
-        : (iface ? `${iface.role} · ${iface.name} · ${iface.up ? '在线' : '离线'} · 每 2 秒自动采样` : '等待接口采样');
+        ? `全部接口 · ${interfaces.length} 个 · ${refreshCadenceText()}`
+        : (iface ? `${iface.role} · ${iface.name} · ${iface.up ? '在线' : '离线'} · ${refreshCadenceText()}` : '等待接口采样');
       const points = trafficSeriesPoints();
       const peakRx = Math.max(0, ...points.map((point) => point.rx));
       const peakTx = Math.max(0, ...points.map((point) => point.tx));

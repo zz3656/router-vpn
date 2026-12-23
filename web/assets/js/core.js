@@ -2,6 +2,7 @@
       user: '', csrf: '', page: 'overview', theme: 'light',
       status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [], update: null,
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
+      autoRefresh: true, refreshInterval: 5,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
@@ -195,8 +196,10 @@
         if (problems) S.problems = problems.items || [];
         S.loading = false;
         if (!hasUnsavedDrafts()) {
+          const scrollY = quiet ? window.scrollY : 0;
           render();
           if (S.drawer) renderDrawer();
+          if (quiet && scrollY) window.scrollTo(0, scrollY);
         }
       } catch (err) {
         S.loading = false;
@@ -214,16 +217,114 @@
     }
 
     async function refreshOverviewData() {
-      if (!S.user || S.page !== 'overview' || S.autoBusy || document.visibilityState === 'hidden') return;
+      if (!S.user || !S.autoRefresh || S.autoBusy || document.visibilityState === 'hidden') return;
       if (document.querySelector('dialog[open]')) return;
+      if (S.drawer && S.drawerDirty) return;
       const active = document.activeElement;
-      if (active && ['INPUT', 'TEXTAREA'].includes(active.tagName) && !active.closest('#login-view') && active.getClientRects().length) return;
+      if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && !active.closest('#login-view') && active.getClientRects().length) return;
       S.autoBusy = true;
       try {
         await loadData(true);
       } finally {
         S.autoBusy = false;
       }
+    }
+
+    const REFRESH_INTERVALS = [2, 5, 10, 30, 60];
+    let autoRefreshTimer = null;
+
+    function readAutoRefresh() {
+      try {
+        const value = localStorage.getItem('rv_auto_refresh');
+        return value === null ? true : value === '1';
+      } catch (_) {
+        return true;
+      }
+    }
+
+    function readRefreshInterval() {
+      try {
+        const value = Number(localStorage.getItem('rv_refresh_interval'));
+        if (REFRESH_INTERVALS.includes(value)) return value;
+      } catch (_) {}
+      return 5;
+    }
+
+    function refreshCadenceText() {
+      return S.autoRefresh ? `每 ${S.refreshInterval} 秒自动刷新` : '自动刷新已关闭';
+    }
+
+    function updateRefreshLabels() {
+      const monitor = $('#monitor-updated');
+      if (monitor) monitor.textContent = `接口吞吐与主机 TCP/UDP 连接 · ${refreshCadenceText()}`;
+      if (S.page === 'overview' && S.system) {
+        syncDashboardUI();
+      } else {
+        const resource = $('#resource-updated');
+        if (resource) resource.textContent = refreshCadenceText();
+        const sys = $('#sys-updated');
+        if (sys) sys.textContent = refreshCadenceText();
+      }
+    }
+
+    function syncRefreshControls() {
+      const toggle = $('#auto-refresh-toggle');
+      const select = $('#refresh-interval');
+      if (toggle) toggle.checked = S.autoRefresh;
+      if (select) {
+        select.value = String(S.refreshInterval);
+        select.disabled = !S.autoRefresh;
+      }
+      const label = $('.refresh-switch');
+      if (label) label.title = S.autoRefresh ? `自动刷新已开启（每 ${S.refreshInterval} 秒）` : '自动刷新已关闭';
+      updateRefreshLabels();
+    }
+
+    function saveRefreshPrefs() {
+      try {
+        localStorage.setItem('rv_auto_refresh', S.autoRefresh ? '1' : '0');
+        localStorage.setItem('rv_refresh_interval', String(S.refreshInterval));
+      } catch (_) {}
+    }
+
+    function scheduleAutoRefresh() {
+      if (autoRefreshTimer) {
+        clearInterval(autoRefreshTimer);
+        autoRefreshTimer = null;
+      }
+      if (!S.autoRefresh) return;
+      autoRefreshTimer = setInterval(() => {
+        if (S.user) refreshOverviewData();
+      }, S.refreshInterval * 1000);
+    }
+
+    function initRefreshControls() {
+      S.autoRefresh = readAutoRefresh();
+      S.refreshInterval = readRefreshInterval();
+      const toggle = $('#auto-refresh-toggle');
+      if (toggle) {
+        toggle.addEventListener('change', () => {
+          S.autoRefresh = toggle.checked;
+          saveRefreshPrefs();
+          syncRefreshControls();
+          scheduleAutoRefresh();
+          if (S.autoRefresh && S.user) refreshOverviewData();
+        });
+      }
+      const select = $('#refresh-interval');
+      if (select) {
+        select.addEventListener('change', () => {
+          const value = Number(select.value);
+          if (!REFRESH_INTERVALS.includes(value)) return;
+          S.refreshInterval = value;
+          saveRefreshPrefs();
+          syncRefreshControls();
+          scheduleAutoRefresh();
+          if (S.user) refreshOverviewData();
+        });
+      }
+      syncRefreshControls();
+      scheduleAutoRefresh();
     }
 
     function liveSessions() {

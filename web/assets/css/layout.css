@@ -132,6 +132,17 @@ code, .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numer
   color: var(--muted);
 }
 .topbar-tools button:hover { background: var(--nav-hover); border-color: transparent; color: var(--ink); }
+.refresh-controls { display: flex; align-items: center; gap: 2px; margin-left: 2px; padding-left: 6px; border-left: 1px solid var(--line); }
+.refresh-switch { min-height: 44px; padding: 0 4px; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.refresh-switch:hover { color: var(--ink); }
+.refresh-switch .switch-track { width: 36px; height: 20px; flex-basis: 36px; }
+.refresh-switch .switch-track::after { width: 14px; height: 14px; top: 3px; left: 3px; }
+.refresh-switch input:checked + .switch-track::after { transform: translateX(16px); }
+.refresh-switch-label { white-space: nowrap; }
+.refresh-controls select { min-height: 44px; min-width: 72px; padding-left: 8px; padding-right: 26px; border-color: transparent; background-color: transparent; color: var(--muted); font-size: 13px; background-position: right 7px center; background-size: 11px 11px; }
+.refresh-controls select:hover { border-color: transparent; background-color: var(--nav-hover); color: var(--ink); }
+.refresh-controls select:focus { background-color: var(--surface); color: var(--ink); }
+.refresh-controls select:disabled { background-color: transparent; opacity: .45; }
 #theme-btn svg { width: 16px; height: 16px; }
 .theme-label { color: var(--muted); font-size: 13px; }
 .account { position: relative; }
