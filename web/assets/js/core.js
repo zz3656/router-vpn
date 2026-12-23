@@ -6,7 +6,8 @@
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
-      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, selectedUsers: new Set(), confirmResolve: null
+      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, selectedUsers: new Set(), confirmResolve: null,
+      serviceConfigOpen: new Set(), lastPage: ''
     };
     const pageMeta = {
       overview: { title: '概览', sub: 'RouterVPN 运行状态' },
@@ -383,6 +384,8 @@
         else moreBtn.removeAttribute('aria-current');
       }
       $('#sidebar-host').textContent = (S.status && S.status.public_host) || '—';
+      if (S.page === 'services' && S.lastPage !== 'services') S.serviceConfigOpen.clear();
+      S.lastPage = S.page;
       renderProblems();
       if (S.loading) {
         $('#view').innerHTML = renderSkeleton();

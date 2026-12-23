@@ -387,7 +387,7 @@
           const poolEnd = svc.pool_end || defaultPools[k][1];
           return `<div class="panel service-card">
             ${serviceRow({ key: k, ...svc }, false)}
-            <details class="service-config-details">
+            <details class="service-config-details" data-service-config="${k}"${S.serviceConfigOpen.has(k) ? ' open' : ''}>
               <summary>接入配置（保存后生效）</summary>
               <div class="service-config-block">
                 <div class="service-port-form">
@@ -493,6 +493,7 @@
             await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'autostart', enabled: c.enabled }) });
           }
         }
+        S.serviceConfigOpen.clear();
         showToast('服务设置已保存', 'success');
         await loadData();
       } catch (e) {

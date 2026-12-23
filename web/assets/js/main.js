@@ -242,6 +242,13 @@
           if (bar) bar.hidden = false; if (discard) discard.hidden = false; if (save) save.disabled = false;
         }
       });
+      document.addEventListener('toggle', (ev) => {
+        const details = ev.target;
+        if (!details || !details.classList || !details.classList.contains('service-config-details')) return;
+        const name = details.dataset.serviceConfig;
+        if (!name) return;
+        if (details.open) S.serviceConfigOpen.add(name); else S.serviceConfigOpen.delete(name);
+      }, true);
       document.addEventListener('change', (ev) => {
         const form = ev.target && ev.target.closest ? ev.target.closest('form') : null;
         if (form && form.id !== 'login-form') form.dataset.dirty = '1';
