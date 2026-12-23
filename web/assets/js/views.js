@@ -99,13 +99,15 @@
           : `${fmtBytes(total)} · 不限量`;
         if (!u.enabled) { state = '已停用'; cls = 'disabled'; }
         else if (online.has(u.username)) { state = '在线'; cls = 'online'; }
-        const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽'
+        const l2tpAllowed = userServices(u).includes('l2tp');
+        const liveL2TPSession = (S.sessions || []).find((sess) => sess.online && sess.protocol === 'l2tp' && sess.username === u.username);
+        const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽' 
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
         return `<tr>
           <td class="col-select"><input type="checkbox" class="user-select" data-select-user="${esc(u.username)}" aria-label="选择用户 ${esc(u.username)}" ${S.selectedUsers.has(u.username) ? 'checked' : ''}></td>
           <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle user-note-line" title="${esc(u.note)}">${esc(u.note)}</div>` : ''}<div class="user-meta-line"><span class="service-badges">${serviceBadgesHtml(u)}</span><span class="subtle">${u.max_sessions > 0 ? `最多 ${u.max_sessions} 路` : '拨号不限'}</span></div></td>
           <td data-label="状态"><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
-          <td data-label="L2TP IP"><code>${esc(u.l2tp_address || '—')}</code></td>
+          <td data-label="L2TP IP">${l2tpAllowed ? (liveL2TPSession && liveL2TPSession.tunnel_ip ? `<code>${esc(liveL2TPSession.tunnel_ip)}</code>` : '<span class="muted">动态分配</span>') : '<span class="muted">未开通</span>'}</td>
           <td data-label="WireGuard IP"><code>${esc(u.wg_address || '—')}</code></td>
           <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
           <td data-label="操作"><div class="row-actions"><button type="button" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
@@ -364,6 +366,12 @@
       const services = S.status ? S.status.services : {};
       const defs = Object.keys(serviceDefs);
       const defaultPorts = { openvpn: 1194, l2tp: 1701, wireguard: 51820 };
+      const defaultPools = { openvpn: ['10.8.0.2', '10.8.0.253'], l2tp: ['10.77.0.2', '10.77.0.254'], wireguard: ['10.66.0.2', '10.66.0.254'] };
+      const poolHints = {
+        openvpn: '客户端连接时从该地址池按低→高动态分配。',
+        l2tp: '客户端拨号时从该地址池按低→高动态分配，不再为用户保存固定 IP。',
+        wireguard: 'WireGuard 没有 DHCP：新建用户时从该地址池按低→高分配固定 IP，已有用户地址不变。'
+      };
       const portHints = {
         openvpn: '修改后保存会重写服务端配置并重启 OpenVPN，同时自动在防火墙放行新端口；客户端需同步改端口。',
         l2tp: '修改后保存会重启 strongSwan 与 xl2tpd 并在防火墙放行新端口；IPsec IKE 仍使用固定 UDP 500/4500。',
@@ -375,6 +383,8 @@
           const svc = services[k] || {};
           const def = serviceDefs[k];
           const port = svc.port || defaultPorts[k];
+          const poolStart = svc.pool_start || defaultPools[k][0];
+          const poolEnd = svc.pool_end || defaultPools[k][1];
           return `<div class="panel service-card">
             ${serviceRow({ key: k, ...svc }, false)}
             <details class="service-config-details">
@@ -387,6 +397,11 @@
                     ${k === 'openvpn' ? `<label class="service-check"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
                   </div>
                 </div>
+                <div class="service-pool-form">
+                  <div class="field"><label for="service-pool-start-${k}">地址池起始 IP</label><input id="service-pool-start-${k}" data-service-pool-start="${k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}" placeholder="${esc(defaultPools[k][0])}"></div>
+                  <div class="field"><label for="service-pool-end-${k}">地址池结束 IP</label><input id="service-pool-end-${k}" data-service-pool-end="${k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}" placeholder="${esc(defaultPools[k][1])}"></div>
+                </div>
+                <div class="service-hint">${esc(poolHints[k])} 保存后${k === 'wireguard' ? '只影响后续新建用户' : '会重启对应服务，现有客户端需要重连'}。</div>
                 <div class="service-hint">${esc(portHints[k])}</div>
                 ${k === 'openvpn' ? '<div class="service-hint">LZO：开启兼容爱快默认勾选压缩；关闭后客户端也必须取消 LZO，否则可能无法连接。</div>' : ''}
               </div>
@@ -415,10 +430,19 @@
       const services = (S.status && S.status.services) || {};
       const changes = [];
       const seenPorts = new Set();
+      const defaultPools = { openvpn: ['10.8.0.2', '10.8.0.253'], l2tp: ['10.77.0.2', '10.77.0.254'], wireguard: ['10.66.0.2', '10.66.0.254'] };
       for (const name of names) {
         const input = document.querySelector(`[data-service-port-input="${name}"]`);
         const auto = document.querySelector(`[data-service-autostart="${name}"]`);
+        const poolStartInput = document.querySelector(`[data-service-pool-start="${name}"]`);
+        const poolEndInput = document.querySelector(`[data-service-pool-end="${name}"]`);
         if (!input) continue;
+        const poolStart = poolStartInput ? poolStartInput.value.trim() : '';
+        const poolEnd = poolEndInput ? poolEndInput.value.trim() : '';
+        if (!poolStart || !poolEnd) {
+          if (err) err.textContent = `${name} 地址池需要填写起始和结束 IP`;
+          return;
+        }
         const port = Number(input.value.trim());
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
           if (err) err.textContent = '端口需为 1-65535 之间的整数';
@@ -440,20 +464,25 @@
         const lzo = document.querySelector('[data-service-lzo]');
         const curLZO = S.status ? S.status.openvpn_lzo !== false : true;
         const nextLZO = name === 'openvpn' && lzo ? !!lzo.checked : curLZO;
-        changes.push({ name, port, portChanged: port !== curPort, autoChanged: nextEnabled !== curEnabled, enabled: nextEnabled, lzoChanged: name === 'openvpn' && nextLZO !== curLZO, lzoEnabled: nextLZO, active: !!svc.active });
+        const curPoolStart = svc.pool_start || defaultPools[name][0];
+        const curPoolEnd = svc.pool_end || defaultPools[name][1];
+        changes.push({ name, port, portChanged: port !== curPort, autoChanged: nextEnabled !== curEnabled, enabled: nextEnabled, lzoChanged: name === 'openvpn' && nextLZO !== curLZO, lzoEnabled: nextLZO, poolStart, poolEnd, poolChanged: poolStart !== curPoolStart || poolEnd !== curPoolEnd, active: !!svc.active });
       }
-      const pending = changes.filter((c) => c.portChanged || c.autoChanged || c.lzoChanged);
+      const pending = changes.filter((c) => c.portChanged || c.autoChanged || c.lzoChanged || c.poolChanged);
       if (!pending.length) {
         showToast('没有需要保存的更改', 'success');
         return;
       }
-      if (pending.some((c) => (c.portChanged || c.lzoChanged) && c.active)) {
-        const ok = await confirmDialog('修改服务配置并保存？', '修改端口或 OpenVPN LZO 压缩会重写配置并重启对应服务，现有客户端可能需要重连。', '保存服务设置');
+      if (pending.some((c) => (c.portChanged || c.lzoChanged || (c.poolChanged && c.name !== 'wireguard')) && c.active)) {
+        const ok = await confirmDialog('修改服务配置并保存？', '修改端口、地址池或 OpenVPN LZO 压缩会重写配置并重启对应服务，现有客户端可能需要重连。', '保存服务设置');
         if (!ok) return;
       }
       button.disabled = true;
       try {
         for (const c of pending) {
+          if (c.poolChanged) {
+            await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'pool', pool_start: c.poolStart, pool_end: c.poolEnd }) });
+          }
           if (c.portChanged) {
             await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'port', port: c.port }) });
           }

@@ -133,19 +133,60 @@ func killPPPInterface(iface string) bool {
 }
 
 // terminateL2TPSessionsForPeer closes every active L2TP/PPP session assigned
-// to one client tunnel address (used when a user is disabled, deleted or gets
-// a new password).
+// to one client tunnel address (legacy static allocation or fallback).
 func terminateL2TPSessionsForPeer(peer string) int {
-	if peer == "" {
+	if net.ParseIP(strings.TrimSpace(peer)) == nil {
+		return 0
+	}
+	out, err := exec.Command("ip", "-4", "-o", "addr", "show").Output()
+	if err != nil {
 		return 0
 	}
 	killed := 0
-	for iface, remote := range l2tpRemoteEndpoints() {
-		if remote == peer && killPPPInterface(iface) {
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || !pppInterfaceRE.MatchString(fields[1]) {
+			continue
+		}
+		matched := false
+		for i := 2; i+1 < len(fields); i++ {
+			if fields[i] == "peer" {
+				addr := strings.TrimSuffix(strings.TrimSuffix(fields[i+1], "/32"), "\\")
+				if addr == peer {
+					matched = true
+				}
+			}
+		}
+		if matched && killPPPInterface(fields[1]) {
 			killed++
 		}
 	}
 	return killed
+}
+
+// terminateL2TPSessionsForUser closes ppp sessions mapped to username by the
+// pppd ip-up hook written by the panel.
+func terminateL2TPSessionsForUser(username string) int {
+	if username == "" {
+		return 0
+	}
+	killed := 0
+	for iface, name := range l2tpUsersByInterface() {
+		if name == username && killPPPInterface(iface) {
+			killed++
+		}
+	}
+	return killed
+}
+
+func terminateL2TPSessionsForAccount(username, legacyAddress string) int {
+	if n := terminateL2TPSessionsForUser(username); n > 0 {
+		return n
+	}
+	if legacyAddress != "" {
+		return terminateL2TPSessionsForPeer(legacyAddress)
+	}
+	return 0
 }
 
 // terminateL2TPSession closes one specific L2TP ppp interface. It returns

@@ -64,6 +64,8 @@
 }
 .service-config-block { padding: 0 18px 14px; }
 .service-port-form { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 14px; align-items: end; padding: 0; flex: none; }
+.service-pool-form { display: grid; grid-template-columns: repeat(2, minmax(0, 260px)); gap: 12px; margin-top: 12px; }
+.service-pool-form input { width: 100%; }
 .service-port-form .field { flex: none; margin: 0; }
 .service-port-field { max-width: 320px; }
 .service-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 2px; }
@@ -83,6 +85,7 @@
 .user-meta-line .subtle { margin: 0; font-size: 12px; white-space: nowrap; }
 @media (max-width: 760px) {
   .service-port-form { grid-template-columns: 1fr; }
+  .service-pool-form { grid-template-columns: 1fr; }
   .service-port-field { max-width: none; }
   .service-save-bar { flex-wrap: wrap; }
 }

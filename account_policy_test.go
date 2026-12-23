@@ -41,8 +41,11 @@ func TestProvisioningRespectsAllowedServices(t *testing.T) {
 		{Username: "all", Password: "pw4", Enabled: true, L2TPAddress: "10.77.0.5", WGPublicKey: "ALLPUB", WGAddress: "10.66.0.5"},
 	}}
 	chap := l2tpChapSecretsText(st)
-	if !strings.Contains(chap, `l2 * "pw2" 10.77.0.3`) || !strings.Contains(chap, `all * "pw4" 10.77.0.5`) {
+	if !strings.Contains(chap, `l2 * "pw2"`) || !strings.Contains(chap, `all * "pw4"`) {
 		t.Fatalf("missing l2tp-authorized users: %q", chap)
+	}
+	if strings.Contains(chap, "10.77.0.") {
+		t.Fatalf("chap-secrets must not contain static L2TP addresses: %q", chap)
 	}
 	if strings.Contains(chap, "ov *") || strings.Contains(chap, "wg *") {
 		t.Fatalf("non-l2tp users leaked into chap-secrets: %q", chap)

@@ -232,6 +232,13 @@ func normalizeState(st *State) bool {
 		st.Schema = 8
 		changed = true
 	}
+	if normalizePools(st) {
+		changed = true
+	}
+	if st.Schema < 9 {
+		st.Schema = 9
+		changed = true
+	}
 	return changed
 }
 

@@ -238,6 +238,12 @@ type State struct {
 	WGServerPublicKey  string        `json:"wg_server_public_key"`
 	WGNextIP           int           `json:"wg_next_ip"`
 	L2TPNextIP         int           `json:"l2tp_next_ip"`
+	OpenVPNPoolStart   string        `json:"openvpn_pool_start,omitempty"`
+	OpenVPNPoolEnd     string        `json:"openvpn_pool_end,omitempty"`
+	L2TPPoolStart      string        `json:"l2tp_pool_start,omitempty"`
+	L2TPPoolEnd        string        `json:"l2tp_pool_end,omitempty"`
+	WGPoolStart        string        `json:"wg_pool_start,omitempty"`
+	WGPoolEnd          string        `json:"wg_pool_end,omitempty"`
 	Users              []User        `json:"users"`
 	BillingRules       []BillingRule `json:"billing_rules,omitempty"`
 }
@@ -529,13 +535,15 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 }
 
 type serviceView struct {
-	Active   bool   `json:"active"`
-	Enabled  bool   `json:"enabled"`
-	Failed   bool   `json:"failed"`
-	State    string `json:"state"`
-	Port     int    `json:"port"`
-	Protocol string `json:"protocol"`
-	Unit     string `json:"unit"`
+	Active    bool   `json:"active"`
+	Enabled   bool   `json:"enabled"`
+	Failed    bool   `json:"failed"`
+	State     string `json:"state"`
+	Port      int    `json:"port"`
+	Protocol  string `json:"protocol"`
+	Unit      string `json:"unit"`
+	PoolStart string `json:"pool_start,omitempty"`
+	PoolEnd   string `json:"pool_end,omitempty"`
 }
 
 func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
@@ -588,14 +596,17 @@ func (a *App) serviceViews() map[string]serviceView {
 	ovpnPort := openVPNPortOf(a.State)
 	l2tpPort := l2tpPortOf(a.State)
 	wgPort := wireGuardPortOf(a.State)
+	ovpnPoolStart, ovpnPoolEnd := poolForService(a.State, "openvpn")
+	l2tpPoolStart, l2tpPoolEnd := poolForService(a.State, "l2tp")
+	wgPoolStart, wgPoolEnd := poolForService(a.State, "wireguard")
 	a.mu.Unlock()
 	openActive, openEnabled, openFailed := serviceHealth("router-vpn-openvpn.service")
 	l2tpActive, l2tpEnabled, l2tpFailed := serviceHealth("strongswan-starter.service", "xl2tpd.service")
 	wgActive, wgEnabled, wgFailed := serviceHealth("wg-quick@wg0.service")
 	return map[string]serviceView{
-		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: serviceState(openActive, openFailed), Port: ovpnPort, Protocol: "udp", Unit: "router-vpn-openvpn.service"},
-		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: serviceState(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service"},
-		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service"},
+		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: serviceState(openActive, openFailed), Port: ovpnPort, Protocol: "udp", Unit: "router-vpn-openvpn.service", PoolStart: ovpnPoolStart, PoolEnd: ovpnPoolEnd},
+		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: serviceState(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service", PoolStart: l2tpPoolStart, PoolEnd: l2tpPoolEnd},
+		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service", PoolStart: wgPoolStart, PoolEnd: wgPoolEnd},
 	}
 }
 
@@ -625,12 +636,25 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Action  string `json:"action"`
-		Enabled *bool  `json:"enabled"`
-		Port    int    `json:"port"`
+		Action    string `json:"action"`
+		Enabled   *bool  `json:"enabled"`
+		Port      int    `json:"port"`
+		PoolStart string `json:"pool_start"`
+		PoolEnd   string `json:"pool_end"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Action == "pool" {
+		if err := a.setServicePool(name, req.PoolStart, req.PoolEnd); err != nil {
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 地址池更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s start=%s end=%s remote=%s", name, req.PoolStart, req.PoolEnd, clientIP(r)))
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		start, end := poolForService(a.State, name)
+		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 地址池更新为 %s - %s", serviceLabel(name), start, end), fmt.Sprintf("service=%s pool_start=%s pool_end=%s remote=%s", name, start, end, clientIP(r)))
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "pool_start": start, "pool_end": end})
 		return
 	}
 	if req.Action == "port" {
@@ -997,13 +1021,14 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 			return User{}, errors.New("用户名已存在")
 		}
 	}
-	wgAddress, ok := nextFreeHost(a.State.Users, "10.66.0", func(u User) string { return u.WGAddress })
-	if !ok {
-		return User{}, errors.New("WireGuard 地址池已满")
+	wgStart, wgEnd := poolForService(a.State, "wireguard")
+	wgRange, err := parsePoolRange("wireguard", wgStart, wgEnd)
+	if err != nil {
+		return User{}, err
 	}
-	l2tpAddress, ok := nextFreeHost(a.State.Users, "10.77.0", func(u User) string { return u.L2TPAddress })
+	wgAddress, ok := nextFreeHostInRange(a.State.Users, wgPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(u User) string { return u.WGAddress })
 	if !ok {
-		return User{}, errors.New("L2TP 地址池已满")
+		return User{}, fmt.Errorf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd)
 	}
 	priv, err := wgGenKey()
 	if err != nil {
@@ -1027,7 +1052,6 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 		WGPublicKey:     pub,
 		WGPreSharedKey:  psk,
 		WGAddress:       wgAddress,
-		L2TPAddress:     l2tpAddress,
 		CreatedAt:       time.Now().Format(time.RFC3339),
 		AllowedServices: services,
 		MaxSessions:     maxSessions,
@@ -1042,11 +1066,8 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 		ruleName = rule.Name
 	}
 	snap := a.snapshotLocked()
-	if host := hostOctet(wgAddress, "10.66.0"); host+1 > a.State.WGNextIP {
+	if host := hostOctet(wgAddress, wgPoolPrefix); host+1 > a.State.WGNextIP {
 		a.State.WGNextIP = host + 1
-	}
-	if host := hostOctet(l2tpAddress, "10.77.0"); host+1 > a.State.L2TPNextIP {
-		a.State.L2TPNextIP = host + 1
 	}
 	a.State.Users = append(a.State.Users, user)
 	if err := a.saveLocked(); err != nil {
@@ -1080,13 +1101,17 @@ func (a *App) snapshotLocked() State {
 // "10.66.0". Hosts 2-254 are allocatable (.1 is the server). Deleted users
 // release their address, so long-lived installations do not leak the pool.
 func nextFreeHost(users []User, prefix string, addressOf func(User) string) (string, bool) {
+	return nextFreeHostInRange(users, prefix, 2, 254, addressOf)
+}
+
+func nextFreeHostInRange(users []User, prefix string, startHost, endHost int, addressOf func(User) string) (string, bool) {
 	used := make(map[int]bool, len(users))
 	for _, u := range users {
 		if host := hostOctet(addressOf(u), prefix); host > 0 {
 			used[host] = true
 		}
 	}
-	for host := 2; host <= 254; host++ {
+	for host := startHost; host <= endHost; host++ {
 		if !used[host] {
 			return fmt.Sprintf("%s.%d", prefix, host), true
 		}
@@ -1131,7 +1156,7 @@ func (a *App) removeUser(username string) error {
 		_ = a.saveLocked()
 		return err
 	}
-	if n := terminateL2TPSessionsForPeer(removed.L2TPAddress); n > 0 {
+	if n := terminateL2TPSessionsForAccount(username, removed.L2TPAddress); n > 0 {
 		a.appendEventLockedC("info", "user", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n), "user="+username+" l2tp="+removed.L2TPAddress)
 	}
 	if err := terminateOpenVPNSessionsForUser(username); err == nil {
@@ -1421,10 +1446,8 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 		if err := terminateOpenVPNSessionsForUser(username); err == nil {
 			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 OpenVPN 会话", username))
 		}
-		if u.L2TPAddress != "" {
-			if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
-				a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
-			}
+		if n := terminateL2TPSessionsForAccount(username, u.L2TPAddress); n > 0 {
+			a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
 		}
 	} else if revokedOpenVPN || revokedL2TP {
 		if revokedOpenVPN {
@@ -1432,8 +1455,8 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 				a.appendEventLocked("info", fmt.Sprintf("用户 %s 已取消开通 OpenVPN，断开现有会话", username))
 			}
 		}
-		if revokedL2TP && u.L2TPAddress != "" {
-			if n := terminateL2TPSessionsForPeer(u.L2TPAddress); n > 0 {
+		if revokedL2TP {
+			if n := terminateL2TPSessionsForAccount(username, u.L2TPAddress); n > 0 {
 				a.appendEventLocked("info", fmt.Sprintf("用户 %s 已取消开通 L2TP，断开 %d 个现有会话", username, n))
 			}
 		}

@@ -23,6 +23,7 @@ const (
 	pppChapSecrets = "/etc/ppp/chap-secrets"
 	l2tpSecrets    = "/etc/xl2tpd/l2tp-secrets"
 	pppUpHook      = "/etc/ppp/ip-up.d/router-vpn"
+	pppDownHook    = "/etc/ppp/ip-down.d/router-vpn"
 )
 
 func initPanelPortFromEnv() (int, error) {
@@ -216,6 +217,7 @@ func writeOpenVPNServerConfig(st State) error {
 }
 
 func openVPNServerConfigText(st State) string {
+	ovpnPoolStart, ovpnPoolEnd := poolForService(st, "openvpn")
 	var dnsPushes strings.Builder
 	for _, dns := range st.DNS {
 		fmt.Fprintf(&dnsPushes, "push \"dhcp-option DNS %s\"\n", dns)
@@ -232,7 +234,8 @@ proto udp
 dev tun
 disable-dco
 topology subnet
-server 10.8.0.0 255.255.255.0
+server 10.8.0.0 255.255.255.0 nopool
+ifconfig-pool %s %s 255.255.255.0
 ca %s/ca.crt
 cert %s/server.crt
 key %s/server.key
@@ -253,7 +256,7 @@ management /var/run/router-vpn-openvpn.sock unix
 status /var/lib/router-vpn/openvpn-status.txt 2
 status-version 3
 verb 3
-`, openVPNPortOf(st), openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, compression, dnsPushes.String())
+`, openVPNPortOf(st), ovpnPoolStart, ovpnPoolEnd, openVPNDir, openVPNDir, openVPNDir, openVPNAuthSh, compression, dnsPushes.String())
 }
 
 func openVPNClientConfig(publicHost string, port int, user User) (string, error) {
@@ -338,6 +341,7 @@ func writeL2TPConfigs(st State) error {
 }
 
 func xl2tpdConfText(st State) string {
+	l2tpPoolStart, l2tpPoolEnd := poolForService(st, "l2tp")
 	return fmt.Sprintf(`[global]
 port = %d
 access control = no
@@ -347,14 +351,15 @@ force userspace = yes
 
 [lns default]
 challenge = no
-assign ip = no
+assign ip = yes
+ip range = %s-%s
 require chap = yes
 refuse pap = yes
 require authentication = yes
 name = router-vpn
 pppoptfile = %s
 length bit = yes
-`, l2tpPortOf(st), l2tpSecrets, pppOptions)
+`, l2tpPortOf(st), l2tpSecrets, l2tpPoolStart, l2tpPoolEnd, pppOptions)
 }
 
 func l2tpIPSecConfigText(st State) string {
@@ -423,7 +428,13 @@ func writePPPUpHook() error {
 	if err := os.MkdirAll(filepath.Dir(pppUpHook), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(pppUpHook, []byte(pppUpHookText()), 0755)
+	if err := os.WriteFile(pppUpHook, []byte(pppUpHookText()), 0755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(pppDownHook), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(pppDownHook, []byte(pppDownHookText()), 0755)
 }
 
 func pppUpHookText() string {
@@ -441,6 +452,11 @@ ppp*) ;;
 *) exit 0 ;;
 esac
 [ -n "$PEER" ] || exit 0
+MAPDIR=/run/router-vpn-l2tp
+mkdir -p "$MAPDIR" 2>/dev/null || true
+if [ -n "${PEERNAME:-}" ]; then
+	printf '%s\n%s\n' "$PEERNAME" "$PEER" > "$MAPDIR/$IFACE" 2>/dev/null || true
+fi
 MY_INDEX=$(cat "/sys/class/net/$IFACE/ifindex" 2>/dev/null) || exit 0
 [ -n "$MY_INDEX" ] || exit 0
 
@@ -469,6 +485,19 @@ exit 0
 `
 }
 
+func pppDownHookText() string {
+	return `#!/bin/sh
+# Managed by RouterVPN. Remove the per-interface L2TP username mapping.
+IFACE="${PPP_IFACE:-$1}"
+case "$IFACE" in
+ppp*) ;;
+*) exit 0 ;;
+esac
+rm -f "/run/router-vpn-l2tp/$IFACE" 2>/dev/null || true
+exit 0
+`
+}
+
 func l2tpChapSecretsText(st State) string {
 	var b strings.Builder
 	b.WriteString("# Managed by RouterVPN\n")
@@ -476,10 +505,9 @@ func l2tpChapSecretsText(st State) string {
 		if !u.Enabled || !u.allowsService("l2tp") {
 			continue
 		}
-		if u.L2TPAddress == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "%s * \"%s\" %s\n", u.Username, u.Password, u.L2TPAddress)
+		// Addresses are assigned from the xl2tpd DHCP pool per dial-in; no
+		// per-user static IP is written here.
+		fmt.Fprintf(&b, "%s * \"%s\"\n", u.Username, u.Password)
 	}
 	return b.String()
 }
