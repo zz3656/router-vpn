@@ -28,14 +28,10 @@
         <div class="section-head"><h2>在线会话</h2><a class="link" href="#/connections">查看全部</a></div>
         <div id="sessions-live">${sessionTable(activeSessions)}</div>
       </section>
-      <details class="host-fold" open>
-        <summary class="section-head">
-          <span class="host-fold-title"><span class="fold-caret" aria-hidden="true">▾</span><h2>主机与接口</h2></span>
-          <span class="subtle">运行时间、面板进程、网络接口</span>
-        </summary>
+      <div class="host-sections">
         ${renderHostSection()}
         ${renderInterfaceSection()}
-      </details>
+      </div>
       <section class="section">
         <div class="section-head"><h2>最近事件</h2><a class="link" href="#/logs">查看全部</a></div>
         ${eventList(S.events, 5)}
