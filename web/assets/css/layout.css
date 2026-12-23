@@ -35,6 +35,18 @@ input, select, textarea {
 }
 textarea { padding: 10px 12px; resize: vertical; }
 input::placeholder { color: var(--placeholder); opacity: 1; }
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 38px;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+select::-ms-expand { display: none; }
+select option { background: var(--surface); color: var(--ink); }
 input:focus, select:focus, textarea:focus { outline: 3px solid var(--focus); border-color: var(--accent); }
 input:disabled, select:disabled, textarea:disabled { opacity: .62; cursor: not-allowed; background: var(--surface-2); color: var(--muted); }
 label { color: var(--ink); font-size: 13px; font-weight: 550; }
