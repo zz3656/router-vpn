@@ -2,7 +2,7 @@
       user: '', csrf: '', page: 'overview', theme: 'light',
       status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [], update: null,
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
-      autoRefresh: true, refreshInterval: 5,
+      autoRefresh: true, refreshInterval: 2,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
@@ -235,7 +235,7 @@
 
     function readAutoRefresh() {
       try {
-        const value = localStorage.getItem('rv_auto_refresh');
+        const value = localStorage.getItem('rv_auto_refresh_v2');
         return value === null ? true : value === '1';
       } catch (_) {
         return true;
@@ -244,10 +244,10 @@
 
     function readRefreshInterval() {
       try {
-        const value = Number(localStorage.getItem('rv_refresh_interval'));
+        const value = Number(localStorage.getItem('rv_refresh_interval_v2'));
         if (REFRESH_INTERVALS.includes(value)) return value;
       } catch (_) {}
-      return 5;
+      return 2;
     }
 
     function refreshCadenceText() {
@@ -282,8 +282,8 @@
 
     function saveRefreshPrefs() {
       try {
-        localStorage.setItem('rv_auto_refresh', S.autoRefresh ? '1' : '0');
-        localStorage.setItem('rv_refresh_interval', String(S.refreshInterval));
+        localStorage.setItem('rv_auto_refresh_v2', S.autoRefresh ? '1' : '0');
+        localStorage.setItem('rv_refresh_interval_v2', String(S.refreshInterval));
       } catch (_) {}
     }
 
