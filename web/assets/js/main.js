@@ -257,10 +257,7 @@
         if (ev.target.closest('#command-close')) { const d = $('#command-dialog'); if (d) d.close(); return; }
         const cmdItem = ev.target.closest('[data-command-index]');
         if (cmdItem) { runCommandIndex(Number(cmdItem.dataset.commandIndex)); return; }
-        if (ev.target.closest('#bulk-enable')) { bulkUserAction('enable'); return; }
-        if (ev.target.closest('#bulk-disable')) { bulkUserAction('disable'); return; }
-        if (ev.target.closest('#bulk-delete')) { bulkUserAction('delete'); return; }
-        if (ev.target.closest('#bulk-clear')) { S.selectedUsers.clear(); syncUserRows(); return; }
+        if (ev.target.closest('#bulk-action')) return;
         if (ev.target.closest('#discard-service-settings')) {
           S.status = S.status; render(); showToast('已放弃未保存的服务设置', 'success'); return;
         }
@@ -391,6 +388,12 @@
           const name = ev.target.dataset.selectUser;
           if (ev.target.checked) S.selectedUsers.add(name); else S.selectedUsers.delete(name);
           syncUserSelectionUI();
+          return;
+        }
+        if (ev.target.id === 'bulk-action') {
+          const action = ev.target.value;
+          ev.target.value = '';
+          if (action) bulkUserAction(action);
           return;
         }
         if (ev.target.id === 'user-filter') {
