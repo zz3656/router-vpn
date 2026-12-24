@@ -94,7 +94,12 @@
       const headers = { ...(opts.headers || {}) };
       if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
       if (method !== 'GET' && method !== 'HEAD' && S.csrf) headers['X-CSRF-Token'] = S.csrf;
-      const res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
+      let res;
+      try {
+        res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
+      } catch (_) {
+        throw new Error('无法连接面板，请确认网络与访问地址后重试');
+      }
       let data = null;
       const text = await res.text();
       if (text) {
@@ -109,12 +114,17 @@
     }
 
     async function authRequest(path, body) {
-      const res = await fetch(path, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
+      let res;
+      try {
+        res = await fetch(path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+      } catch (_) {
+        throw new Error('无法连接面板，请确认网络与访问地址后重试');
+      }
       let data = null;
       const text = await res.text();
       if (text) { try { data = JSON.parse(text); } catch (_) { data = {}; } }
