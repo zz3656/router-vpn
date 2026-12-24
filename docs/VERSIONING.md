@@ -20,12 +20,14 @@ RouterVPN 使用三段式版本号：`MAJOR.MINOR.PATCH`，默认版本为 `1.0.
 
 | 提交情况 | 版本变化 |
 |---|---|
-| 带 `!` 的类型前缀、`BREAKING CHANGE` 或说明包含“破坏性” | MAJOR +1，MINOR/PATCH 归零 |
+| 带 `!` 的类型前缀；或 `feat:`/`fix:` 提交的说明包含 `BREAKING CHANGE` 或“破坏性变更/更新/改动”等字样 | MAJOR +1，MINOR/PATCH 归零 |
 | `feat:` / 含“新增”“增加”“支持”、`add`/`feature` 等 | MINOR +1，PATCH 归零 |
 | `fix:` | PATCH +1 |
 | 仅 `docs:` / `chore:` / `test:` 等“其他更新”（无 feat/fix/破坏性） | **不发版**（`skip=true`，`version.go` 不变；这些提交留到下一次 feat/fix 版本一起写入 Release Notes） |
 
 克制发版：文档、README、注释、脚本清理等只写 `docs:` / `chore:` 的推送不会递增版本号也不会创建 Release；下一次 `feat:` / `fix:` 提交会按上一个 tag 以来全部提交计算版本并把期间的 docs/chore 归入「其他更新」。
+
+防误触发：`docs:`/`chore:`/`test:` 等文档类提交的正文字样不参与大版本判定（仅类型后缀 `!` 才算）；自动生成的 `chore(release): … [skip ci]` 版本提交不会进入 Release Notes。
 
 建议提交信息使用 conventional commits，便于自动分类：
 

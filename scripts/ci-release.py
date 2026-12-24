@@ -47,15 +47,25 @@ def base_version_from_go():
 
 def classify(subject, body):
     full = subject + "\n" + body
-    breaking = bool(re.search(r"BREAKING[ -]CHANGE", full, re.I)) or "破坏性" in full
     m = re.match(r"^([A-Za-z]+)(?:\([^)]*\))?(!)?:\s*(.+)$", subject.strip())
     if m:
         typ = m.group(1).lower()
-        breaking = breaking or bool(m.group(2))
         desc = m.group(3).strip()
+        # docs/chore/test 等文档与工程类提交即使正文提到关键词也不按 MAJOR 处理，只有类型后缀 `!` 才算。
+        doc_like = typ in {"docs", "chore", "test", "ci", "build", "style"}
+        breaking = bool(m.group(2)) or (
+            not doc_like
+            and (
+                bool(re.search(r"BREAKING[ -]CHANGE", full, re.I))
+                or bool(re.search(r"破坏性(?:变更|更新|改动|变化|修改|调整|升级)", full))
+            )
+        )
     else:
         desc = subject.strip()
         low = desc.lower()
+        breaking = bool(re.search(r"BREAKING[ -]CHANGE", full, re.I)) or bool(
+            re.search(r"破坏性(?:变更|更新|改动|变化|修改|调整|升级)", full)
+        )
         if re.search(r"(^|\s)(fix|fixes|fixed|bug|bugfix)(\s|:|$)", low) or "修复" in desc or "修正" in desc:
             typ = "fix"
         elif re.search(r"(^|\s)(feat|feature|add|added|support)(\s|:|$)", low) or any(k in desc for k in ("新增", "增加", "支持")):
@@ -103,6 +113,9 @@ def collect_commits(range_spec):
         subject = parts[1].strip()
         body = parts[2] if len(parts) > 2 else ""
         if not subject:
+            continue
+        # 发布流程自己产生的版本提交不进 Release Notes
+        if "[skip ci]" in subject.lower() or subject.lower().startswith("chore(release)"):
             continue
         category, desc = classify(subject, body)
         commits.append((category, desc, sha[:7], extract_details(body)))
