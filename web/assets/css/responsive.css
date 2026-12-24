@@ -70,7 +70,7 @@
   .refresh-controls select { min-width: 58px; padding-left: 6px; padding-right: 22px; background-position: right 5px center; font-size: 12px; }
   .topbar-tools button { padding: 0 8px; }
   .toast-wrap { bottom: 76px; right: 16px; }
-  .drawer { width: min(460px, 100vw); }
+  .modal-dialog { width: calc(100vw - 24px); }
 }
 @media (max-width: 560px) {
   .topbar-actions { gap: 2px; }
@@ -89,8 +89,6 @@
   .monitor-head { padding: 14px 14px 0; }
   .traffic-foot { grid-template-columns: minmax(0, 1fr); }
   .traffic-foot > div + div { border-left: 0; border-top: 1px solid var(--line); }
-  .overview-actions { width: 100%; }
-  .overview-actions .btn { flex: 1 1 auto; }
   .health-meta { width: 100%; justify-content: space-between; }
   .interface-table th:nth-child(3), .interface-table td:nth-child(3),
   .interface-table th:nth-child(5), .interface-table td:nth-child(5) { display: none; }

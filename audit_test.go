@@ -1,0 +1,102 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseSystemdShow(t *testing.T) {
+	out := `Id=router-vpn-openvpn.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+
+Id=wg-quick@wg0.service
+LoadState=loaded
+ActiveState=failed
+UnitFileState=disabled
+
+Id=xl2tpd.service
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=static
+
+Id=router-vpn.service
+LoadState=loaded
+ActiveState=activating
+UnitFileState=generated
+`
+	got := parseSystemdShow(out)
+	if len(got) != 4 {
+		t.Fatalf("parsed %d units, want 4: %+v", len(got), got)
+	}
+	if st := got["router-vpn-openvpn.service"]; !st.active || !st.enabled || st.failed {
+		t.Errorf("openvpn state wrong: %+v", st)
+	}
+	if st := got["wg-quick@wg0.service"]; st.active || st.enabled || !st.failed {
+		t.Errorf("wg state wrong: %+v", st)
+	}
+	if st := got["xl2tpd.service"]; st.active || !st.enabled || st.failed {
+		t.Errorf("xl2tpd state wrong (static counts as enabled): %+v", st)
+	}
+	if st := got["router-vpn.service"]; !st.active || !st.enabled || st.failed {
+		t.Errorf("activating/generated state wrong: %+v", st)
+	}
+	if len(parseSystemdShow("")) != 0 {
+		t.Error("empty output should yield no units")
+	}
+}
+
+func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
+	old := statePath
+	dir := t.TempDir()
+	statePath = filepath.Join(dir, "state.json")
+	defer func() { statePath = old }()
+
+	app := &App{State: State{Schema: 10, AdminUser: "admin", AdminPassword: "pw1"}, sessions: map[string]*adminSession{}}
+	if err := app.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(statePath + ".bak"); !os.IsNotExist(err) {
+		t.Errorf("first save should not create .bak yet: %v", err)
+	}
+	app.State.AdminPassword = "pw2"
+	if err := app.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	bak, err := os.ReadFile(statePath + ".bak")
+	if err != nil {
+		t.Fatalf(".bak missing after second save: %v", err)
+	}
+	if strings.Contains(string(bak), `"pw1"`) {
+		t.Errorf(".bak must not keep a plaintext admin password, got %s", bak)
+	}
+	var bakState map[string]json.RawMessage
+	if err := json.Unmarshal(bak, &bakState); err != nil {
+		t.Fatalf(".bak should still be valid JSON: %v", err)
+	}
+	var bakHash string
+	if err := json.Unmarshal(bakState["admin_password_hash"], &bakHash); err != nil || !verifyAdminPasswordHash("pw1", bakHash) {
+		t.Errorf(".bak should hold the hashed previous password, got %s", bak)
+	}
+	cur, _ := os.ReadFile(statePath)
+	if !strings.Contains(string(cur), `"pw2"`) {
+		t.Errorf("state.json should hold the new state")
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "backup"))
+	snapshots := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "state-") && strings.HasSuffix(e.Name(), ".json") {
+			snapshots++
+		}
+	}
+	if snapshots != 1 {
+		t.Errorf("daily snapshots = %d, want 1 (entries=%v)", snapshots, entries)
+	}
+	if fi, err := os.Stat(statePath); err == nil && fi.Mode().Perm() != 0600 {
+		t.Errorf("state.json perms = %v, want 0600", fi.Mode().Perm())
+	}
+}

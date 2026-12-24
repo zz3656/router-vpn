@@ -126,14 +126,14 @@
       const cls = stateClass(svc);
       const active = cls === 'running';
       const host = S.status ? S.status.public_host : '—';
-      const ovpnPort = (svc.port || (S.status && S.status.openvpn_port) || 1194);
-      const l2tpPort = (svc.key === 'l2tp' ? (svc.port || (S.status && S.status.l2tp_port) || 1701) : 1701);
-      const wgPort = (svc.key === 'wireguard' ? (svc.port || (S.status && S.status.wireguard_port) || 51820) : 51820);
-      const desc = svc.key === 'openvpn' ? `UDP ${ovpnPort} · 账号认证 · 无 tls-crypt`
-        : svc.key === 'l2tp' ? `UDP ${l2tpPort} + 500/4500 · IKEv1 · PSK + 账号`
-        : `UDP ${wgPort} · 每人独立密钥和 IP`;
+      const portOf = (key) => svc.port || servicePort(key, S.status);
+      const ovpnPort = portOf('openvpn');
+      const l2tpPort = portOf('l2tp');
+      const wgPort = portOf('wireguard');
+      const ovpnProto = String(((S.status && S.status.openvpn_advanced) || {}).proto || 'udp').toUpperCase();
+      const desc = serviceDescText(svc.key, S.status);
       const endpoint = svc.key === 'openvpn'
-        ? `${esc(host)}:${ovpnPort}/udp`
+        ? `${esc(host)}:${ovpnPort}/${ovpnProto.toLowerCase()}`
         : svc.key === 'l2tp'
           ? `${esc(host)}:${l2tpPort}/udp`
           : `${esc(host)}:${wgPort}/udp`;
@@ -177,6 +177,8 @@
             action = `<button type="button" class="link-btn danger" data-close-protocol="l2tp" data-close-session="${esc(s.interface)}" data-close-user="${esc(s.username || '')}">断开</button>`;
           } else if (s.protocol === 'openvpn') {
             action = `<button type="button" class="link-btn danger" data-close-protocol="openvpn" data-close-client-id="${esc(s.client_id || '')}" data-close-user="${esc(s.username || '')}">断开</button>`;
+          } else if (s.protocol === 'wireguard' && s.wg_public_key) {
+            action = `<button type="button" class="link-btn danger" data-close-protocol="wireguard" data-close-wg-key="${esc(s.wg_public_key)}" data-close-user="${esc(s.username || '')}">断开</button>`;
           }
           const source = `${esc(s.remote_ip || s.remote || '—')}${s.remote_port ? ':' + esc(s.remote_port) : ''}`;
           return `<tr>
@@ -184,7 +186,7 @@
           <td data-label="隧道 IP"><code>${esc(s.tunnel_ip || '—')}</code></td>
           <td data-label="来源"><code>${source}</code></td>
           <td data-label="连接时间 / 在线时长" class="muted"><div title="连接时间 ${esc(fmtTime(s.since))}">在线 ${esc(fmtDuration(Number(s.online_seconds) || 0))}</div><div class="subtle">${esc(fmtTime(s.since))}</div></td>
-          <td data-label="实时速率"><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div></td>
+          <td data-label="实时速率"><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div>${Number(s.probe_samples) > 0 ? `<div class="subtle">探测丢包 ${Math.round(Number(s.probe_loss_pct) || 0)}% · RTT ${Math.round(Number(s.probe_rtt_ms) || 0)}ms</div>` : ''}</td>
           <td data-label="累计流量"><div>本次 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
           <td data-label="操作">${action}</td>
         </tr>`;

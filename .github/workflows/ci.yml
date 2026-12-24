@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y wireguard-tools
+
+      - name: Lint (gofmt, go vet, JS syntax, UI unit tests)
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt required for:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+          node --version
+          for f in web/assets/js/*.js; do node --check "$f"; done
+          node dev/ui-unit-tests.mjs
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build Linux amd64 binary
+        run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tmp/router-vpn-linux-amd64 .

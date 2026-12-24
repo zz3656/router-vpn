@@ -1,13 +1,12 @@
     const S = {
       user: '', csrf: '', page: 'overview', theme: 'light',
-      status: null, users: [], sessions: [], events: [], problems: [], usage: {}, billingRules: [], update: null,
+      status: null, users: [], sessions: [], events: [], problems: [], problemsAt: 0, usage: {}, billingRules: [], update: null,
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
       autoRefresh: true, refreshInterval: 2,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
-      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, selectedUsers: new Set(), confirmResolve: null,
-      serviceConfigOpen: new Set(), lastPage: ''
+      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, wizard: null, selectedUsers: new Set(), confirmResolve: null
     };
     const pageMeta = {
       overview: { title: '概览', sub: 'RouterVPN 运行状态' },
@@ -22,20 +21,19 @@
     const THEME_LABELS = { light: '浅色', dark: '深色', ultra: '纯黑' };
     const serviceDefs = {
       openvpn: {
-        name: 'OpenVPN', desc: 'UDP 1194 · 账号认证 · 无 tls-crypt',
+        name: 'OpenVPN',
         note: '爱快客户端需在“添加路由”中填写 10.8.0.0/24。'
       },
       l2tp: {
-        name: 'L2TP / IPsec', desc: 'UDP 1701 + 500/4500 · IKEv1 · PSK + 账号',
+        name: 'L2TP / IPsec',
         note: '爱快客户端可能因 keepalive 周期性重拨，服务端已提高重试上限。'
       },
       wireguard: {
-        name: 'WireGuard', desc: 'UDP 51820 · 每人独立密钥和 IP',
+        name: 'WireGuard',
         note: '爱快免费版不支持 WireGuard 客户端；请使用支持 WG 的路由器或电脑。'
       }
     };
     const protocolName = { openvpn: 'OpenVPN', l2tp: 'L2TP / IPsec', wireguard: 'WireGuard' };
-
     const $ = (sel) => document.querySelector(sel);
     const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const fmtBytes = (n) => {
@@ -53,6 +51,7 @@
     };
     const stateLabel = (svc) => {
       if (!svc) return '已停止';
+      if (svc.user_enabled === false) return '未启用';
       if (svc.state === 'running' || svc.active) return '运行中';
       if (svc.state === 'failed' || svc.failed) return '异常';
       return '已停止';
@@ -126,10 +125,13 @@
     function showLogin() {
       S.user = ''; S.csrf = ''; S.loading = false; S.drawer = null;
       S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false; S.sessionBusy = false;
-      S.problems = []; S.history.points = []; S.history.error = ''; S.history.loading = false;
+      S.problems = []; S.problemsAt = 0; S.history.points = []; S.history.error = ''; S.history.loading = false;
       const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
+      const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
       renderProblems();
       $('#app').hidden = true;
+      const setupView = $('#setup-view'); if (setupView) setupView.hidden = true;
+      document.body.classList.remove('setup-active');
       $('#login-view').hidden = false;
       closeDrawer();
       $('#login-error').textContent = '';
@@ -167,6 +169,7 @@
         if (!res.ok) throw new Error('无法读取登录状态');
         const data = await res.json();
         S.user = data.user; S.csrf = data.csrf;
+        if (data.setup_completed === false) { showSetup(); return; }
         showApp();
         await loadData();
       } catch (err) {
@@ -194,7 +197,7 @@
         }
         S.billingRules = rules && Array.isArray(rules.rules) ? rules.rules : [];
         if (system) S.system = system;
-        if (problems) S.problems = problems.items || [];
+        if (problems) { S.problems = problems.items || []; S.problemsAt = Date.now(); }
         S.loading = false;
         if (!hasUnsavedDrafts()) {
           const scrollY = quiet ? window.scrollY : 0;
@@ -211,12 +214,18 @@
 
     function hasUnsavedDrafts() {
       if (S.drawer && S.drawerDirty) return true;
-      if (document.querySelector('form[data-dirty="1"], [data-service-settings][data-dirty="1"]')) return true;
+      // 只统计可见表单里的未保存修改：隐藏视图、已关闭弹窗里的旧表单不能阻塞刷新。
+      const dirtyForm = Array.from(document.querySelectorAll('form[data-dirty="1"], [data-service-settings][data-dirty="1"]'))
+        .some((el) => el.getClientRects().length > 0 && !el.closest('dialog:not([open])'));
+      if (dirtyForm) return true;
       const active = document.activeElement;
-      if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && active.closest('.drawer.open, .page')) return true;
+      if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && active.closest('#drawer[open], .page')) return true;
       return false;
     }
 
+    // 自动刷新只拉实时数据（状态/会话/系统/问题），重列表（用户、事件、
+    // 用量、规则、更新）在首屏、切页和操作后由 loadData 全量获取。
+    const LIVE_REFRESH_PAGES = ['overview', 'connections', 'services', 'settings'];
     async function refreshOverviewData() {
       if (!S.user || !S.autoRefresh || S.autoBusy || document.visibilityState === 'hidden') return;
       if (document.querySelector('dialog[open]')) return;
@@ -225,7 +234,27 @@
       if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && !active.closest('#login-view') && active.getClientRects().length) return;
       S.autoBusy = true;
       try {
-        await loadData(true);
+        // 问题扫描较重（iptables / 会话采集），每 5 秒拉一次；状态与会话仍每 2 秒刷新。
+        const needProblems = !S.problemsAt || (Date.now() - S.problemsAt) > 5000;
+        const [status, sessions, system, problems] = await Promise.all([
+          api('/api/status'), api('/api/sessions'),
+          api('/api/system').catch(() => null),
+          needProblems ? api('/api/problems').catch(() => null) : Promise.resolve(null)
+        ]);
+        S.status = status;
+        S.sessions = sessions.sessions || [];
+        if (system) S.system = system;
+        if (problems) { S.problems = problems.items || []; S.problemsAt = Date.now(); }
+        if (hasUnsavedDrafts()) { renderProblems(); return; }
+        if (LIVE_REFRESH_PAGES.includes(S.page)) {
+          const scrollY = window.scrollY;
+          render();
+          if (scrollY) window.scrollTo(0, scrollY);
+        } else {
+          renderProblems();
+        }
+      } catch (_) {
+        // 登录过期由 api() 统一处理；其它瞬时失败等待下一轮刷新。
       } finally {
         S.autoBusy = false;
       }
@@ -371,6 +400,7 @@
 
     function render() {
       if (!S.user) return;
+      if (document.body.classList.contains('setup-active')) return;
       const page = pageMeta[S.page] || pageMeta.overview;
       $('#page-title').textContent = page.title;
       $('#page-sub').textContent = page.sub;
@@ -384,8 +414,6 @@
         else moreBtn.removeAttribute('aria-current');
       }
       $('#sidebar-host').textContent = (S.status && S.status.public_host) || '—';
-      if (S.page === 'services' && S.lastPage !== 'services') S.serviceConfigOpen.clear();
-      S.lastPage = S.page;
       renderProblems();
       if (S.loading) {
         $('#view').innerHTML = renderSkeleton();

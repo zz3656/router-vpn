@@ -19,12 +19,14 @@ import (
 )
 
 var openVPNStatusPath = envOrDefault("ROUTER_VPN_OPENVPN_STATUS", "/var/lib/router-vpn/openvpn-status.txt")
+
 var l2tpUserMapDir = envOrDefault("ROUTER_VPN_L2TP_MAP_DIR", "/run/router-vpn-l2tp")
 
 type VPNSession struct {
 	Protocol      string  `json:"protocol"`
 	Interface     string  `json:"interface,omitempty"`
 	ClientID      string  `json:"client_id,omitempty"`
+	WGPublicKey   string  `json:"wg_public_key,omitempty"`
 	Username      string  `json:"username"`
 	TunnelIP      string  `json:"tunnel_ip"`
 	RemoteIP      string  `json:"remote_ip,omitempty"`
@@ -47,6 +49,12 @@ type VPNSession struct {
 	PeriodTotalBytes int64  `json:"period_total_bytes,omitempty"`
 	QuotaBytes       int64  `json:"quota_bytes,omitempty"`
 	PeriodKey        string `json:"period_key,omitempty"`
+
+	// Active probe (server pings the tunnel IP every few seconds).
+	ProbeSamples int     `json:"probe_samples,omitempty"`
+	ProbeFails   int     `json:"probe_fails,omitempty"`
+	ProbeLossPct float64 `json:"probe_loss_pct,omitempty"`
+	ProbeRttMs   float64 `json:"probe_rtt_ms,omitempty"`
 }
 
 func sessionOnlineSeconds(s VPNSession, now time.Time) int64 {
@@ -90,54 +98,6 @@ func splitRemoteIPPort(raw string) (string, string) {
 	return s, ""
 }
 
-func serviceHealth(units ...string) (active, enabled, failed bool) {
-	active = true
-	enabled = true
-	for _, unit := range units {
-		if !isActive(unit) {
-			active = false
-		}
-		if !isEnabled(unit) {
-			enabled = false
-		}
-		if isFailed(unit) {
-			failed = true
-		}
-	}
-	return
-}
-
-func serviceState(active, failed bool) string {
-	if active {
-		return "running"
-	}
-	if failed {
-		return "failed"
-	}
-	return "stopped"
-}
-
-func serviceLabel(name string) string {
-	switch name {
-	case "openvpn":
-		return "OpenVPN"
-	case "l2tp":
-		return "L2TP/IPsec"
-	case "wireguard":
-		return "WireGuard"
-	default:
-		return name
-	}
-}
-
-func isEnabled(unit string) bool {
-	return exec.Command("systemctl", "is-enabled", "--quiet", unit).Run() == nil
-}
-
-func isFailed(unit string) bool {
-	return exec.Command("systemctl", "is-failed", "--quiet", unit).Run() == nil
-}
-
 func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -157,10 +117,11 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Protocol  string `json:"protocol"`
-		Interface string `json:"interface"`
-		ClientID  string `json:"client_id"`
-		Username  string `json:"username"`
+		Protocol    string `json:"protocol"`
+		Interface   string `json:"interface"`
+		ClientID    string `json:"client_id"`
+		WGPublicKey string `json:"wg_public_key"`
+		Username    string `json:"username"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
@@ -208,6 +169,22 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 		}
 		a.appendEvent("info", "手动断开 OpenVPN 会话："+label)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case "wireguard":
+		key := strings.TrimSpace(req.WGPublicKey)
+		if key == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 WireGuard 公钥"})
+			return
+		}
+		if err := terminateWireGuardSession(key); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "无法断开 WireGuard 会话：" + err.Error()})
+			return
+		}
+		label := strings.TrimSpace(req.Username)
+		if label == "" {
+			label = key
+		}
+		a.appendEvent("info", "手动断开 WireGuard 会话："+label+"（15 秒后自动恢复，客户端可重连）")
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不支持的会话协议"})
 	}
@@ -230,7 +207,9 @@ func (a *App) collectSessions() []VPNSession {
 		sessions[i].RemoteIP, sessions[i].RemotePort = splitRemoteIPPort(sessions[i].Remote)
 		sessions[i].OnlineSeconds = sessionOnlineSeconds(sessions[i], now)
 	}
-	a.applySessionRates(sessions, time.Now())
+	now2 := time.Now()
+	a.applySessionRates(sessions, now2)
+	applySessionProbes(sessions, now2)
 	return sessions
 }
 
@@ -463,6 +442,37 @@ func openVPNSessionFromRow(columns, fields []string) (VPNSession, bool) {
 	}, true
 }
 
+// WireGuard has no connection state of its own: a "session" is derived from
+// the peer's latest handshake, which WireGuard refreshes every ~2 minutes.
+// Using that handshake timestamp as Since made the panel's online time reset
+// on every rekey, with no connect/disconnect event ever emitted. Track the
+// first time each peer was seen instead and drop the entry once the peer's
+// handshake goes stale (it then disappears from the active list).
+var wireGuardSinceTracker = struct {
+	mu    sync.Mutex
+	since map[string]time.Time
+}{since: map[string]time.Time{}}
+
+func wireGuardSessionSince(pubkey string, now time.Time) time.Time {
+	wireGuardSinceTracker.mu.Lock()
+	defer wireGuardSinceTracker.mu.Unlock()
+	if t, ok := wireGuardSinceTracker.since[pubkey]; ok {
+		return t
+	}
+	wireGuardSinceTracker.since[pubkey] = now
+	return now
+}
+
+func wireGuardSessionsPrune(seen map[string]bool) {
+	wireGuardSinceTracker.mu.Lock()
+	defer wireGuardSinceTracker.mu.Unlock()
+	for k := range wireGuardSinceTracker.since {
+		if !seen[k] {
+			delete(wireGuardSinceTracker.since, k)
+		}
+	}
+}
+
 func wireGuardSessions(users []User) []VPNSession {
 	out, err := exec.Command("wg", "show", "wg0", "dump").Output()
 	if err != nil {
@@ -473,6 +483,7 @@ func wireGuardSessions(users []User) []VPNSession {
 		byKey[u.WGPublicKey] = u
 	}
 	now := time.Now().Unix()
+	seen := make(map[string]bool)
 	var sessions []VPNSession
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	for _, line := range lines[1:] {
@@ -498,18 +509,22 @@ func wireGuardSessions(users []User) []VPNSession {
 		if endpoint == "(none)" {
 			endpoint = ""
 		}
+		seen[fields[0]] = true
+		started := wireGuardSessionSince(fields[0], time.Now())
 		sessions = append(sessions, VPNSession{
 			Protocol:      "wireguard",
+			WGPublicKey:   fields[0],
 			Username:      username,
 			TunnelIP:      tunnelIP,
 			Remote:        endpoint,
-			Since:         time.Unix(latest, 0).Format(time.RFC3339),
+			Since:         started.UTC().Format(time.RFC3339),
 			BytesRx:       rx,
 			BytesTx:       tx,
 			Online:        true,
 			LastHandshake: latest,
 		})
 	}
+	wireGuardSessionsPrune(seen)
 	return sessions
 }
 
