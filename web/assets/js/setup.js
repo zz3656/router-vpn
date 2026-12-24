@@ -9,7 +9,7 @@
 
     function setupRandomEntry() {
       let out = '';
-      const buf = new Uint8Array(12);
+      const buf = new Uint8Array(8);
       (window.crypto || window.msCrypto).getRandomValues(buf);
       for (let i = 0; i < buf.length; i++) out += SETUP_ENTRY_ALPHABET[buf[i] % SETUP_ENTRY_ALPHABET.length];
       return out;
@@ -19,6 +19,23 @@
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
       let out = '';
       const buf = new Uint8Array(20);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+      return out;
+    }
+
+    function setupRandomUsername() {
+      let out = 'test';
+      const buf = new Uint8Array(4);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (let i = 0; i < buf.length; i++) out += SETUP_ENTRY_ALPHABET[buf[i] % SETUP_ENTRY_ALPHABET.length];
+      return out;
+    }
+
+    function setupRandomUserPass() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+      let out = '';
+      const buf = new Uint8Array(12);
       (window.crypto || window.msCrypto).getRandomValues(buf);
       for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
       return out;
@@ -110,7 +127,7 @@
       } else if (step === 3) {
         html = `<form id="setup-step3-form">
           <h2>第 3 步 · 添加计费规则</h2>
-          <p class="subtle">已有 ${st.rules.length} 条规则（含系统默认规则）。可在这里再加一条，也可以直接跳过。</p>
+          <p class="subtle">已有 ${st.rules.length} 条规则（含系统默认规则）。可在这里再加一条，也可以留空直接点「下一步」。</p>
           ${st.addedRule ? `<div class="notice setup-ok">已添加规则「${esc(st.addedRule)}」，可继续添加或进入下一步。</div>` : ''}
           <div class="field-row">
             <div class="field"><label for="setup-rule-name">规则名称</label><input id="setup-rule-name" type="text" placeholder="如 月付 100G" autocomplete="off"></div>
@@ -130,7 +147,6 @@
           <div class="setup-actions">
             <button type="button" id="setup-rule-add">添加这条规则</button>
             <button type="button" id="setup-step3-back">上一步</button>
-            <button type="button" id="setup-step3-skip">跳过</button>
             <button type="submit" class="primary" id="setup-step3-next">下一步</button>
           </div>
         </form>`;
@@ -139,11 +155,12 @@
         const enabledKeys = ['openvpn', 'l2tp', 'wireguard'].filter((k) => es[k]);
         html = `<form id="setup-step4-form">
           <h2>第 4 步 · 添加测试用户</h2>
-          <p class="subtle">创建后会开放已启用的协议：${enabledKeys.map((k) => esc(protocolName[k])).join('、') || '无'}。也可以跳过，稍后在「用户」页添加。</p>
+          <p class="subtle">创建后会开放已启用的协议：${enabledKeys.map((k) => esc(protocolName[k])).join('、') || '无'}。也可以留空直接点「完成」，稍后在「用户」页添加。</p>
           ${st.addedUser ? `<div class="notice setup-ok">已创建测试用户「${esc(st.addedUser)}」，认证信息可在「用户」页一键复制。</div>` : ''}
           <div class="field-row">
             <div class="field"><label for="setup-user-name">用户名</label><input id="setup-user-name" type="text" placeholder="2-32 位字母/数字/_ . -" autocomplete="off"></div>
             <div class="field"><label for="setup-user-pass">密码</label><input id="setup-user-pass" type="text" placeholder="4-64 位" autocomplete="off" value="${esc(st.userPass || '')}"></div>
+            <div class="field setup-field-auto"><label>&nbsp;</label><button type="button" id="setup-user-gen">随机生成</button></div>
           </div>
           <div class="field-row">
             <div class="field"><label for="setup-user-rule">计费规则</label><select id="setup-user-rule"><option value="">不绑定规则（不限量）</option>${st.rules.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}</select></div>
@@ -153,8 +170,7 @@
           <div class="setup-actions">
             <button type="button" id="setup-user-add">添加这个用户</button>
             <button type="button" id="setup-step4-back">上一步</button>
-            <button type="button" id="setup-step4-skip">跳过并完成</button>
-            <button type="submit" class="primary" id="setup-step4-done">完成并进入概览</button>
+            <button type="submit" class="primary" id="setup-step4-done">完成</button>
           </div>
         </form>`;
       }
@@ -278,9 +294,23 @@
           } catch (e) { setupFail(e.message); } finally { busy(false); }
         });
         const back = $('#setup-step3-back'); if (back) back.addEventListener('click', () => setupGoStep(2));
-        const skip = $('#setup-step3-skip'); if (skip) skip.addEventListener('click', () => setupGoStep(4));
         const form = $('#setup-step3-form');
-        if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); setupGoStep(4); });
+        if (form) form.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          st.error = '';
+          const ruleName = (($('#setup-rule-name') || {}).value || '').trim();
+          if (!ruleName) { setupGoStep(4); return; }
+          let payload;
+          try { payload = collectRule(); } catch (e) { return setupFail(e.message); }
+          busy(true);
+          try {
+            const res = await api('/api/billing/rules', { method: 'POST', body: JSON.stringify(payload) });
+            const rule = (res && res.rule) || { id: '', name: payload.name };
+            st.rules.push(rule);
+            st.addedRule = rule.name || payload.name;
+            setupGoStep(4);
+          } catch (e) { setupFail(e.message); } finally { busy(false); }
+        });
       } else if (step === 4) {
         const es = d.enabled_services || { openvpn: true, l2tp: true, wireguard: true };
         const enabledKeys = ['openvpn', 'l2tp', 'wireguard'].filter((k) => es[k]);
@@ -289,7 +319,9 @@
           const username = (($('#setup-user-name') || {}).value || '').trim();
           const password = (($('#setup-user-pass') || {}).value || '').trim();
           if (!username) throw new Error('请填写用户名');
+          if (!/^[A-Za-z0-9_.-]{2,32}$/.test(username)) throw new Error('用户名需为 2-32 位字母、数字或 _ . -');
           if (!password) throw new Error('请填写密码');
+          if (password.length < 4 || password.length > 64 || /[\s"'\\]/.test(password)) throw new Error('密码长度 4-64，且不能含空白、引号或反斜杠');
           const pskEl = $('#setup-user-l2tp-psk');
           const payload = {
             username, password,
@@ -301,6 +333,13 @@
           if (es.l2tp) payload.l2tp_psk = pskEl ? pskEl.value.trim() : '';
           return payload;
         };
+        const gen = $('#setup-user-gen');
+        if (gen) gen.addEventListener('click', () => {
+          const nameEl = $('#setup-user-name'), passEl = $('#setup-user-pass'), pskEl = $('#setup-user-l2tp-psk');
+          if (nameEl) nameEl.value = setupRandomUsername();
+          if (passEl) passEl.value = setupRandomUserPass();
+          if (pskEl) pskEl.value = setupRandomPSK();
+        });
         const addBtn = $('#setup-user-add');
         if (addBtn) addBtn.addEventListener('click', async () => {
           st.error = '';
@@ -314,9 +353,23 @@
             setupGoStep(4);
           } catch (e) { setupFail(e.message); } finally { busy(false); }
         });
-        const finish = async () => {
+        const finish = async (withUser) => {
+          st.error = '';
+          let payload = null;
+          if (withUser) {
+            const name = (($('#setup-user-name') || {}).value || '').trim();
+            const pass = (($('#setup-user-pass') || {}).value || '').trim();
+            if (name || pass) {
+              try { payload = collectUser(); } catch (e) { return setupFail(e.message); }
+              if (st.addedUser === payload.username) payload = null;
+            }
+          }
           busy(true);
           try {
+            if (payload) {
+              await api('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+              st.addedUser = payload.username;
+            }
             await api('/api/setup/complete', { method: 'POST', body: JSON.stringify({}) });
             S.setup = null;
             hideSetup();
@@ -326,8 +379,7 @@
             showToast('初始设置完成，已进入项目概览', 'success');
           } catch (e) { setupFail(e.message); busy(false); }
         };
-        const skip = $('#setup-step4-skip'); if (skip) skip.addEventListener('click', finish);
         const form = $('#setup-step4-form');
-        if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); finish(); });
+        if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); finish(true); });
       }
     }

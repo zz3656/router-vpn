@@ -137,11 +137,12 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 .field { display: flex; flex-direction: column; gap: 5px; }
-.unit-input { display: flex; align-items: stretch; gap: 6px; }
-.unit-input input { flex: 1 1 auto; min-width: 0; }
+.unit-input { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.unit-input input { flex: 1 1 0; min-width: 0; }
 .unit-input select { flex: 0 0 auto; width: auto; min-width: 108px; }
-.field-row { display: flex; align-items: flex-end; gap: 8px; }
-.field-row .field { flex: 1; }
+.field-row { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.field-row .field { flex: 1 1 0; min-width: 0; }
+.field-row .field.setup-field-auto { flex: 0 0 auto; }
 .usage-summary { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); margin-bottom: 12px; }
 .usage-bar { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
 .usage-bar > span { display: block; height: 100%; background: var(--accent-fill); }

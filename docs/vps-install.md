@@ -66,6 +66,30 @@ bash install-vps-remote.sh --binary /tmp/router-vpn [--host VPS_IP] [--panel-por
 
 重复运行是幂等的：已有 state 时只替换二进制并重启面板服务，不重启正在运行的 OpenVPN/L2TP/WireGuard 守护进程。
 
+## 卸载
+
+在 VPS 上以 root 执行（与在线安装同一脚本，加 `--uninstall`）：
+
+```sh
+# 仅卸载项目：移除服务、程序、VPN 配置、NAT/UFW 规则；保留 /var/lib/router-vpn 数据
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash -s -- --uninstall
+
+# 卸载项目并删除数据（state/usage/events/history 全部清除）
+curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash -s -- --uninstall --purge
+```
+
+本地脚本（`scripts/install-vps.sh`）同样支持：
+
+```sh
+./scripts/install-vps.sh root@VPS_IP --uninstall
+./scripts/install-vps.sh root@VPS_IP --uninstall --purge
+```
+
+卸载会：停止并禁用 `router-vpn` / `router-vpn-openvpn` / `router-vpn-nat` / `wg-quick@wg0` / `strongswan-starter` / `xl2tpd`；删除其 systemd 单元、`/opt/router-vpn`、`/etc/wireguard/wg0.conf`、`/etc/ppp/`、`/etc/xl2tpd/`、`/etc/ipsec.*` 中的 RouterVPN 配置、`/run/router-vpn-*`、`/root/router-vpn-init.txt`（及临时安装文件）；清理 `10.8.0.0/24` / `10.66.0.0/24` / `10.77.0.0/24` 的 NAT 与 FORWARD 规则、策略路由（pref 8000–8002）以及 UFW 放行规则（面板与各协议端口）。系统依赖包（openvpn、strongswan、xl2tpd、wireguard-tools、ppp）不卸载。
+
+- `--uninstall`：保留 `/var/lib/router-vpn`（`state.json`、`usage.json`、`events.json`、`history.json`、备份等）与 `/etc/router-vpn/openvpn` 下的服务器 CA/证书/tls 密钥；之后再运行安装命令会自动进入升级模式（服务单元缺失时由 `router-vpn repair` 按现有数据重建配置），沿用原有用户/计费/配置，旧客户端 `.ovpn` 继续有效。
+- `--uninstall --purge`：同时删除 `/var/lib/router-vpn` 与 `/etc/router-vpn`（数据与证书不可恢复）。
+
 ## 基于 GitHub 的在线安装 / 更新
 
 仓库已公开，无需本地仓库，也无需 Token，在 VPS 上直接执行：

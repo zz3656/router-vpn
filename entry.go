@@ -15,7 +15,7 @@ import (
 const (
 	entryCookieName = "rv_entry"
 	entryAlphabet   = "abcdefghjkmnpqrstuvwxyz23456789"
-	entryLength     = 12
+	entryLength     = 8
 )
 
 var (

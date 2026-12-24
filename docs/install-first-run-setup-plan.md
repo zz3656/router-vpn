@@ -43,7 +43,7 @@ SetupDone    bool   `json:"setup_done,omitempty"`    // 首次进入向导是否
 EnabledServices map[string]bool `json:"enabled_services,omitempty"` // openvpn/l2tp/wireguard → 用户是否启用
 ```
 
-- `EntryPath` 生成：12 位 `a-z0-9`（去掉易混 `0/o/1/l/i`），`randomToken` 变体；可自定义，校验 `^[a-z0-9]{6,32}$`，禁止 `api/assets/index.html/favicon.ico`。
+- `EntryPath` 生成：8 位 `a-z0-9`（去掉易混 `0/o/1/l/i`），`randomToken` 变体；可自定义，校验 `^[a-z0-9]{6,32}$`，禁止 `api/assets/index.html/favicon.ico`。
 - 老安装升级：`EntryPath=="" && !EntryEnabled` → 门禁关闭（行为不变）；`SetupDone` 视为 true（不打扰已有安装，含测试 VPS）；`EnabledServices` 为空时按当前 `systemctl is-enabled` 现状推断（或全 true）。
 
 ### 2.2 判定与放行（推荐做法：入口 URL 通过后可记住）
@@ -172,7 +172,7 @@ RouterVPN 安装完成
 ## 七、待确认（请逐条回）
 
 a. **入口记忆方式**：访问 `/入口` 后写长期 cookie（同浏览器以后直接开 `/` 也行；推荐）——还是每次都必须在 URL 带完整 `/入口/...`？  
-b. **入口长度/字符**：默认 12 位 `a-z0-9`（去 0/o/1/l/i 混淆字符）、允许 6–32 位自定义，可以吗？  
+b. **入口长度/字符**：默认 8 位 `a-z0-9`（去 0/o/1/l/i 混淆字符）、允许 6–32 位自定义，可以吗？  
 c. **向导第 1 步强制改密码**：必须改成与初始密码不同的新密码（推荐），还是允许直接下一步用随机密码？  
 d. **向导第 2 步**：默认三个服务全勾（推荐）？是否允许「全部不勾」？（建议至少留一个）  
 e. **向导第 3、4 步**：允许跳过（推荐）对吧？  
@@ -189,7 +189,7 @@ g. **老安装（含测试 VPS）**：升级后 `SetupDone` 视为已完成、�
 - **入口门禁**（新 `entry.go`）：`withEntryGate` 包在最外层（`withAccessLog(withEntryGate(withSecurityHeaders(mux)))`）。`EntryEnabled && EntryPath != ""` 时：访问 `/entry`（或 `/entry/`）→ 写 HttpOnly `rv_entry` cookie（365 天）+ 302 到 `/`；带正确 cookie 或有效管理员 session 放行；否则 404。`GET/PUT /api/security/entry`（校验 `^[a-z0-9]{6,32}$`、保留字 api/assets/index.html/favicon.ico；PUT 会按结果给当前浏览器写/清 cookie，事件写「安全入口已开启/已关闭」）。
 - **接口**（新 `setup.go`）：`GET /api/setup`（setup_completed / initial_password / entry_* / enabled_services / rules_count / users_count / entry_url）、`POST /api/setup/password`（新≠初，清 `initial_password`）、`POST /api/setup/services`（至少一个；逐协议 `setServiceAutostart` + `setService`，写 `enabled_services` 与事件）、`POST /api/setup/complete`（要求已改密码 + 至少一个启用服务 → `setup_done=true`）。`withSession` 在 `setupPending()`（`Schema>=10 && !SetupDone`）时对非白名单改动返回 409；白名单：GET/HEAD、`/api/auth/*`、`/api/setup*`、`/api/security/entry`、`/api/billing/rules*`、`/api/users*`。
 - **启用的服务**：`serviceView.UserEnabled`（`/api/status.services.*.user_enabled`）、`/api/status.enabled_services`、`/api/status.entry_enabled/entry_path`；服务页 start/stop 同步 `enabled_services`（`setUserEnabledFlag`）；`problems.go` 只对启用协议报 `service.stopped/failed`（`problemInput.EnabledServices`，nil=全部启用）。
-- **安装**：`initInstall` 写 schema 10 + entry（12 位随机）+ `SetupDone=false` + `InitialPassword=true` + 三个服务启用；输出加 `Entry:` 行。`scripts/install-vps-remote.sh` 末尾摘要改为：**安全访问地址**（带入口）、普通地址（说明 404 属正常）、管理员/初始密码/凭据文件，并在入口开启时用 curl 自检带入口=302 / 不带入口=404 并打印结果；升级模式打印 state 中的入口（关闭时提示未启用）。
+- **安装**：`initInstall` 写 schema 10 + entry（8 位随机）+ `SetupDone=false` + `InitialPassword=true` + 三个服务启用；输出加 `Entry:` 行。`scripts/install-vps-remote.sh` 末尾摘要改为：**安全访问地址**（带入口）、普通地址（说明 404 属正常）、管理员/初始密码/凭据文件，并在入口开启时用 curl 自检带入口=302 / 不带入口=404 并打印结果；升级模式打印 state 中的入口（关闭时提示未启用）。
 - **前端**：`index.html` 加 `#setup-view`（`setup-card`）+ `setup.js`；`core.js` 登录/boot 看 `setup_completed===false` 进向导；`stateLabel` 对 `user_enabled===false` 显示「未启用」；`views.js` 概览 verdict 改「运行中 · OpenVPN、WireGuard」（只列启用协议，pills 同）、异常时「部分服务异常：X」/「未运行：X」；设置页新增「安全入口」区块（开关/入口/随机生成/显示复制 URL/保存）；`setup.js` 四步向导（步骤条、上一步、跳过第 3/4 步、最后完成跳 `#/overview`）。
 - **实测（测试 VPS 66.245.217.150）**：迁移后 schema=10 / setup_done=true / entry 关闭；临时把 state 改成「未设置」演示向导 → 浏览器走完 4 步（改密码、保存入口 `testentry123`、启用三服务、加「向导测试规则」、加用户 `wiztest`）→ 完成跳概览显示「运行中 · OpenVPN、L2TP / IPsec、WireGuard」，问题横幅隐藏；`/testentry123` → 302+cookie，`/` 无 cookie → 404；服务页停止 L2TP 后概览变「运行中 · OpenVPN、WireGuard」、pills 仅 2 个、无未运行横幅，服务页 L2TP 显示「未启用」，再启动恢复；设置页安全入口区块显示入口 URL。测完已还原 state 备份（原管理员密码/用户/规则不变，入口关闭）。
 - **全新安装实测（multipass `routervpn-client`，Ubuntu 24.04 arm64，二进制 arm64）**：`install-vps-remote.sh --host 192.168.172.53 --binary /tmp/router-vpn --panel-port 18081` 全新执行，终端输出含 `Entry:` 与末尾「安全访问地址 / 普通地址 / 管理员账号 / 初始密码 / 凭据文件」，自检打印「安全入口自检: 通过（带入口 302，不带入口 404）」；六个 systemd 单元全 active。测试后已卸载该机上的 router-vpn 并还原 VM 的 WireGuard 客户端配置（VM 恢复连回测试 VPS）。

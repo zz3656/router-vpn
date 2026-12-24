@@ -213,6 +213,53 @@ fi
 `, panelPortOf(st), openVPNPortOf(st), openVPNProtoOf(st), l2tpPortOf(st), wireGuardPortOf(st))
 }
 
+// repairInstall rebuilds managed configs and systemd units from an existing
+// state.json. It is used when the units/configs are missing but the data was
+// kept (e.g. uninstall without --purge followed by a reinstall).
+func repairInstall() error {
+	if _, err := os.Stat(statePath); err != nil {
+		return fmt.Errorf("找不到 %s：没有可修复的安装数据", statePath)
+	}
+	for _, d := range []string{baseDir, dataDir, etcDir, openVPNDir, "/etc/wireguard", filepath.Join(etcDir, "backup")} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			return err
+		}
+	}
+	a, err := loadApp()
+	if err != nil {
+		return err
+	}
+	st := a.State
+	// The OpenVPN server CA/cert live only on disk (not in state.json).
+	if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); os.IsNotExist(err) {
+		fmt.Println("未找到 OpenVPN 服务器证书，重新生成（旧客户端 .ovpn 需要重新下载）")
+		if err := generateOpenVPNCerts(st.PublicHost); err != nil {
+			return err
+		}
+	}
+	if err := writeOpenVPNAuthScript(); err != nil {
+		return err
+	}
+	if err := writeOpenVPNServerConfig(st); err != nil {
+		return err
+	}
+	if err := writeL2TPConfigs(st); err != nil {
+		return err
+	}
+	if err := writeWireGuardConfig(st); err != nil {
+		return err
+	}
+	if err := writeNATScript(st); err != nil {
+		return err
+	}
+	if err := writeSystemdUnits(); err != nil {
+		return err
+	}
+	_ = runCmdOK("systemctl", "daemon-reload")
+	fmt.Println("RouterVPN 已按现有 state 重建配置与服务单元（用户/计费数据未改动）")
+	return nil
+}
+
 func writeSystemdUnits() error {
 	natUnit := `[Unit]
 Description=RouterVPN NAT and forwarding

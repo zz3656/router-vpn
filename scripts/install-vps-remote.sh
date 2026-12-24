@@ -48,25 +48,111 @@ detect_public_host() {
 usage() {
   cat <<'EOF'
 用法: install-vps-remote.sh [--host <公网IP或域名>] --binary <router-vpn二进制路径> [--panel-port <端口>]
+      install-vps-remote.sh --uninstall [--purge]
 
   --host        可选，写入 public_host；默认自动识别本机公网 IPv4
   --binary      必填，已上传的 Linux amd64 router-vpn 二进制
   --panel-port  可选，首次安装时的面板监听端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
+  --uninstall   卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
+  --purge       与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
 
 已有 /var/lib/router-vpn/state.json 时进入升级模式：保留全部配置/用户/计费数据，
 只替换二进制并重启面板服务，不重启 OpenVPN/L2TP/WireGuard，不中断在线会话。
 EOF
 }
 
+# 卸载 RouterVPN。$1 = 1 表示同时删除数据目录。
+uninstall_routervpn() {
+  local purge="$1"
+  local state_file="/var/lib/router-vpn/state.json"
+  local data_dir="/var/lib/router-vpn"
+
+  echo "==> 停止并禁用服务"
+  for svc in router-vpn.service router-vpn-openvpn.service router-vpn-nat.service \
+             wg-quick@wg0.service strongswan-starter.service xl2tpd.service; do
+    systemctl stop "$svc" >/dev/null 2>&1 || true
+    systemctl disable "$svc" >/dev/null 2>&1 || true
+  done
+
+  echo "==> 删除 systemd 单元"
+  rm -f /etc/systemd/system/router-vpn.service \
+        /etc/systemd/system/router-vpn-openvpn.service \
+        /etc/systemd/system/router-vpn-nat.service
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl reset-failed >/dev/null 2>&1 || true
+
+  echo "==> 删除程序与 VPN 配置"
+  rm -rf /opt/router-vpn
+  if [ "$purge" -eq 1 ]; then
+    rm -rf /etc/router-vpn
+  fi
+  rm -f /etc/wireguard/wg0.conf
+  rm -f /etc/ppp/ip-up.d/router-vpn /etc/ppp/ip-down.d/router-vpn /etc/ppp/options.xl2tpd /etc/ppp/chap-secrets
+  rm -f /etc/xl2tpd/xl2tpd.conf /etc/xl2tpd/l2tp-secrets
+  rm -f /etc/ipsec.conf /etc/ipsec.secrets
+  rm -rf /run/router-vpn-l2tp
+  rm -f /run/router-vpn-bandwidth.devs /run/router-vpn-openvpn.sock
+  rm -f /root/router-vpn-init.txt /root/router-vpn.new
+  rm -rf /tmp/router-vpn-install /tmp/router-vpn-online.*
+  ip link del wg0 >/dev/null 2>&1 || true
+  ip link del tun0 >/dev/null 2>&1 || true
+
+  echo "==> 清理 NAT / 策略路由 / 防火墙规则"
+  if command -v iptables >/dev/null 2>&1; then
+    iptables-save -t nat 2>/dev/null \
+      | grep -E '^-A POSTROUTING .*-s 10\.(8|66|77)\.0\.0/24( |$)' \
+      | sed 's|^-A |iptables -w -t nat -D |' \
+      | while IFS= read -r line; do eval "$line" >/dev/null 2>&1 || true; done
+    iptables-save -t filter 2>/dev/null \
+      | grep -E '^-A FORWARD .*-s 10\.(8|66|77)\.0\.0/24( |$)' \
+      | sed 's|^-A |iptables -w -D |' \
+      | while IFS= read -r line; do eval "$line" >/dev/null 2>&1 || true; done
+  fi
+  ip rule del from 10.8.0.0/24 lookup main pref 8000 >/dev/null 2>&1 || true
+  ip rule del from 10.66.0.0/24 lookup main pref 8001 >/dev/null 2>&1 || true
+  ip rule del from 10.77.0.0/24 lookup main pref 8002 >/dev/null 2>&1 || true
+
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    local ports=""
+    if [ -f "$state_file" ]; then
+      ports="$(sed -n 's/.*"\(panel_port\|openvpn_port\|l2tp_port\|wireguard_port\)"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\2/p' "$state_file" | sort -u | tr '\n' ' ')"
+    fi
+    for p in $ports 8080 1194 1701 51820 500 4500; do
+      ufw --force delete allow "$p/tcp" >/dev/null 2>&1 || true
+      ufw --force delete allow "$p/udp" >/dev/null 2>&1 || true
+    done
+  fi
+
+  echo "==> 处理数据目录"
+  if [ "$purge" -eq 1 ]; then
+    rm -rf "$data_dir"
+  fi
+
+  echo
+  echo "RouterVPN 已卸载"
+  echo "  已移除: /opt/router-vpn、VPN 配置（OpenVPN/WireGuard/L2TP/IPsec）、systemd 服务、NAT 与 UFW 规则"
+  if [ "$purge" -eq 1 ]; then
+    echo "  数据:   已删除 /var/lib/router-vpn 与 /etc/router-vpn（state/usage/events/history、OpenVPN 服务器证书）"
+  else
+    echo "  数据:   已保留 /var/lib/router-vpn 与 /etc/router-vpn/openvpn 证书（重新安装会自动沿用原有用户/计费/配置，旧客户端配置继续有效）"
+    echo "          如需同时删除数据：--uninstall --purge"
+  fi
+  echo "  说明:   未卸载系统依赖包（openvpn、strongswan、xl2tpd、wireguard-tools、ppp）"
+}
+
 HOST=""
 BINARY=""
 PANEL_PORT=""
+UNINSTALL=0
+PURGE=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --host) HOST="${2:-}"; shift 2 ;;
     --binary) BINARY="${2:-}"; shift 2 ;;
     --panel-port) PANEL_PORT="${2:-}"; shift 2 ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -75,6 +161,15 @@ done
 if [ "$(id -u)" -ne 0 ]; then
   echo "必须以 root 运行（请使用 root@VPS 或在 VPS 上 sudo bash）" >&2
   exit 1
+fi
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  uninstall_routervpn "$PURGE"
+  exit 0
+fi
+if [ "$PURGE" -eq 1 ]; then
+  echo "--purge 只能与 --uninstall 一起使用" >&2
+  exit 2
 fi
 if [ -z "$BINARY" ]; then
   echo "--binary 必填" >&2
@@ -153,6 +248,10 @@ if [ ! -f "$STATE" ]; then
   echo "初始化凭据已保存到 /root/router-vpn-init.txt（权限 0600）"
 else
   echo "==> 检测到已有安装，进入升级模式（保留 state/用户/计费/配置）"
+  if [ ! -f /etc/systemd/system/router-vpn.service ] || [ ! -f /etc/systemd/system/router-vpn-nat.service ] || [ ! -f /etc/systemd/system/router-vpn-openvpn.service ]; then
+    echo "==> 未找到 RouterVPN 服务单元（可能是卸载后保留数据重装），按现有数据重建配置"
+    /opt/router-vpn/router-vpn repair
+  fi
 fi
 
 systemctl daemon-reload

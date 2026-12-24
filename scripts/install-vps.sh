@@ -12,14 +12,19 @@ BINARY="$ROOT/dist/router-vpn"
 TARGET=""
 HOST=""
 PANEL_PORT=""
+UNINSTALL=0
+PURGE=0
 
 usage() {
   cat <<'EOF'
 用法: scripts/install-vps.sh <root@VPS_IP> [--host 公网IP或域名] [--panel-port 端口] [--binary 路径]
+      scripts/install-vps.sh <root@VPS_IP> --uninstall [--purge]
 
   --host        写入 public_host；默认取 SSH 目标中的主机部分（如 root@1.2.3.4 -> 1.2.3.4）
   --panel-port  首次安装面板端口（1024-65535，默认 8080）
   --binary      指定 router-vpn 二进制；默认使用 dist/router-vpn，不存在时自动构建
+  --uninstall   卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
+  --purge       与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
 
 环境变量:
   SSH_OPTS     追加给 ssh 的选项，例如 "-b 172.16.0.2 -o StrictHostKeyChecking=accept-new"
@@ -37,6 +42,8 @@ while [ "$#" -gt 0 ]; do
     --host) HOST="${2:-}"; shift 2 ;;
     --panel-port) PANEL_PORT="${2:-}"; shift 2 ;;
     --binary) BINARY="${2:-}"; shift 2 ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
     *)
@@ -68,7 +75,7 @@ if [ ! -f "$REMOTE_SCRIPT" ]; then
   exit 1
 fi
 
-if [ ! -x "$BINARY" ]; then
+if [ "$UNINSTALL" -eq 0 ] && [ ! -x "$BINARY" ]; then
   echo "==> 未找到 dist/router-vpn，自动构建 Linux amd64 二进制"
   GO=""
   if [ -x "$ROOT/.toolchain/go/bin/go" ]; then
@@ -81,6 +88,11 @@ if [ ! -x "$BINARY" ]; then
     exit 1
   fi
   (cd "$ROOT" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GO" build -trimpath -ldflags '-s -w' -o "$BINARY" .)
+fi
+
+if [ "$UNINSTALL" -eq 0 ] && [ "$PURGE" -eq 1 ]; then
+  echo "--purge 只能与 --uninstall 一起使用" >&2
+  exit 2
 fi
 
 SSH_CMD=("${SSH_BIN:-ssh}")
@@ -97,17 +109,30 @@ trap cleanup EXIT
 
 echo "==> 上传安装文件到 $TARGET"
 "${SSH_CMD[@]}" "$TARGET" 'mkdir -p /tmp/router-vpn-install && chmod 700 /tmp/router-vpn-install'
-"${SSH_CMD[@]}" "$TARGET" 'cat > /tmp/router-vpn-install/router-vpn && chmod 700 /tmp/router-vpn-install/router-vpn' < "$BINARY"
+if [ "$UNINSTALL" -eq 0 ]; then
+  "${SSH_CMD[@]}" "$TARGET" 'cat > /tmp/router-vpn-install/router-vpn && chmod 700 /tmp/router-vpn-install/router-vpn' < "$BINARY"
+fi
 "${SSH_CMD[@]}" "$TARGET" 'cat > /tmp/router-vpn-install/install-vps-remote.sh && chmod 700 /tmp/router-vpn-install/install-vps-remote.sh' < "$REMOTE_SCRIPT"
 
-REMOTE_ARGS=(--host "$HOST" --binary /tmp/router-vpn-install/router-vpn)
-if [ -n "$PANEL_PORT" ]; then
-  REMOTE_ARGS+=(--panel-port "$PANEL_PORT")
+if [ "$UNINSTALL" -eq 1 ]; then
+  REMOTE_ARGS=(--uninstall)
+  if [ "$PURGE" -eq 1 ]; then
+    REMOTE_ARGS+=(--purge)
+  fi
+else
+  REMOTE_ARGS=(--host "$HOST" --binary /tmp/router-vpn-install/router-vpn)
+  if [ -n "$PANEL_PORT" ]; then
+    REMOTE_ARGS+=(--panel-port "$PANEL_PORT")
+  fi
 fi
 REMOTE_CMD="bash /tmp/router-vpn-install/install-vps-remote.sh"
 for arg in "${REMOTE_ARGS[@]}"; do
   REMOTE_CMD+=" $(printf '%q' "$arg")"
 done
 
-echo "==> 在 $TARGET 执行安装"
+if [ "$UNINSTALL" -eq 1 ]; then
+  echo "==> 在 $TARGET 执行卸载"
+else
+  echo "==> 在 $TARGET 执行安装"
+fi
 "${SSH_CMD[@]}" "$TARGET" "$REMOTE_CMD"

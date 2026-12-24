@@ -146,5 +146,6 @@
 .setup-service-item > span { display: flex; flex-direction: column; gap: 2px; }
 .setup-service-item em { font-style: normal; color: var(--muted); font-size: 12px; }
 .setup-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.setup-card .unit-input select { min-width: 92px; padding-right: 30px; }
 .setup-ok { margin: 10px 0; }
 #setup-error { margin-top: 12px; }
