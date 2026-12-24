@@ -8,6 +8,24 @@
 ./scripts/install-vps.sh root@VPS_IP
 ```
 
+不带动作参数时会进入交互菜单（如上例）：
+
+```text
+RouterVPN 安装管理（root@VPS_IP）
+  1) 安装
+  2) 更新
+  3) 卸载
+
+  0) 退出
+```
+
+- `1 安装`：检测到已有 `state.json` 时提示并进入升级模式（保留数据、用户与配置）
+- `2 更新`：要求已安装，否则提示先选 1
+- `3 卸载`：再进入二级菜单 `1 卸载项目` / `2 卸载项目 + 数据` / `0 返回上一级`
+- `0 退出`
+
+带参数执行时跳过菜单（脚本化用法）：
+
 自定义公网地址和首次安装的面板端口：
 
 ```sh
@@ -97,6 +115,8 @@ curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/inst
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
 ```
+
+无参数运行时会显示交互菜单（`curl | sudo bash` 通过 `/dev/tty` 读取输入，同样可交互）：`1 安装` / `2 更新` / `3 卸载`（二级菜单：`1 卸载项目` 保留数据与证书、`2 卸载项目 + 数据`、`0 返回上一级`）/ `0 退出`。带参数（如 `--uninstall`、`--host ...`）或非交互环境（无终端）时跳过菜单，直接执行对应动作。
 
 脚本会自动识别 VPS 公网 IP 与可用面板端口，无需传 `--host`、`--panel-port`；如需覆盖可追加 `--host vpn.example.com --panel-port 28473`。
 

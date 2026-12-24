@@ -14,11 +14,15 @@ HOST=""
 PANEL_PORT=""
 UNINSTALL=0
 PURGE=0
+HAS_ARGS=0
 
 usage() {
   cat <<'EOF'
-用法: scripts/install-vps.sh <root@VPS_IP> [--host 公网IP或域名] [--panel-port 端口] [--binary 路径]
+用法: scripts/install-vps.sh <root@VPS_IP>                              # 交互菜单：1 安装  2 更新  3 卸载  0 退出
+      scripts/install-vps.sh <root@VPS_IP> [--host 公网IP或域名] [--panel-port 端口] [--binary 路径]
       scripts/install-vps.sh <root@VPS_IP> --uninstall [--purge]
+
+  （不给动作参数且存在终端时显示交互菜单；带参数或无终端时直接执行对应动作）
 
   --host        写入 public_host；默认取 SSH 目标中的主机部分（如 root@1.2.3.4 -> 1.2.3.4）
   --panel-port  首次安装面板端口（1024-65535，默认 8080）
@@ -39,11 +43,11 @@ EOF
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --host) HOST="${2:-}"; shift 2 ;;
-    --panel-port) PANEL_PORT="${2:-}"; shift 2 ;;
-    --binary) BINARY="${2:-}"; shift 2 ;;
-    --uninstall) UNINSTALL=1; shift ;;
-    --purge) PURGE=1; shift ;;
+    --host) HOST="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --panel-port) PANEL_PORT="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --binary) BINARY="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --uninstall) UNINSTALL=1; HAS_ARGS=1; shift ;;
+    --purge) PURGE=1; HAS_ARGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
     *)
@@ -75,6 +79,92 @@ if [ ! -f "$REMOTE_SCRIPT" ]; then
   exit 1
 fi
 
+SSH_CMD=("${SSH_BIN:-ssh}")
+if [ -n "${SSH_OPTS:-}" ]; then
+  # shellcheck disable=SC2206
+  SSH_EXTRA=(${SSH_OPTS})
+  SSH_CMD+=("${SSH_EXTRA[@]}")
+fi
+
+cleanup() {
+  "${SSH_CMD[@]}" "$TARGET" 'rm -rf /tmp/router-vpn-install' >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# 交互菜单：无动作参数且存在终端时显示
+remote_has_state() {
+  "${SSH_CMD[@]}" "$TARGET" 'test -f /var/lib/router-vpn/state.json' >/dev/null 2>&1
+}
+
+menu_uninstall() {
+  local choice
+  while true; do
+    cat <<'EOF'
+
+卸载
+  1) 卸载项目（保留数据与证书，之后可重新安装沿用）
+  2) 卸载项目 + 数据（同时删除用户、计费、日志、历史）
+
+  0) 返回上一级
+EOF
+    printf '请选择 [0-2]: '
+    IFS= read -r choice </dev/tty || return 1
+    case "$choice" in
+      1) UNINSTALL=1; PURGE=0; return 0 ;;
+      2) UNINSTALL=1; PURGE=1; return 0 ;;
+      0) return 1 ;;
+      *) echo "无效选择: $choice" ;;
+    esac
+  done
+}
+
+interactive_menu() {
+  local choice
+  while true; do
+    printf '\nRouterVPN 安装管理（%s）\n  1) 安装\n  2) 更新\n  3) 卸载\n\n  0) 退出\n' "$TARGET"
+    printf '请选择 [0-3]: '
+    IFS= read -r choice </dev/tty || exit 0
+    case "$choice" in
+      1)
+        if remote_has_state; then
+          echo "检测到已有安装，将进入升级模式（保留数据、用户与配置）"
+        fi
+        return 0
+        ;;
+      2)
+        if ! remote_has_state; then
+          echo "尚未安装 RouterVPN，请先选择 1 安装。"
+          continue
+        fi
+        return 0
+        ;;
+      3)
+        if menu_uninstall; then
+          return 0
+        fi
+        ;;
+      0|q|Q)
+        echo "已退出。"
+        exit 0
+        ;;
+      *) echo "无效选择: $choice" ;;
+    esac
+  done
+}
+
+HAS_TTY=0
+if ( : </dev/tty ) 2>/dev/null; then
+  HAS_TTY=1
+fi
+
+if [ "$HAS_ARGS" -eq 0 ] && [ "$HAS_TTY" -eq 1 ]; then
+  interactive_menu
+  if [ "${ROUTER_VPN_DRY_RUN:-0}" = "1" ]; then
+    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE}"
+    exit 0
+  fi
+fi
+
 if [ "$UNINSTALL" -eq 0 ] && [ ! -x "$BINARY" ]; then
   echo "==> 未找到 dist/router-vpn，自动构建 Linux amd64 二进制"
   GO=""
@@ -94,18 +184,6 @@ if [ "$UNINSTALL" -eq 0 ] && [ "$PURGE" -eq 1 ]; then
   echo "--purge 只能与 --uninstall 一起使用" >&2
   exit 2
 fi
-
-SSH_CMD=("${SSH_BIN:-ssh}")
-if [ -n "${SSH_OPTS:-}" ]; then
-  # shellcheck disable=SC2206
-  SSH_EXTRA=(${SSH_OPTS})
-  SSH_CMD+=("${SSH_EXTRA[@]}")
-fi
-
-cleanup() {
-  "${SSH_CMD[@]}" "$TARGET" 'rm -rf /tmp/router-vpn-install' >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
 
 echo "==> 上传安装文件到 $TARGET"
 "${SSH_CMD[@]}" "$TARGET" 'mkdir -p /tmp/router-vpn-install && chmod 700 /tmp/router-vpn-install'
