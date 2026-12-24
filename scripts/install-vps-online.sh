@@ -11,16 +11,21 @@ REF="${ROUTER_VPN_REF:-main}"
 ASSET_NAME="${ROUTER_VPN_ASSET:-router-vpn-linux-amd64}"
 HOST=""
 PANEL_PORT=""
+UNINSTALL=0
+PURGE=0
 
 usage() {
   cat <<'EOF'
 用法: install-vps-online.sh [--host <公网IP或域名>] [--panel-port <端口>] [--repo owner/repo] [--ref main]
+      install-vps-online.sh --uninstall [--purge]
 
   --host        可选，写入 public_host；默认自动识别本机公网 IPv4
   --panel-port  可选，首次安装面板端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
   --repo        默认 zz3656/router-vpn
   --ref         默认 main（用于获取安装脚本）
   --asset       默认 router-vpn-linux-amd64（GitHub Release 资产名）
+  --uninstall   卸载 RouterVPN（移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
+  --purge       与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
 
 可选环境变量 GITHUB_TOKEN（公开仓库通常无需设置，仅用于提高 GitHub API 速率限制）。
 脚本会下载最新 GitHub Release 的预编译二进制，并拉取当前 ref 的远程安装脚本执行。
@@ -34,6 +39,8 @@ while [ "$#" -gt 0 ]; do
     --repo) REPO="${2:-}"; shift 2 ;;
     --ref) REF="${2:-}"; shift 2 ;;
     --asset) ASSET_NAME="${2:-}"; shift 2 ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -81,6 +88,20 @@ if ! curl -fsSL "${AUTH[@]}" -H "Accept: application/vnd.github.raw+json" \
   -o "${TMP_DIR}/install-vps-remote.sh"; then
   echo "下载安装脚本失败：请检查网络、仓库地址与 GITHUB_TOKEN 权限（私有仓库需要 repo 读取权限）" >&2
   exit 1
+fi
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  REMOTE_ARGS=(--uninstall)
+  if [ "$PURGE" -eq 1 ]; then
+    REMOTE_ARGS+=(--purge)
+  fi
+  echo "==> 执行远程卸载"
+  bash "${TMP_DIR}/install-vps-remote.sh" "${REMOTE_ARGS[@]}"
+  exit 0
+fi
+if [ "$PURGE" -eq 1 ]; then
+  echo "--purge 只能与 --uninstall 一起使用" >&2
+  exit 2
 fi
 
 echo "==> 查询最新 GitHub Release 中的 ${ASSET_NAME}"

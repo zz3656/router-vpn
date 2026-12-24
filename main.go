@@ -314,6 +314,10 @@ func main() {
 		if err := initInstall(); err != nil {
 			log.Fatalf("init failed: %v", err)
 		}
+	case "repair":
+		if err := repairInstall(); err != nil {
+			log.Fatalf("repair failed: %v", err)
+		}
 	case "serve":
 		serve()
 	case "auth-file":
@@ -321,7 +325,7 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|serve|auth-file <file>]")
+		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>]")
 		os.Exit(2)
 	}
 }
@@ -337,6 +341,15 @@ func serve() {
 	}
 	a.appendEvent("info", "面板启动")
 	if os.Geteuid() == 0 {
+		// Self-heal missing unit files (for example after an uninstall that
+		// kept the data directory, then a reinstall without running init).
+		if _, err := os.Stat("/etc/systemd/system/router-vpn.service"); os.IsNotExist(err) {
+			if werr := writeSystemdUnits(); werr == nil {
+				_ = runCmdOK("systemctl", "daemon-reload")
+			} else {
+				log.Printf("sync systemd units warning: %v", werr)
+			}
+		}
 		// Rewriting managed daemon configs on every start keeps template fixes
 		// (for example the L2TP ppp options) in sync on existing installs.
 		// The VPN daemons are not restarted here; pppd reads its options file
