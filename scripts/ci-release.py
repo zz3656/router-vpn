@@ -4,7 +4,9 @@
 版本规则（基于上一个 vX.Y.Z tag 以来的 commit）：
 - 破坏性变更（BREAKING CHANGE / 类型后带 ! / 提到“破坏性”）：major +1
 - 新增功能（feat: 或包含 新增/增加/支持、add/feature 等）：minor +1
-- 其他更新（fix:、docs:、chore: 等）：patch +1
+- 修复（fix:）：patch +1
+- 仅 docs:/chore:/test: 等非 feat/fix 提交（且无破坏性变更）：不发版（skip=true，version.go 不变），
+  这些提交留到下一次 feat/fix 发布时一起写入 Release Notes。
 
 生成的 Release Notes 只包含有内容的分类（破坏性变更 / 新增与更新 / 修复内容 / 其他更新）；
 没有变更的分类不会写入。提交正文中的逐条说明会作为次级条目一并写入，因此面向用户的提交
@@ -19,6 +21,8 @@ from pathlib import Path
 
 SEMVER_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 VERSION_GO_RE = re.compile(r'var version = "(\d+\.\d+\.\d+)"')
+# 只有这些类别的提交才触发自动发版；docs/chore 等“其他更新”单独推送时不发版。
+RELEASE_CATEGORIES = {"breaking", "feat", "fix"}
 
 
 def git(*args):
@@ -150,10 +154,13 @@ def main():
     range_spec = f"{latest}..HEAD" if latest else "HEAD"
     commits = collect_commits(range_spec)
 
-    skip = not commits
+    releasable = any(c[0] in RELEASE_CATEGORIES for c in commits)
+    skip = not commits or not releasable
     if skip:
         version = latest[1:] if latest else base_version_from_go()
         notes = ""
+        if commits and not releasable:
+            print("skip_reason=仅 docs/chore 等非 feat/fix 提交，不递增版本、不发版")
     else:
         if latest:
             next_version = bump(latest[1:], commits)

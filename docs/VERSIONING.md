@@ -11,7 +11,7 @@ RouterVPN 使用三段式版本号：`MAJOR.MINOR.PATCH`，默认版本为 `1.0.
 每次推送到 `main`，`.github/workflows/release.yml` 会自动执行：
 
 1. 读取上一个 `vX.Y.Z` tag 到当前 `HEAD` 的提交
-2. 根据提交类型计算下一个版本并更新 `version.go`
+2. 根据提交类型计算下一个版本并更新 `version.go`（仅有 `docs:`/`chore:`/`test:` 等非 feat/fix 提交时直接 `skip=true`，跳过第 2–5 步，不发版）
 3. 运行 `go test ./...`
 4. 交叉编译 Linux amd64 二进制，构建时用 `-X main.version=<新版本>` 写入版本
 5. 提交版本升级（标题带 `chore(release): vX.Y.Z [skip ci]`），创建对应 GitHub Release 并上传 `router-vpn-linux-amd64` 与 `.sha256`
@@ -22,7 +22,10 @@ RouterVPN 使用三段式版本号：`MAJOR.MINOR.PATCH`，默认版本为 `1.0.
 |---|---|
 | 带 `!` 的类型前缀、`BREAKING CHANGE` 或说明包含“破坏性” | MAJOR +1，MINOR/PATCH 归零 |
 | `feat:` / 含“新增”“增加”“支持”、`add`/`feature` 等 | MINOR +1，PATCH 归零 |
-| `fix:` / `docs:` / `chore:` / 其他更新 | PATCH +1 |
+| `fix:` | PATCH +1 |
+| 仅 `docs:` / `chore:` / `test:` 等“其他更新”（无 feat/fix/破坏性） | **不发版**（`skip=true`，`version.go` 不变；这些提交留到下一次 feat/fix 版本一起写入 Release Notes） |
+
+克制发版：文档、README、注释、脚本清理等只写 `docs:` / `chore:` 的推送不会递增版本号也不会创建 Release；下一次 `feat:` / `fix:` 提交会按上一个 tag 以来全部提交计算版本并把期间的 docs/chore 归入「其他更新」。
 
 建议提交信息使用 conventional commits，便于自动分类：
 
