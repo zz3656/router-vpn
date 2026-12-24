@@ -79,10 +79,10 @@ func TestNormalizeStateHashesLegacyAdminPassword(t *testing.T) {
 	}
 }
 
-// Hash format produced by dev/reset-password.sh must verify here.
+// The hash format produced by the reset-password helper must verify here.
 func TestAdminPasswordHashCompatibleWithResetScript(t *testing.T) {
 	const stored = "sha256$00112233445566778899aabbccddeeff$fed6a792c1801346dd9c85a197c75f22077a1f64657a0b870ef66cfd16c15e8a"
 	if !verifyAdminPasswordHash("resetpass99", stored) {
-		t.Errorf("dev/reset-password.sh hash format not accepted: %s", stored)
+		t.Errorf("reset-password helper hash format not accepted: %s", stored)
 	}
 }
