@@ -354,14 +354,21 @@ func serve() {
 		// (for example the L2TP ppp options) in sync on existing installs.
 		// The VPN daemons are not restarted here; pppd reads its options file
 		// per new L2TP session and the ip-up hook is picked up dynamically.
-		if err := writeOpenVPNServerConfig(a.State); err != nil {
-			log.Printf("sync OpenVPN config warning: %v", err)
+		// 未启用的协议尚未生成密钥/证书，不提前写配置（在首次向导或服务页启用时生成）。
+		if serviceProvisioned(a.State, "openvpn") {
+			if err := writeOpenVPNServerConfig(a.State); err != nil {
+				log.Printf("sync OpenVPN config warning: %v", err)
+			}
 		}
-		if err := writeL2TPConfigs(a.State); err != nil {
-			log.Printf("sync L2TP config warning: %v", err)
+		if serviceProvisioned(a.State, "l2tp") {
+			if err := writeL2TPConfigs(a.State); err != nil {
+				log.Printf("sync L2TP config warning: %v", err)
+			}
 		}
-		if err := writeWireGuardConfig(a.State); err != nil {
-			log.Printf("sync WireGuard config warning: %v", err)
+		if serviceProvisioned(a.State, "wireguard") {
+			if err := writeWireGuardConfig(a.State); err != nil {
+				log.Printf("sync WireGuard config warning: %v", err)
+			}
 		}
 		if err := writeNATScript(a.State); err != nil {
 			log.Printf("sync NAT script warning: %v", err)
@@ -467,21 +474,30 @@ func loadApp() (*App, error) {
 	}
 	changed := normalizeState(&st)
 	a := &App{State: st, sessions: make(map[string]*adminSession), events: loadEventsFile(eventsPath)}
-	if err := a.refreshOpenVPNUserCertsLocked(); err != nil {
-		log.Printf("openvpn user cert bootstrap warning: %v", err)
+	// OpenVPN 密钥/证书只在启用 OpenVPN（或曾启用）后才存在；未启用前不在启动时生成
+	if serviceProvisioned(st, "openvpn") {
+		if err := a.refreshOpenVPNUserCertsLocked(); err != nil {
+			log.Printf("openvpn user cert bootstrap warning: %v", err)
+		}
 	}
 	if changed {
 		if err := a.saveLocked(); err != nil {
 			log.Printf("state migration save warning: %v", err)
 		}
-		if err := writeOpenVPNServerConfig(st); err != nil {
-			log.Printf("state migration OpenVPN config warning: %v", err)
+		if serviceProvisioned(st, "openvpn") {
+			if err := writeOpenVPNServerConfig(st); err != nil {
+				log.Printf("state migration OpenVPN config warning: %v", err)
+			}
 		}
-		if err := writeL2TPConfigs(st); err != nil {
-			log.Printf("state migration L2TP config warning: %v", err)
+		if serviceProvisioned(st, "l2tp") {
+			if err := writeL2TPConfigs(st); err != nil {
+				log.Printf("state migration L2TP config warning: %v", err)
+			}
 		}
-		if err := writeWireGuardConfig(st); err != nil {
-			log.Printf("state migration WireGuard config warning: %v", err)
+		if serviceProvisioned(st, "wireguard") {
+			if err := writeWireGuardConfig(st); err != nil {
+				log.Printf("state migration WireGuard config warning: %v", err)
+			}
 		}
 	}
 	sanitizeBackupFiles()
