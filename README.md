@@ -2,7 +2,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/zz3656/router-vpn)](https://github.com/zz3656/router-vpn/releases/latest)
 
-RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客户端的轻量 VPN 服务端与管理面板。服务端使用纯 Go 标准库实现，单一二进制内嵌管理面板，提供 OpenVPN、L2TP/IPsec、WireGuard 三种接入方式，以及用户管理、在线会话与主动探测、流量计费、带宽限制、三协议高级配置、安全入口、首次设置向导、版本更新和系统状态管理。
+RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客户端的轻量 VPN 服务端与管理面板。服务端使用纯 Go 标准库实现，单一二进制内嵌管理面板，提供 OpenVPN、L2TP/IPsec、WireGuard 三种接入方式，以及用户管理、在线会话与主动探测、流量计费、带宽限制、三协议高级配置、安全入口、首次设置向导、一键安装/卸载脚本、版本更新和系统状态管理。
 
 ## 功能概览
 
@@ -26,7 +26,7 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
 - **实时概览**：资源卡（CPU / 内存 / Swap / 存储）、接口吞吐、TCP/UDP 连接图、主机与面板摘要、接口状态、服务/会话/事件；"主机与接口"区块默认展开。
 - **用户管理**：创建、编辑、启用、停用、删除用户，设置开通协议、最大同时拨号数、流量配额与计费规则，下载或复制 OpenVPN / L2TP / WireGuard 客户端配置，「复制认证信息」可一次汇总该用户的 OpenVPN / L2TP / WireGuard 凭据与配置；每个用户独立 OpenVPN CA 与客户端证书，新增或删除用户会重写 OpenVPN 配置并重启其服务（现有 OpenVPN 连接会短暂中断）；L2TP 栏位显示当前在线隧道 IP 或"动态分配"。
 - **在线会话**：查看在线连接来源、接口、协议、时长、实时速率、本次连接累计和本期累计流量；服务端每 5 秒对在线隧道做一次主动 ICMP 探测，在会话中显示**探测丢包率**与 **RTT**，下线事件附带探测统计用于断链归因，连续丢包超过阈值会记录告警；支持手动断开（WireGuard 断开后 15 秒冷却自动恢复，OpenVPN/L2TP 客户端会自动重连）。L2TP 会话通过 ppp ip-up/ip-down 钩子把接口映射到用户名，减少多拨、动态 IP 场景下的识别偏差。
-- **服务管理**：OpenVPN / L2TP / WireGuard 启停、重启、开机自启、端口修改、地址池修改与随机端口生成（避开常用端口与当前 VPN 端口）；服务卡片直接显示状态与按当前端口/高级配置实时拼装的协议摘要。
+- **服务管理**：OpenVPN / L2TP / WireGuard 启停、重启、开机自启、端口修改、地址池修改与随机端口生成（避开常用端口与当前 VPN 端口）；服务卡片直接显示状态与按当前端口/高级配置实时拼装的协议摘要；某协议首次启用时自动生成其服务器证书/密钥/PSK 并写入配置（未启用的协议不提前生成任何密钥材料）。
 - **服务高级配置**（服务页「高级配置」弹窗，保存后重写配置并重启该服务，失败自动回滚；不支持的取值会被拒绝）：
   - OpenVPN：隧道协议 UDP/TCP、拓扑 subnet/net30、data-ciphers（AES-GCM / CBC 多选）、认证摘要、TLS 最低版本、TLS 模式（tls-auth / tls-crypt / 关闭）、客户端证书校验（require / none）、tun MTU、重协商间隔、keepalive ping/超时、最大客户端数、客户端互通、同账号单登录、推送 DNS/路由、LZO、附加服务端指令白名单；
   - L2TP：MTU/MRU、首选/备选 DNS（可覆盖全局）、本地/对方标识、CHAP/MSCHAPv2 开关、LCP echo 间隔与失败上限、IKE/ESP 提案、pppd 附加选项白名单；
@@ -37,7 +37,7 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
 - **显示与刷新**：顶栏提供自动刷新开关和间隔下拉（2 / 5 / 10 / 30 / 60 秒，默认开启 2 秒），保存设置到浏览器本地；自动刷新不会重置服务页展开状态、表单编辑态和滚动位置。
 - **主题与适配**：浅色 / 深色 / 纯黑三套主题，适配桌面端和移动端。
 - **版本更新**：面板每天本地时间 00:00 自动检查 GitHub Releases，也可手动检查；可一键下载最新 Release、校验 ELF 头与 SHA-256、备份旧二进制并替换，只重启 `router-vpn.service`，不重启 VPN 守护进程。
-- **首次进入向导**：全新安装首次登录后强制走 4 步向导——改管理员密码 + 安全入口开关 → 勾选启用的服务 → 添加计费规则（留空直接下一步）→ 添加测试用户（留空直接点完成），完成后进入概览；已有安装升级后不弹向导。
+- **首次进入向导**：全新安装首次登录后强制走 4 步向导——第 1 步设置管理员密码（仅安装时随机生成初始密码时需修改，安装时自定义密码则跳过）+ 安全入口开关 → 第 2 步勾选要启用的服务（此时才生成该协议的 OpenVPN 证书、WireGuard 密钥、L2TP PSK 并启动服务；至少选一项）→ 第 3 步添加计费规则（留空直接下一步）→ 第 4 步添加测试用户（留空直接点完成），完成后进入概览；已有安装升级后不弹向导。
 - **概览状态**：只追踪用户启用的协议，健康时显示「运行中 · OpenVPN、WireGuard」这类文案；未启用的协议不再出现「未运行」问题横幅，服务页显示「未启用」。
 - **数据自动备份**：每次保存 state 前保留上一版 `state.json.bak`，并按天存一份 `backup/state-YYYYMMDD.json`（保留 7 天）。
 
@@ -136,9 +136,9 @@ node dev/ui-regression.mjs        # 基线保存在本地 docs/ui-baseline/，�
 
 ## 项目结构
 
-- 后端（纯 Go 标准库，单一包 `main`）：`main.go` 入口/路由/状态视图、`state_store.go` 加载保存与备份脱敏、`users.go` 用户 CRUD/证书/配额、`service_ops.go` 服务启停与系统单元、`service_advanced*.go` 三协议高级配置与回滚、`provision*.go` 配置生成、`auth.go`/`entry.go`/`setup.go`/`admin_password.go` 认证/安全入口/首次向导、`sessions.go`/`session_probe.go`/`session_watch.go`/`service_status.go` 会话采集/主动探测/服务健康、`billing.go`/`billing_rules.go`/`bandwidth.go` 计费与限速、`problems.go`/`natcheck.go` 问题扫描、`authinfo.go` 认证信息汇总、`update.go` 版本更新、`openvpn_mgmt.go` OpenVPN CA 缓存与状态解析。
-- 前端（原生 HTML/CSS/JS，无构建步骤）：`web/index.html` + `web/assets/js/{theme-init,pure,core,dashboard,views,views-billing,views-services,drawer,setup,main}.js` + `web/assets/css/*`，通过 `//go:embed web` 打进二进制；纯函数集中在 `pure.js`，由 `dev/ui-unit-tests.mjs` 直接单测。
-- 脚本与开发：`scripts/`（在线安装、版本说明生成、CI 发布辅助）、`dev/`（本地假数据预览、重置密码脚本、UI 回归与纯函数单测）、`docs/`（安装、版本、日志、前端结构、UI 规范，以及 [`docs/services-advanced-config-plan.md`](docs/services-advanced-config-plan.md)、[`docs/install-first-run-setup-plan.md`](docs/install-first-run-setup-plan.md)、[`docs/game-acceleration-restriction-plan.md`](docs/game-acceleration-restriction-plan.md) 等专题设计）。
+- 后端（纯 Go 标准库，单一包 `main`）：`main.go` 入口/路由/状态视图、`state_store.go` 加载保存与备份脱敏、`users.go` 用户 CRUD/证书/配额、`service_ops.go` 服务启停/惰性生成协议密钥与系统单元、`service_advanced*.go` 三协议高级配置与回滚、`provision*.go` 配置生成与 init/repair、`auth.go`/`entry.go`/`setup.go`/`admin_password.go` 认证/安全入口/首次向导、`sessions.go`/`session_probe.go`/`session_watch.go`/`service_status.go` 会话采集/主动探测/服务健康、`billing.go`/`billing_rules.go`/`bandwidth.go` 计费与限速、`problems.go`/`natcheck.go` 问题扫描、`authinfo.go` 认证信息汇总、`update.go` 版本更新、`openvpn_mgmt.go` OpenVPN CA 缓存与状态解析，以及 `pools.go` 地址池、`settings.go` 网络设置、`history.go` 历史采样、`system.go` 主机状态、`l2tp_reaper.go` 会话回收、`util.go`/`version.go` 工具。
+- 前端（原生 HTML/CSS/JS，无构建步骤）：`web/index.html` + `web/assets/js/{theme-init,pure,core,components,dashboard,views,views-billing,views-services,drawer,setup,main}.js` + `web/assets/css/*`，通过 `//go:embed web` 打进二进制；纯函数集中在 `pure.js`，由 `dev/ui-unit-tests.mjs` 直接单测。
+- 脚本与开发：`scripts/`（本地/在线/远程安装与卸载脚本 `install-vps*.sh`、版本说明生成 `ci-release.py`）、`dev/`（本地假数据预览、重置密码脚本、UI 回归与纯函数单测）、`docs/`（安装、版本、日志、前端结构、UI 规范，以及 [`docs/services-advanced-config-plan.md`](docs/services-advanced-config-plan.md)、[`docs/install-first-run-setup-plan.md`](docs/install-first-run-setup-plan.md)、[`docs/game-acceleration-restriction-plan.md`](docs/game-acceleration-restriction-plan.md)、[`docs/bbr-research.md`](docs/bbr-research.md) 等专题设计与调研）。
 - CI：`.github/workflows/ci.yml` 在非 `main` 分支与 PR 上运行 gofmt/vet/前端语法/纯函数单测/go test/构建；`.github/workflows/release.yml` 在 `main` 上运行测试、交叉编译并创建 GitHub Release。
 
 项目结构、前端约定与设计规范见 [`docs/FRONTEND_STRUCTURE.md`](docs/FRONTEND_STRUCTURE.md)、[`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md)。发布说明由 `scripts/ci-release.py` 根据提交标题和中文正文自动生成，每次推送到 `main` 会运行测试、交叉编译并创建 GitHub Release。
@@ -147,7 +147,7 @@ node dev/ui-regression.mjs        # 基线保存在本地 docs/ui-baseline/，�
 
 - 面板使用登录会话、HttpOnly Cookie 和 CSRF 校验；面板自身默认监听 HTTP，公网使用请配置 HTTPS 反向代理。
 - L2TP/CHAP 与客户端配置需要保存明文密码和 PSK；状态文件与更新缓存权限为 `0600`，禁止将真实 `state.json` 提交到仓库。
-- 管理员密码在首次 `init` 时随机生成，没有固定默认值；state 中只保存加盐 SHA-256 哈希（`admin_password_hash`），不保存明文（schema 11 起）；首次向导写接口（`/api/setup/password|services|complete`）在向导完成后返回 409，改密只能走需要旧密码并踢出其它会话的正常流程。
+- 管理员密码在首次 `init` 时默认随机生成（无固定默认值；可在交互安装或 `--admin-password` 自定义）；state 中只保存加盐 SHA-256 哈希（`admin_password_hash`），不保存明文（schema 11 起）；首次向导写接口（`/api/setup/password|services|complete`）在向导完成后返回 409，改密只能走需要旧密码并踢出其它会话的正常流程。
 - 安全入口开启后，入口路径通过 HttpOnly 长期 Cookie 记住，未携带入口的请求一律 404；入口可用 6–32 位小写字母数字自定义或随机生成。
 - 前端脚本启用 CSP（`script-src 'self'`），无外链 CDN 与内联脚本。
 - 面板更新仅从本仓库 GitHub Releases 下载二进制，并校验 ELF 文件头与 GitHub 提供的 SHA-256 摘要；替换后只重启面板服务。
