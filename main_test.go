@@ -210,6 +210,8 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		"status /var/lib/router-vpn/openvpn-status.txt 2",
 		"status-version 3",
 		"data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC",
+		"reneg-sec 0",
+		`push "reneg-sec 0"`,
 		"compress migrate",
 		"topology subnet",
 		"management /var/run/router-vpn-openvpn.sock unix",
