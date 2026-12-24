@@ -2,7 +2,7 @@
   S.user = 'admin';
   S.csrf = 'x';
   S.status = {
-    public_host: '66.245.217.150', openvpn_port: 8443, l2tp_port: 28471,
+    public_host: '203.0.113.10', openvpn_port: 8443, l2tp_port: 28471,
     wireguard_port: 51820, panel_port: 8080, dns: ['223.5.5.5', '119.29.29.29'],
     openvpn_lzo: true, l2tp_psk: 'demo-legacy-psk', wg_server_public_key: 'Kq8v2mN4xP9cR7tL1wZ6yB3dF5hJ0sA2uE4gI6oM8nQ=',
     openvpn_ca: '-----BEGIN CERTIFICATE-----\nMIIB...demo...\n-----END CERTIFICATE-----',

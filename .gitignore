@@ -38,3 +38,15 @@ docs/**/*.png
 
 # OS / editor junk
 .DS_Store
+
+# Internal design/planning docs and single-host operations helpers (kept locally, not published)
+docs/FRONTEND_STRUCTURE.md
+docs/UI_DESIGN_SYSTEM.md
+docs/bbr-research.md
+docs/game-acceleration-restriction-plan.md
+docs/install-first-run-setup-plan.md
+docs/services-advanced-config-plan.md
+dev/deploy.sh
+dev/install-admin-helper.sh
+dev/reset-password.sh
+dev/router-vpn-admin

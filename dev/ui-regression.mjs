@@ -113,10 +113,10 @@ function mockSystem() {
     panel_uptime_seconds: 38400,
     panel_memory_bytes: 48234496,
     goroutines: 41,
-    ipv4: ['66.245.217.150'],
+    ipv4: ['203.0.113.10'],
     ipv6: [],
     interfaces: [{
-      name: 'eth0', role: 'WAN', state: 'up', up: true, ipv4: ['66.245.217.150/24'],
+      name: 'eth0', role: 'WAN', state: 'up', up: true, ipv4: ['203.0.113.10/24'],
       mac: '52:54:00:12:34:56', speed_mbps: 1000, rx_bps: 168000, tx_bps: 63000,
       rx_bytes: 734003200, tx_bytes: 241172480
     }],
