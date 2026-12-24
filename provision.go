@@ -242,12 +242,14 @@ key %s/server.key
 dh none
 tls-server
 tls-version-min 1.2
+reneg-sec 0
 verify-client-cert none
 username-as-common-name
 duplicate-cn
 auth-user-pass-verify %s via-file
 script-security 3
 data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC:AES-128-CBC
+push "reneg-sec 0"
 %s
 %s
 persist-key
