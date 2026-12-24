@@ -12,6 +12,9 @@ BINARY="$ROOT/dist/router-vpn"
 TARGET=""
 HOST=""
 PANEL_PORT=""
+ADMIN_USER=""
+ADMIN_PASSWORD=""
+ENTRY_PATH=""
 UNINSTALL=0
 PURGE=0
 HAS_ARGS=0
@@ -20,15 +23,21 @@ usage() {
   cat <<'EOF'
 用法: scripts/install-vps.sh <root@VPS_IP>                              # 交互菜单：1 安装  2 更新  3 卸载  0 退出
       scripts/install-vps.sh <root@VPS_IP> [--host 公网IP或域名] [--panel-port 端口] [--binary 路径]
+                            [--admin-user 用户名] [--admin-password 密码] [--entry 安全入口]
       scripts/install-vps.sh <root@VPS_IP> --uninstall [--purge]
 
   （不给动作参数且存在终端时显示交互菜单；带参数或无终端时直接执行对应动作）
 
-  --host        写入 public_host；默认取 SSH 目标中的主机部分（如 root@1.2.3.4 -> 1.2.3.4）
-  --panel-port  首次安装面板端口（1024-65535，默认 8080）
-  --binary      指定 router-vpn 二进制；默认使用 dist/router-vpn，不存在时自动构建
-  --uninstall   卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
-  --purge       与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
+  --host            写入 public_host；默认取 SSH 目标中的主机部分（如 root@1.2.3.4 -> 1.2.3.4）
+  --panel-port      首次安装面板端口（1024-65535，回车/不传=自动：8080 可用则 8080，否则随机非常用端口）
+  --binary          指定 router-vpn 二进制；默认使用 dist/router-vpn，不存在时自动构建
+  --admin-user      首次安装管理员用户名；默认 admin（2-32 位字母、数字、下划线、点或短横线）
+  --admin-password  首次安装管理员密码；默认随机生成（4-64 位，不含空白/引号/反斜杠；自定义后首次登录无需强制改密）
+  --entry           首次安装安全入口；默认随机 8 位（6-32 位小写字母或数字，不可为 api/assets）
+  --uninstall       卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
+  --purge           与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
+
+  以上自定义项仅在全新安装（无 state.json）时生效。
 
 环境变量:
   SSH_OPTS     追加给 ssh 的选项，例如 "-b 172.16.0.2 -o StrictHostKeyChecking=accept-new"
@@ -41,10 +50,40 @@ usage() {
 EOF
 }
 
+# 校验首次安装可自定义项（命令行参数与交互输入共用）
+validate_install_options() {
+  if [ -n "$PANEL_PORT" ]; then
+    if ! [[ "$PANEL_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_PORT" -lt 1024 ] || [ "$PANEL_PORT" -gt 65535 ]; then
+      echo "--panel-port 需为 1024-65535 之间的整数" >&2
+      exit 2
+    fi
+  fi
+  if [ -n "$ADMIN_USER" ] && ! [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{2,32}$ ]]; then
+    echo "--admin-user 需为 2-32 位字母、数字、下划线、点或短横线" >&2
+    exit 2
+  fi
+  if [ -n "$ADMIN_PASSWORD" ]; then
+    if [ "${#ADMIN_PASSWORD}" -lt 4 ] || [ "${#ADMIN_PASSWORD}" -gt 64 ] || printf '%s' "$ADMIN_PASSWORD" | grep -qE "[[:space:]\"'\\\\]"; then
+      echo "--admin-password 需为 4-64 位，且不能含空白、引号或反斜杠" >&2
+      exit 2
+    fi
+  fi
+  if [ -n "$ENTRY_PATH" ]; then
+    ENTRY_PATH="$(printf '%s' "$ENTRY_PATH" | tr 'A-Z' 'a-z')"
+    if ! [[ "$ENTRY_PATH" =~ ^[a-z0-9]{6,32}$ ]] || [ "$ENTRY_PATH" = "api" ] || [ "$ENTRY_PATH" = "assets" ]; then
+      echo "--entry 需为 6-32 位小写字母或数字，且不能使用 api/assets 等保留路径" >&2
+      exit 2
+    fi
+  fi
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --host) HOST="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --panel-port) PANEL_PORT="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --admin-user) ADMIN_USER="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --admin-password) ADMIN_PASSWORD="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --entry) ENTRY_PATH="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --binary) BINARY="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --uninstall) UNINSTALL=1; HAS_ARGS=1; shift ;;
     --purge) PURGE=1; HAS_ARGS=1; shift ;;
@@ -68,12 +107,7 @@ if ! [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
   echo "HOST 只能是 IPv4 或域名: $HOST" >&2
   exit 2
 fi
-if [ -n "$PANEL_PORT" ]; then
-  if ! [[ "$PANEL_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_PORT" -lt 1024 ] || [ "$PANEL_PORT" -gt 65535 ]; then
-    echo "--panel-port 需为 1024-65535 之间的整数" >&2
-    exit 2
-  fi
-fi
+validate_install_options
 if [ ! -f "$REMOTE_SCRIPT" ]; then
   echo "缺少远程脚本: $REMOTE_SCRIPT" >&2
   exit 1
@@ -152,6 +186,28 @@ interactive_menu() {
   done
 }
 
+prompt_install_options() {
+  local v
+  echo
+  echo "首次安装选项（直接回车使用默认值）"
+  printf '  面板端口 [回车=自动（8080 可用则 8080，否则随机）]: '
+  IFS= read -r v </dev/tty || v=""
+  PANEL_PORT="$(printf '%s' "$v" | tr -d '[:space:]')"
+  printf '  管理员用户名 [回车=admin]: '
+  IFS= read -r v </dev/tty || v=""
+  ADMIN_USER="$(printf '%s' "$v" | tr -d '[:space:]')"
+  printf '  管理员密码 [回车=随机生成]: '
+  IFS= read -r v </dev/tty || v=""
+  ADMIN_PASSWORD="$v"
+  if [ -z "$(printf '%s' "$ADMIN_PASSWORD" | tr -d '[:space:]')" ]; then
+    ADMIN_PASSWORD=""
+  fi
+  printf '  安全入口 [回车=随机 8 位]: '
+  IFS= read -r v </dev/tty || v=""
+  ENTRY_PATH="$(printf '%s' "$v" | tr -d '[:space:]' | tr 'A-Z' 'a-z')"
+  echo
+}
+
 HAS_TTY=0
 if ( : </dev/tty ) 2>/dev/null; then
   HAS_TTY=1
@@ -159,8 +215,14 @@ fi
 
 if [ "$HAS_ARGS" -eq 0 ] && [ "$HAS_TTY" -eq 1 ]; then
   interactive_menu
+  if [ "$UNINSTALL" -eq 0 ] && ! remote_has_state; then
+    prompt_install_options
+    validate_install_options
+  fi
   if [ "${ROUTER_VPN_DRY_RUN:-0}" = "1" ]; then
-    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE}"
+    DRY_PW="auto"
+    if [ -n "$ADMIN_PASSWORD" ]; then DRY_PW="set"; fi
+    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE} PANEL_PORT=${PANEL_PORT:-auto} ADMIN_USER=${ADMIN_USER:-auto} ADMIN_PASSWORD=${DRY_PW} ENTRY_PATH=${ENTRY_PATH:-auto}"
     exit 0
   fi
 fi
@@ -201,6 +263,15 @@ else
   REMOTE_ARGS=(--host "$HOST" --binary /tmp/router-vpn-install/router-vpn)
   if [ -n "$PANEL_PORT" ]; then
     REMOTE_ARGS+=(--panel-port "$PANEL_PORT")
+  fi
+  if [ -n "$ADMIN_USER" ]; then
+    REMOTE_ARGS+=(--admin-user "$ADMIN_USER")
+  fi
+  if [ -n "$ADMIN_PASSWORD" ]; then
+    REMOTE_ARGS+=(--admin-password "$ADMIN_PASSWORD")
+  fi
+  if [ -n "$ENTRY_PATH" ]; then
+    REMOTE_ARGS+=(--entry "$ENTRY_PATH")
   fi
 fi
 REMOTE_CMD="bash /tmp/router-vpn-install/install-vps-remote.sh"

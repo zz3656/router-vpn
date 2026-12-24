@@ -61,15 +61,15 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
 - 会话探测丢包率/RTT 是服务端到隧道 IP 的内网 ICMP 统计，跨境或本身丢包的链路上数值会偏高，仅用于断链归因与及时告警，不代表真实端到端加速质量。
 - 新增/删除用户会重启 `router-vpn-openvpn.service` 以重写用户证书与认证配置，现有 OpenVPN 连接会短暂中断（L2TP / WireGuard 不受影响）。
 
-## 一键安装 / 更新
+## 一键安装 / 更新 / 卸载
 
-在 Ubuntu / Debian VPS 上以 root 执行，无需填写 IP 或端口：
+在 Ubuntu / Debian VPS 上以 root 执行（首次安装或已安装都可用这一条命令）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
 ```
 
-无参数运行会先显示交互菜单（`curl | sudo bash` 同样可交互）：
+运行后进入交互菜单：
 
 ```text
 RouterVPN 安装管理
@@ -80,34 +80,14 @@ RouterVPN 安装管理
   0) 退出
 ```
 
-选 `3 卸载` 会再进入二级菜单：`1 卸载项目（保留数据与证书）` / `2 卸载项目 + 数据` / `0 返回上一级`。带参数或非交互环境则跳过菜单直接执行。
+- `1 安装`：全新安装时可依次自定义**面板端口、管理员用户名、管理员密码、安全入口**——直接回车即用默认值（自动端口 / `admin` / 随机密码 / 随机 8 位安全入口）。检测到已有 `/var/lib/router-vpn/state.json` 时自动进入升级模式（保留数据、用户与配置）。
+- `2 更新`：下载最新 GitHub Release 二进制并重启面板，保留全部配置、用户和计费数据（不改动运行中的 VPN 守护进程）。
+- `3 卸载`：二级菜单 `1 卸载项目（保留数据与证书）` / `2 卸载项目 + 数据` / `0 返回上一级`。卸载会移除服务、程序、VPN 配置与 NAT/UFW 规则（不卸载系统依赖包）；保留数据后重装会自动沿用原有用户/计费/配置，旧客户端 `.ovpn` 继续有效。
+- `0 退出`。
 
-脚本会：
+安装/更新结束后会打印安全访问地址（`http://IP:端口/<安全入口>`）、管理员账号与密码（同时保存到 `/root/router-vpn-init.txt`，权限 `0600`），并自检入口（带入口 302 / 不带入口 404）。首次登录进入 4 步设置向导：随机生成的初始密码会要求先改密码，安装时自定义的密码无需再改。请在云厂商安全组放行面板 TCP 端口及所需 VPN UDP 端口（默认 OpenVPN 1194、L2TP 1701、IPsec 500/4500、WireGuard 51820）。
 
-1. 自动识别 VPS 公网 IPv4 并写入服务器地址；
-2. 自动选择面板端口：8080 可用则使用 8080，否则随机选择 5 位非常用端口；
-3. 下载最新 GitHub Release 的 Linux amd64 二进制；
-4. 首次安装时安装缺失依赖、初始化证书/密钥/管理员账号和 systemd 服务；已有 `/var/lib/router-vpn/state.json` 时进入升级模式，只替换二进制并重启面板，保留全部配置、用户和计费数据。
-
-首次安装会生成随机管理员密码和 8 位安全入口，安装脚本结束时在终端打印**安全访问地址**（`http://IP:端口/<入口>`）、初始密码与凭据文件路径 `/root/router-vpn-init.txt`（权限 `0600`），并用 `curl` 自检（带入口 302 / 不带入口 404）。首次登录会进入 4 步设置向导并要求修改初始密码。请在云厂商安全组放行面板 TCP 端口及所需的 VPN UDP 端口（默认 OpenVPN 1194、L2TP 1701、IPsec 500/4500、WireGuard 51820，端口可在服务页/高级配置里改）；本机 UFW 会自动尝试放行。
-
-可选覆盖（通常不需要）：
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh   | sudo bash -s -- --host vpn.example.com --panel-port 28473
-```
-
-### 卸载
-
-```sh
-# 仅卸载项目（服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
-curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash -s -- --uninstall
-
-# 卸载项目并删除数据（用户、计费、日志、历史全部清除）
-curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash -s -- --uninstall --purge
-```
-
-`--uninstall` 保留 `/var/lib/router-vpn` 与 `/etc/router-vpn/openvpn` 服务器证书/密钥（重装后自动沿用原有用户/计费/配置，旧客户端 `.ovpn` 继续有效）；`--uninstall --purge` 会连同数据与证书一起删除。系统依赖包（openvpn、strongswan、xl2tpd、wireguard-tools、ppp）不卸载。详见 [`docs/vps-install.md`](docs/vps-install.md)。
+非交互/脚本化用法：在命令后追加参数即可跳过菜单，例如 `--panel-port 28473 --admin-user boss --admin-password 'MyPass123' --entry myentry8 --host vpn.example.com`，卸载用 `--uninstall [--purge]`。这些自定义项仅在全新安装（无 `state.json`）时生效。完整参数与流程见 [`docs/vps-install.md`](docs/vps-install.md)。
 
 首次安装后的常用工作：
 

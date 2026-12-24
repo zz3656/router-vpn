@@ -103,7 +103,7 @@
             ? `<p class="subtle">当前使用的是安装时随机生成的管理员密码，请设置一个新密码。</p>
                <div class="field"><label for="setup-new-password">新管理员密码</label><input id="setup-new-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白/引号/反斜杠" required></div>
                <div class="field"><label for="setup-new-password2">确认新密码</label><input id="setup-new-password2" type="password" autocomplete="new-password" required></div>`
-            : `<p class="subtle">管理员密码已修改（初始密码已失效）。</p>`}
+            : `<p class="subtle">管理员密码已设置。</p>`}
           <div class="setup-entry-block">
             <label class="service-check"><input type="checkbox" id="setup-entry-enabled" ${d.entry_enabled ? 'checked' : ''}><span><strong>启用安全入口</strong>（只有地址后带上安全入口才能打开面板）</span></label>
             <div class="field-row">
