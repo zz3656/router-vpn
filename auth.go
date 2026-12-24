@@ -239,6 +239,22 @@ func normalizeState(st *State) bool {
 		st.Schema = 9
 		changed = true
 	}
+	if st.Schema < 10 {
+		// Schema 10 adds the access entry, the first-run setup wizard and the
+		// enabled-services map. Existing installs keep their current behaviour:
+		// no entry gate, wizard already done, protocols treated as enabled.
+		st.Schema = 10
+		st.SetupDone = true
+		changed = true
+	}
+	if st.Schema < 11 {
+		// Schema 11 hashes the admin password and removes the plaintext copy.
+		if st.AdminPassword != "" {
+			setAdminPassword(st, st.AdminPassword)
+		}
+		st.Schema = 11
+		changed = true
+	}
 	return changed
 }
 
@@ -358,6 +374,10 @@ func (a *App) withSession(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
 			return
 		}
+		if a.setupPending() && !setupAllowedRequest(r.Method, r.URL.Path) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "请先完成首次设置向导"})
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			csrf := r.Header.Get("X-CSRF-Token")
 			if subtle.ConstantTimeCompare([]byte(csrf), []byte(s.CSRF)) != 1 {
@@ -392,9 +412,9 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	adminUser, adminPass := a.State.AdminUser, a.State.AdminPassword
+	adminUser := a.State.AdminUser
 	ok := subtle.ConstantTimeCompare([]byte(req.Username), []byte(adminUser)) == 1 &&
-		subtle.ConstantTimeCompare([]byte(req.Password), []byte(adminPass)) == 1
+		adminPasswordMatches(a.State, req.Password)
 	if !ok {
 		a.appendEventLockedC("warn", "auth", "管理员登录失败："+req.Username, "remote="+ip)
 		a.mu.Unlock()
@@ -445,7 +465,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   12 * 60 * 60,
 	})
-	writeJSON(w, http.StatusOK, map[string]interface{}{"user": adminUser, "csrf": csrf})
+	a.mu.Lock()
+	setupCompleted := a.State.SetupDone || a.State.Schema < 10
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]interface{}{"user": adminUser, "csrf": csrf, "setup_completed": setupCompleted})
 }
 
 // isHTTPSRequest reports whether the browser reached the panel over HTTPS,
@@ -490,7 +513,10 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"user": s.Username, "csrf": s.CSRF})
+	a.mu.Lock()
+	setupCompleted := a.State.SetupDone || a.State.Schema < 10
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]interface{}{"user": s.Username, "csrf": s.CSRF, "setup_completed": setupCompleted})
 }
 
 func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
@@ -513,13 +539,16 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	s, _ := a.currentSession(r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if subtle.ConstantTimeCompare([]byte(req.OldPassword), []byte(a.State.AdminPassword)) != 1 {
+	if !adminPasswordMatches(a.State, req.OldPassword) {
 		a.appendEventLockedC("warn", "auth", "修改管理员密码失败", "user="+a.State.AdminUser+" remote="+clientIP(r))
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "当前密码错误"})
 		return
 	}
-	a.State.AdminPassword = req.NewPassword
+	prevHash, prevPlain, prevInitial := a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword
+	setAdminPassword(&a.State, req.NewPassword)
+	a.State.InitialPassword = false
 	if err := a.saveLocked(); err != nil {
+		a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword = prevHash, prevPlain, prevInitial
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
 		return
 	}

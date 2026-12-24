@@ -208,12 +208,41 @@ if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi
 
+ENTRY_PATH="$(sed -n 's/.*"entry_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE" 2>/dev/null | head -n1 || true)"
+ENTRY_ENABLED=0
+if grep -q '"entry_enabled"[[:space:]]*:[[:space:]]*true' "$STATE" 2>/dev/null; then
+  ENTRY_ENABLED=1
+fi
+PANEL_PASSWORD=""
+if [ "$FRESH" -eq 1 ]; then
+  PANEL_PASSWORD="$(printf '%s\n' "$INIT_OUT" | sed -n 's/^Password:[[:space:]]*//p' | head -n1 || true)"
+fi
+
 echo
 echo "RouterVPN 安装完成"
-echo "  面板地址: http://${HOST}:${PANEL_PORT}/"
-if [ "$FRESH" -eq 1 ]; then
-  echo "  初始登录凭据: /root/router-vpn-init.txt"
+if [ "$ENTRY_ENABLED" -eq 1 ] && [ -n "$ENTRY_PATH" ]; then
+  SAFE_URL="http://${HOST}:${PANEL_PORT}/${ENTRY_PATH}"
+  echo "  安全访问地址: ${SAFE_URL}"
+  echo "  普通地址:     http://${HOST}:${PANEL_PORT}/  （不带安全入口会返回 404，属正常）"
 else
-  echo "  升级模式: 已保留原管理员密码和全部用户数据"
+  SAFE_URL="http://${HOST}:${PANEL_PORT}/"
+  echo "  面板地址:     ${SAFE_URL}"
+  echo "  安全入口:     未启用（可在设置页或首次向导里开启）"
+fi
+if [ "$FRESH" -eq 1 ]; then
+  echo "  管理员账号:   admin"
+  echo "  初始密码:     ${PANEL_PASSWORD}  （首次登录后向导会要求修改）"
+  echo "  凭据文件:     /root/router-vpn-init.txt（0600）"
+else
+  echo "  升级模式: 已保留原管理员密码、安全入口和全部用户数据"
 fi
 echo "  提醒: 云厂商安全组需放行 TCP ${PANEL_PORT} 及所需 UDP VPN 端口"
+if [ "$ENTRY_ENABLED" -eq 1 ] && [ -n "$ENTRY_PATH" ]; then
+  SAFE_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${PANEL_PORT}/${ENTRY_PATH}" || true)"
+  PLAIN_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${PANEL_PORT}/" || true)"
+  if [ "$SAFE_CODE" = "302" ] && [ "$PLAIN_CODE" = "404" ]; then
+    echo "  安全入口自检: 通过（带入口 ${SAFE_CODE}，不带入口 ${PLAIN_CODE}）"
+  else
+    echo "  安全入口自检: 异常（带入口 ${SAFE_CODE}，不带入口 ${PLAIN_CODE}；预期 302 / 404）" >&2
+  fi
+fi

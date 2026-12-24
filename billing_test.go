@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -372,6 +373,9 @@ func TestBalanceAutoDisableAndRecharge(t *testing.T) {
 }
 
 func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
+	if _, err := exec.LookPath("wg"); err != nil {
+		t.Skip("需要 wireguard-tools（wg）才能生成 WireGuard 密钥，跳过该用例")
+	}
 	tmp := t.TempDir()
 	oldState, oldEvents := statePath, eventsPath
 	statePath = filepath.Join(tmp, "state.json")

@@ -23,7 +23,7 @@ else
 fi
 
 python3 - "$STATE" "$PW" <<'PY'
-import json, os, sys, tempfile
+import hashlib, json, os, secrets, sys, tempfile
 
 path, pw = sys.argv[1], sys.argv[2]
 if not (4 <= len(pw) <= 64) or any(
@@ -35,7 +35,10 @@ if not (4 <= len(pw) <= 64) or any(
 with open(path, encoding="utf-8") as f:
     state = json.load(f)
 state["admin_user"] = "admin"
-state["admin_password"] = pw
+salt = secrets.token_bytes(16)
+state["admin_password_hash"] = "sha256$" + salt.hex() + "$" + hashlib.sha256(salt + pw.encode("utf-8")).hexdigest()
+state.pop("admin_password", None)
+state["initial_password"] = False
 
 directory = os.path.dirname(path) or "."
 fd, tmp = tempfile.mkstemp(prefix=".state.", dir=directory)

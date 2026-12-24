@@ -42,14 +42,15 @@ SSH_OPTS="-b 172.16.0.2 -o StrictHostKeyChecking=accept-new" \
    - 等待面板端口可连接并输出服务状态
 4. 清理 VPS 上的 `/tmp/router-vpn-install/`
 
-首次安装时，初始化输出及管理员初始密码同时保存在 VPS 的 `/root/router-vpn-init.txt`（权限 `0600`）。
+首次安装时，初始化输出及管理员初始密码同时保存在 VPS 的 `/root/router-vpn-init.txt`（权限 `0600`）。安装脚本结束时会打印**安全访问地址**（`http://<HOST>:<PORT>/<安全入口>`）、管理员账号、初始密码，并用 `curl` 自检安全入口（带入口 302 / 不带入口 404）；不带入口直接访问根地址返回 404 属正常。首次登录面板会进入 4 步设置向导（改密码与安全入口 → 启用服务 → 计费规则 → 测试用户），完成后进入概览。
 
 ## 首次安装后的收尾
 
 - 云厂商安全组放行：
   - TCP：面板端口（默认 `8080`）
   - UDP：OpenVPN / L2TP / WireGuard / IPsec 端口（默认 `1194`、`1701`、`51820`、`500`、`4500`）
-- 登录面板修改公网地址、DNS、端口，创建用户
+- 用带安全入口的地址登录面板（首次登录按向导改密码），再按需修改公网地址、DNS、端口，创建用户
+- 数据备份：每次保存 state 前保留上一版 `/var/lib/router-vpn/state.json.bak`，并按天在 `/var/lib/router-vpn/backup/state-YYYYMMDD.json` 存快照（保留 7 天）
 - 长期公网使用建议配置域名和 HTTPS 反向代理
 - 如本机 UFW 开启，NAT 服务会自动尝试放行面板和 VPN 端口
 

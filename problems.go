@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // Problem is one actionable finding shown in the panel-wide banner.
@@ -33,6 +35,8 @@ type problemInput struct {
 	Sessions    []VPNSession
 	WGUsed      int
 	L2TPUsed    int
+
+	EnabledServices map[string]bool // nil / empty = all protocols enabled (legacy)
 }
 
 // buildProblems turns raw status into specific, ordered problems. Pure, so it
@@ -42,6 +46,9 @@ func buildProblems(in problemInput) []Problem {
 	for _, key := range []string{"openvpn", "l2tp", "wireguard"} {
 		svc, ok := in.Services[key]
 		if !ok {
+			continue
+		}
+		if !serviceEnabledIn(in.EnabledServices, key) {
 			continue
 		}
 		label := serviceLabel(key)
@@ -159,7 +166,7 @@ func (a *App) handleProblems(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	items := a.collectProblems()
+	items := a.collectProblemsCached()
 	if items == nil {
 		items = []Problem{}
 	}
@@ -180,9 +187,10 @@ func (a *App) collectProblems() []Problem {
 		}
 	}
 	in := problemInput{
-		Services: a.serviceViews(),
-		WGUsed:   wgUsed,
-		L2TPUsed: l2tpUsed,
+		Services:        a.serviceViews(),
+		WGUsed:          wgUsed,
+		L2TPUsed:        l2tpUsed,
+		EnabledServices: a.enabledServicesSnapshot(),
 	}
 	if a.system != nil {
 		snap := a.system.snapshot()
@@ -199,11 +207,37 @@ func (a *App) collectProblems() []Problem {
 			}
 		}
 	}
-	if missing, checked := checkNATRules(); checked {
+	if missing, checked := checkNATRulesCached(); checked {
 		in.NATMissing = missing
 	}
 	in.Sessions = a.collectSessions()
 	return buildProblems(in)
+}
+
+const problemsCacheTTL = 3 * time.Second
+
+// collectProblemsCached caches the expensive problem scan (service views,
+// iptables probes, session collection) for a few seconds; service mutations
+// bump the generation so changes are reflected immediately.
+func (a *App) collectProblemsCached() []Problem {
+	gen := atomic.LoadUint64(&a.problemsCacheGen)
+	a.problemsCacheMu.Lock()
+	if a.problemsCache != nil && a.problemsCacheSeen == gen && time.Since(a.problemsCacheAt) < problemsCacheTTL {
+		out := append([]Problem(nil), a.problemsCache...)
+		a.problemsCacheMu.Unlock()
+		return out
+	}
+	a.problemsCacheMu.Unlock()
+	items := a.collectProblems()
+	if items == nil {
+		items = []Problem{}
+	}
+	a.problemsCacheMu.Lock()
+	a.problemsCache = items
+	a.problemsCacheAt = time.Now()
+	a.problemsCacheSeen = gen
+	a.problemsCacheMu.Unlock()
+	return append([]Problem(nil), items...)
 }
 
 func maxInt(a, b int) int {

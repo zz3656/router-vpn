@@ -40,6 +40,21 @@
     </div>
   </dialog>
 
+  <section id="setup-view" class="setup-view" hidden>
+    <div class="setup-card">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <div>
+          <div class="brand-name">RouterVPN</div>
+          <div class="brand-sub">首次设置向导</div>
+        </div>
+      </div>
+      <div id="setup-steps"></div>
+      <div id="setup-body"></div>
+      <p class="form-error" id="setup-error" role="alert"></p>
+    </div>
+  </section>
+
   <section id="login-view" class="login-view" hidden>
     <div class="login-card">
       <div class="login-brand">
@@ -185,17 +200,16 @@
     </nav>
   </div>
 
-  <div id="drawer-backdrop" class="drawer-backdrop"></div>
-  <aside id="drawer" class="drawer" role="dialog" aria-modal="true" tabindex="-1" aria-hidden="true" aria-labelledby="drawer-title">
+  <dialog id="drawer" class="modal-dialog" aria-labelledby="drawer-title">
     <div class="drawer-head">
       <div>
         <h2 id="drawer-title">用户详情</h2>
         <div class="subtle" id="drawer-sub"></div>
       </div>
-      <button type="button" id="drawer-close" aria-label="关闭详情">关闭</button>
+      <button type="button" id="drawer-close" class="modal-close" aria-label="关闭">✕</button>
     </div>
     <div class="drawer-body" id="drawer-body"></div>
-  </aside>
+  </dialog>
 
   <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title">
     <form method="dialog" id="confirm-form">
@@ -267,10 +281,14 @@
 
   <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
   <script src="/assets/js/components.js"></script>
+  <script src="/assets/js/pure.js"></script>
   <script src="/assets/js/core.js"></script>
   <script src="/assets/js/dashboard.js"></script>
   <script src="/assets/js/views.js"></script>
+  <script src="/assets/js/views-billing.js"></script>
+  <script src="/assets/js/views-services.js"></script>
   <script src="/assets/js/drawer.js"></script>
+  <script src="/assets/js/setup.js"></script>
   <script src="/assets/js/main.js"></script>
 </body>
 </html>

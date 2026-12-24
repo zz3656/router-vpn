@@ -1,62 +1,14 @@
     function renderDrawer() {
       if (!S.drawer) return closeDrawer();
       if (S.drawer.mode === 'rule-add' || S.drawer.mode === 'rule-edit') { renderRuleDrawer(); return; }
+      if (S.drawer.mode === 'service-advanced') { renderServiceAdvancedDrawer(); return; }
       const isAdd = S.drawer.mode === 'add';
       const user = isAdd ? null : S.users.find((u) => u.username === S.drawer.username);
       if (!isAdd && !user) return closeDrawer();
-      $('#drawer-title').textContent = isAdd ? '添加用户' : user.username;
-      $('#drawer-sub').textContent = isAdd ? '选择开通的服务并设置拨号限制' : '用户详情与接入配置';
+      if (isAdd) { renderAddWizard(); return; }
+      $('#drawer-title').textContent = user.username;
+      $('#drawer-sub').textContent = '用户详情与接入配置';
       const body = $('#drawer-body');
-      if (isAdd) {
-        body.innerHTML = `<form class="stack" id="add-user-form">
-          <div class="form-section-title">接入凭据</div>
-          <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(generateRandomUsername())}" required></div>
-          <div class="field"><label for="new-user-password">初始密码</label><div class="password-input-line"><input id="new-user-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(generateRandomPassword())}" required><button type="button" id="new-user-random" title="同时随机生成用户名、密码和 L2TP 预共享密钥">随机</button></div><div class="subtle">点击“随机”会同时生成用户名、密码和 L2TP 预共享密钥。</div></div>
-          <div class="field"><label for="new-user-l2tp-psk">L2TP 预共享密钥</label><div class="password-input-line"><input id="new-user-l2tp-psk" type="password" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(generateRandomPSK())}"><button type="button" id="new-user-psk-toggle">显示</button></div><div class="subtle">仅勾选 L2TP 服务时生效；不勾选 L2TP 时此值不会被使用。</div></div>
-          <div class="form-section-title">服务与限制</div>
-          <div class="field"><label>开通服务（至少选择一项）</label>
-            <div class="service-checks" id="new-user-services">${serviceChecksHtml([], 'new-user-service')}</div>
-            <div class="subtle">未勾选的服务不会写入认证或对端配置，账号无法通过该协议连接；勾选后才会生成对应凭据和配置。</div>
-          </div>
-          <div class="field"><label for="new-user-max-sessions">最大同时拨号数（OpenVPN + L2TP，0 = 不限制）</label><input id="new-user-max-sessions" type="number" min="0" max="100" step="1" value="1"><div class="subtle">同时在线超过此数量时自动断开较早建立的会话；新账号默认 1。</div></div>
-          <div class="form-section-title">计费与备注</div>
-          <div class="field"><label for="new-user-rule">计费规则</label><select id="new-user-rule">${billingRuleOptions('', '不套用规则（不限量 / 自定义）')}</select>
-            <div class="subtle" id="new-user-rule-summary">${esc(billingRuleSummary(null))}</div>
-            ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
-          </div>
-          <div class="field"><label for="new-user-note">备注</label><input id="new-user-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明"></div>
-          <div class="drawer-form-actions">
-            <div class="notice" id="new-user-summary" aria-live="polite"></div>
-            <p class="form-error" id="drawer-error" role="alert"></p>
-            <div class="dialog-actions"><button type="button" id="drawer-cancel">取消</button><button class="primary" type="submit">创建用户</button></div>
-          </div>
-        </form>
-        <div class="notice">创建用户会生成所选服务的接入凭据：OpenVPN 使用账号密码，L2TP/IPsec 使用 PSK + 账号密码，WireGuard 使用独立密钥。未勾选的服务不可连接。</div>`;
-        $('#add-user-form').addEventListener('submit', addUserFromDrawer);
-        $('#add-user-form').addEventListener('change', updateNewUserSummary);
-        $('#add-user-form').addEventListener('input', updateNewUserSummary);
-        updateNewUserSummary();
-        const pskToggle = $('#new-user-psk-toggle');
-        if (pskToggle) pskToggle.addEventListener('click', () => {
-          const input = $('#new-user-l2tp-psk');
-          if (!input) return;
-          const hidden = input.type === 'password';
-          input.type = hidden ? 'text' : 'password';
-          pskToggle.textContent = hidden ? '隐藏' : '显示';
-        });
-        const randomBtn = $('#new-user-random');
-        if (randomBtn) randomBtn.addEventListener('click', () => {
-          $('#new-user-name').value = generateRandomUsername();
-          $('#new-user-password').value = generateRandomPassword();
-          $('#new-user-password').type = 'text';
-          if ($('#new-user-l2tp-psk')) $('#new-user-l2tp-psk').value = generateRandomPSK();
-        });
-        const newRuleSelect = $('#new-user-rule');
-        if (newRuleSelect) newRuleSelect.addEventListener('change', updateNewUserRuleSummary);
-        $('#drawer-cancel').addEventListener('click', closeDrawer);
-        setTimeout(() => $('#new-user-name').focus(), 20);
-        return;
-      }
       const uu = (S.usage && S.usage[user.username]) || {};
       const quota = Number((uu.quota_bytes != null ? uu.quota_bytes : user.quota_bytes) || 0);
       const total = Number(uu.total_bytes || 0);
@@ -150,8 +102,8 @@
               <div class="field"><label for="bill-price">流量单价（元/GiB，0 = 不按金额扣费）</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}></div>
             </div>
             <div class="field-row">
-              <div class="field"><label for="bill-upload">上行限制（kbit/s，0 = 不限速）</label><input id="bill-upload" type="number" min="0" step="1" value="${esc(uploadKbps)}"${ruleLocked}></div>
-              <div class="field"><label for="bill-download">下行限制（kbit/s，0 = 不限速）</label><input id="bill-download" type="number" min="0" step="1" value="${esc(downloadKbps)}"${ruleLocked}></div>
+              <div class="field"><label for="bill-upload">上行限制（0 = 不限速）</label><div class="unit-input"><input id="bill-upload" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(uploadKbps))}"${ruleLocked}><select id="bill-upload-unit" data-prev-unit="mbps" aria-label="上行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div></div>
+              <div class="field"><label for="bill-download">下行限制（0 = 不限速）</label><div class="unit-input"><input id="bill-download" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(downloadKbps))}"${ruleLocked}><select id="bill-download-unit" data-prev-unit="mbps" aria-label="下行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div></div>
             </div>
             <div class="subtle">按双向流量累计；到达配额自动停用，新周期自动恢复（配额）或充值后恢复（余额）。周期/配额/限速的修改随底部“保存更改”提交。</div>
           </div>
@@ -203,6 +155,11 @@
             </dl>
           </div>
           <div class="drawer-section">
+            <h3>一键复制认证信息</h3>
+            <div class="actions-inline"><button type="button" id="copy-auth-info" class="primary">一键复制认证信息</button></div>
+            <div class="subtle">把该用户已开通协议的接入信息整理成文本（地址、端口、账号密码与客户端证书/完整配置），复制后可直接发给客户；开通多个协议时会先弹出选择。</div>
+          </div>
+          <div class="drawer-section">
             <h3>下载和密钥</h3>
             <div class="actions-inline">
               ${openAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/openvpn">OpenVPN 配置</a>` : '<span class="muted">OpenVPN 未开通</span>'}
@@ -212,7 +169,7 @@
           </div>
           <div class="drawer-section">
             <h3>路由器配置提示</h3>
-            <div class="notice">OpenVPN 使用账号认证，不要配置 tls-crypt；爱快客户端至少添加路由 <code>10.8.0.0/24</code>。L2TP 使用 PSK + 账号密码。爱快免费版不支持 WireGuard 客户端。</div>
+            <div class="notice">OpenVPN 使用账号密码 + 客户端证书认证（每个用户独立 CA 与客户端证书）：CA、客户端证书、私钥以及 TLS 静态密钥（默认 tls-auth，可在「高级配置」改为 tls-crypt 或关闭）都已内嵌在 .ovpn 里，直接导入即可；爱快客户端至少添加路由 <code>10.8.0.0/24</code>，手动配置时需填 CA、客户端证书、客户端私钥和 TLS Auth 密钥。L2TP 使用 PSK + 账号密码。爱快免费版不支持 WireGuard 客户端。</div>
           </div>
           <div class="drawer-section drawer-danger-zone">
             <h3>危险操作</h3>
@@ -220,10 +177,10 @@
             <button type="button" class="danger" id="delete-user-btn">删除用户</button>
           </div>
         </div>
-        <div class="drawer-save-bar" id="drawer-save-bar" hidden>
-          <span class="subtle" id="drawer-save-hint">有未保存更改</span>
-          <button type="button" id="drawer-discard">放弃</button>
-          <button type="button" class="primary" id="drawer-save">保存更改</button>
+        <div class="drawer-save-bar" id="drawer-save-bar">
+          <span class="subtle" id="drawer-save-hint">没有未保存的更改</span>
+          <button type="button" id="drawer-discard" disabled>放弃</button>
+          <button type="button" class="primary" id="drawer-save" disabled>保存更改</button>
         </div>
         <p class="form-error" id="drawer-save-error" role="alert"></p>`;
       const drawerBody = $('#drawer-body');
@@ -250,9 +207,15 @@
       if (billingMode) billingMode.addEventListener('change', syncBillingCycleFields);
       const billingRule = $('#bill-rule-id');
       if (billingRule) billingRule.addEventListener('change', syncBillingRuleForm);
+      const billUpUnit = $('#bill-upload-unit');
+      if (billUpUnit) billUpUnit.addEventListener('change', () => convertRateInput('bill-upload', 'bill-upload-unit'));
+      const billDownUnit = $('#bill-download-unit');
+      if (billDownUnit) billDownUnit.addEventListener('change', () => convertRateInput('bill-download', 'bill-download-unit'));
       const rechargeForm = $('#recharge-form');
       if (rechargeForm) rechargeForm.addEventListener('submit', rechargeUser);
       $('#delete-user-btn').addEventListener('click', deleteUser);
+      const copyAuthBtn = $('#copy-auth-info');
+      if (copyAuthBtn) copyAuthBtn.addEventListener('click', () => copyUserAuthInfo(user.username));
       setDrawerTab(S.drawerTab || 'access');
     }
 
@@ -264,16 +227,27 @@
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
       });
       document.querySelectorAll('[data-drawer-panel]').forEach((panel) => { panel.hidden = panel.dataset.drawerPanel !== S.drawerTab; });
+      refreshSaveBar();
+    }
+
+    // 常驻底部保存栏：有修改时按钮可用，未修改时禁用并显示提示。
+    function refreshSaveBar() {
       const bar = $('#drawer-save-bar');
-      if (bar) bar.hidden = S.drawerTab === 'credentials' || !S.drawerDirty;
+      if (!bar) return;
+      const dirty = !!S.drawerDirty;
+      const hint = $('#drawer-save-hint');
+      const save = $('#drawer-save');
+      const discard = $('#drawer-discard');
+      if (hint) hint.textContent = dirty ? '有未保存的更改' : '没有未保存的更改';
+      if (save) save.disabled = !dirty;
+      if (discard) discard.disabled = !dirty;
     }
 
     function markDrawerDirty(ev) {
       if (!ev.target || !ev.target.closest) return;
       if (ev.target.closest('#reset-password-form') || ev.target.closest('#reset-l2tp-psk-form') || ev.target.closest('#recharge-form')) return;
       S.drawerDirty = true;
-      const bar = $('#drawer-save-bar');
-      if (bar && S.drawerTab !== 'credentials') bar.hidden = false;
+      refreshSaveBar();
     }
 
     async function saveUserUnified() {
@@ -298,8 +272,8 @@
         payload.cycle_days = Number($('#bill-cycle-days').value || 30);
         payload.cycle_anchor = $('#bill-cycle-anchor').value || '';
         payload.quota_bytes = Math.round(Number($('#bill-quota').value || 0) * 1073741824);
-        payload.upload_kbps = Number($('#bill-upload').value || 0);
-        payload.download_kbps = Number($('#bill-download').value || 0);
+        payload.upload_kbps = rateToKbps($('#bill-upload').value || 0, ($('#bill-upload-unit') || {}).value || 'mbps');
+        payload.download_kbps = rateToKbps($('#bill-download').value || 0, ($('#bill-download-unit') || {}).value || 'mbps');
         payload.price_per_gb_cents = Math.round(Number($('#bill-price').value || 0) * 100);
       }
       const btn = $('#drawer-save');
@@ -308,9 +282,9 @@
       try {
         await api('/api/users/' + encodeURIComponent(user.username), { method: 'PATCH', body: JSON.stringify(payload) });
         S.drawerDirty = false;
+        closeDrawer();
         showToast('用户设置已保存', 'success');
         await loadData();
-        if (S.drawer && S.drawer.username === user.username) renderDrawer();
       } catch (e) {
         if (err) err.textContent = e.message;
       } finally {
@@ -341,8 +315,9 @@
         if ($('#bill-cycle-mode')) $('#bill-cycle-mode').value = mode;
         if ($('#bill-cycle-days')) $('#bill-cycle-days').value = rule.cycle_days || 30;
         if ($('#bill-quota')) $('#bill-quota').value = rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
-        if ($('#bill-upload')) $('#bill-upload').value = rule.upload_kbps || 0;
-        if ($('#bill-download')) $('#bill-download').value = rule.download_kbps || 0;
+        if ($('#bill-upload')) $('#bill-upload').value = kbpsToMbpsText(rule.upload_kbps);
+        if ($('#bill-download')) $('#bill-download').value = kbpsToMbpsText(rule.download_kbps);
+        ['bill-upload-unit', 'bill-download-unit'].forEach((id) => { const sel = $('#' + id); if (sel) { sel.value = 'mbps'; sel.dataset.prevUnit = 'mbps'; } });
         if ($('#bill-price')) $('#bill-price').value = ((Number(rule.price_per_gb_cents) || 0) / 100).toFixed(2);
         if (summary) summary.textContent = billingRuleSummary(rule) + '（保存后套用并同步规则设置）';
       } else if (summary) {
@@ -416,22 +391,27 @@
       }
     }
 
+    function showModalDialog() {
+      const d = $('#drawer');
+      if (!d) return;
+      if (!d.open) d.showModal();
+      document.body.style.overflow = 'hidden';
+    }
+
     function openDrawer(mode, username, tab) {
       S.drawerReturnFocus = document.activeElement;
+      if (mode === 'add') S.wizard = wizardDefaultState();
       S.drawer = mode === 'add' ? { mode: 'add' } : { mode: 'edit', username };
       S.drawerTab = tab || 'access';
       S.drawerDirty = false;
       renderDrawer();
-      $('#drawer').classList.add('open');
-      $('#drawer-backdrop').classList.add('open');
-      $('#drawer').setAttribute('aria-hidden', 'false');
-      document.body.style.overflow = 'hidden';
+      showModalDialog();
       if (mode === 'edit') setTimeout(() => { const el = document.querySelector('[data-drawer-tab].active'); if (el) el.focus(); }, 20);
     }
 
     async function requestCloseDrawer() {
       if (S.drawerDirty) {
-        const ok = await confirmDialog('放弃未保存修改？', '当前抽屉里有尚未保存的修改，关闭后将丢失。', '放弃修改');
+        const ok = await confirmDialog('放弃未保存修改？', '当前弹窗里有尚未保存的修改，关闭后将丢失。', '放弃修改');
         if (!ok) return;
       }
       closeDrawer();
@@ -440,11 +420,9 @@
     function closeDrawer() {
       S.drawer = null;
       S.drawerDirty = false;
+      S.wizard = null;
       const drawer = $('#drawer');
-      if (!drawer) return;
-      drawer.classList.remove('open');
-      $('#drawer-backdrop').classList.remove('open');
-      drawer.setAttribute('aria-hidden', 'true');
+      if (drawer && drawer.open) drawer.close();
       document.body.style.overflow = '';
       const body = $('#drawer-body');
       if (body) body.innerHTML = '';
@@ -457,39 +435,6 @@
     function drawerError(message) {
       const el = $('#drawer-error');
       if (el) el.textContent = message || '';
-    }
-
-    async function addUserFromDrawer(ev) {
-      ev.preventDefault();
-      const username = $('#new-user-name').value.trim();
-      const password = $('#new-user-password').value;
-      const l2tp_psk = $('#new-user-l2tp-psk') ? $('#new-user-l2tp-psk').value.trim() : '';
-      const note = $('#new-user-note') ? $('#new-user-note').value.trim() : '';
-      const billing_rule_id = $('#new-user-rule') ? $('#new-user-rule').value : '';
-      const allowed_services = Array.from(document.querySelectorAll('.new-user-service:checked')).map((el) => el.value);
-      const maxSessionsRaw = $('#new-user-max-sessions') ? $('#new-user-max-sessions').value.trim() : '1';
-      const max_sessions = Number(maxSessionsRaw === '' ? '1' : maxSessionsRaw);
-      drawerError('');
-      if (!allowed_services.length) {
-        drawerError('请至少选择一项开通服务（OpenVPN / L2TP / WireGuard）');
-        return;
-      }
-      if (!Number.isInteger(max_sessions) || max_sessions < 0 || max_sessions > 100) {
-        drawerError('最大同时拨号数需要 0 到 100 之间的整数');
-        return;
-      }
-      if (allowed_services.includes('l2tp') && l2tp_psk.length < 8) {
-        drawerError('勾选 L2TP 时需要 8-64 位的预共享密钥');
-        return;
-      }
-      try {
-        await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, l2tp_psk, note, billing_rule_id, allowed_services, max_sessions }) });
-        closeDrawer();
-        showToast(billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建', 'success');
-        await loadData();
-      } catch (err) {
-        drawerError(err.message);
-      }
     }
 
     async function saveUserNote(ev) {
@@ -537,22 +482,184 @@
       }
     }
 
-    function updateNewUserSummary() {
-      const box = $('#new-user-summary');
-      if (!box) return;
-      const services = Array.from(document.querySelectorAll('.new-user-service:checked')).map((el) => VPN_SERVICE_LABELS[el.value] || el.value);
-      const ruleSel = $('#new-user-rule');
-      const rule = ruleSel && ruleSel.value ? billingRuleById(ruleSel.value) : null;
-      const note = ($('#new-user-note') && $('#new-user-note').value.trim()) || '';
-      const maxS = $('#new-user-max-sessions') ? Number($('#new-user-max-sessions').value || 0) : 1;
-      box.innerHTML = `<strong>将创建</strong> · 开通服务：${services.length ? esc(services.join('、')) : '<span class="danger-text">尚未选择</span>'} · 最大同时拨号：${maxS > 0 ? maxS + ' 路' : '不限'} · 计费：${rule ? esc(rule.name) : '自定义/不限'}${note ? ' · 备注：' + esc(note) : ''}`;
+
+    function wizardDefaultState() {
+      return {
+        step: 1,
+        services: [],
+        username: generateRandomUsername(),
+        password: generateRandomPassword(),
+        psk: generateRandomPSK(),
+        ruleId: '',
+        maxSessions: '1',
+        note: ''
+      };
     }
 
-    function updateNewUserRuleSummary() {
-      const select = $('#new-user-rule');
-      const rule = select && select.value ? billingRuleById(select.value) : null;
-      const el = $('#new-user-rule-summary');
-      if (el) el.textContent = rule ? billingRuleSummary(rule) : '不套用规则：创建后默认不限量、不限速、不扣费，可在用户计费中单独设置。';
+    function updateWizardSummary() {
+      const box = $('#wizard-summary');
+      if (!box) return;
+      const w = S.wizard || {};
+      const services = (w.services || []).map((svc) => VPN_SERVICE_LABELS[svc] || svc);
+      const rule = w.ruleId ? billingRuleById(w.ruleId) : null;
+      const maxRaw = String(w.maxSessions == null ? '' : w.maxSessions).trim();
+      const maxS = Number(maxRaw === '' ? '0' : maxRaw);
+      box.innerHTML = `<strong>将创建</strong> · 用户：${esc(String(w.username || '').trim() || '—')} · 协议：${services.length ? esc(services.join('、')) : '<span class="danger-text">未选择</span>'} · 最大同时拨号：${maxS > 0 ? maxS + ' 路' : '不限'} · 计费：${rule ? esc(rule.name) : '自定义/不限'}${w.note ? ' · 备注：' + esc(w.note) : ''}`;
+    }
+
+    function updateWizardRuleSummary() {
+      const el = $('#wizard-rule-summary');
+      if (!el) return;
+      const w = S.wizard || {};
+      const rule = w.ruleId ? billingRuleById(w.ruleId) : null;
+      el.textContent = rule ? billingRuleSummary(rule) : '不套用规则：创建后默认不限量、不限速、不扣费，可在用户计费中单独设置。';
+    }
+
+    // 新建用户向导：3 步（协议 → 凭据 → 计费与限制），所有输入保存在 S.wizard 里，
+    // 这样自动刷新/重渲染不会丢草稿。
+    function renderAddWizard() {
+      if (!S.wizard) S.wizard = wizardDefaultState();
+      const w = S.wizard;
+      const step = Number(w.step) || 1;
+      $('#drawer-title').textContent = '添加用户';
+      $('#drawer-sub').textContent = `第 ${step} 步 / 共 3 步`;
+      const labels = ['选择协议', '凭据', '计费与限制'];
+      const stepsHtml = `<ol class="wizard-steps">${labels.map((label, i) => `<li class="wizard-step${i + 1 === step ? ' active' : (i + 1 < step ? ' done' : '')}"><span class="wizard-step-no">${i + 1}</span><span>${esc(label)}</span></li>`).join('')}</ol>`;
+      let panel = '';
+      if (step === 1) {
+        panel = `<div class="drawer-section">
+            <h3>选择要开通的协议</h3>
+            <div class="service-checks" id="wizard-services">${VPN_SERVICES.map((svc) => `<label class="service-check"><input type="checkbox" class="wizard-service" value="${svc}"${w.services.includes(svc) ? ' checked' : ''}><span>${esc(VPN_SERVICE_LABELS[svc])}</span></label>`).join('')}</div>
+            <div class="subtle">至少选择一项。OpenVPN：账号密码 + 每用户独立客户端证书；L2TP/IPsec：PSK + 账号密码；WireGuard：独立密钥。未勾选的服务不可连接。</div>
+          </div>`;
+      } else if (step === 2) {
+        const l2tp = w.services.includes('l2tp');
+        panel = `<div class="drawer-section">
+            <h3>填写接入凭据</h3>
+            <div class="field"><label for="wizard-username">用户名</label><input id="wizard-username" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(w.username)}"></div>
+            <div class="field"><label for="wizard-password">密码</label><div class="password-input-line"><input id="wizard-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(w.password)}"></div></div>
+            ${l2tp ? `<div class="field"><label for="wizard-psk">L2TP 预共享密钥</label><div class="password-input-line"><input id="wizard-psk" type="password" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(w.psk)}"><button type="button" id="wizard-psk-toggle">显示</button></div><div class="subtle">已选择 L2TP/IPsec，该用户的 L2TP 拨号需使用这个预共享密钥。</div></div>` : '<div class="subtle">所选协议无需再填其他凭据：OpenVPN 会自动生成独立 CA 与客户端证书，WireGuard 会自动生成密钥。</div>'}
+            <div class="actions-inline"><button type="button" id="wizard-random" class="primary">随机生成</button><span class="subtle">一次生成用户名、密码${l2tp ? '和 PSK' : ''}。</span></div>
+          </div>`;
+      } else {
+        panel = `<div class="drawer-section">
+            <h3>计费与限制</h3>
+            <div class="field"><label for="wizard-rule">计费规则</label><select id="wizard-rule">${billingRuleOptions(w.ruleId, '不套用规则（不限量 / 自定义）')}</select>
+              <div class="subtle" id="wizard-rule-summary"></div>
+              ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
+            </div>
+            <div class="field"><label for="wizard-max-sessions">最大同时拨号数（OpenVPN + L2TP，0 = 不限制）</label><input id="wizard-max-sessions" type="number" min="0" max="100" step="1" value="${esc(w.maxSessions)}"><div class="subtle">同时在线超过此数量时自动断开较早建立的会话；新账号默认 1。</div></div>
+            <div class="field"><label for="wizard-note">备注</label><input id="wizard-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明" value="${esc(w.note)}"></div>
+            <div class="notice" id="wizard-summary" aria-live="polite"></div>
+          </div>`;
+      }
+      $('#drawer-body').innerHTML = `${stepsHtml}${panel}
+        <p class="form-error" id="wizard-error" role="alert"></p>
+        <div class="wizard-actions">
+          <button type="button" id="wizard-cancel">取消</button>
+          ${step > 1 ? '<button type="button" id="wizard-prev">上一步</button>' : ''}
+          ${step < 3 ? '<button type="button" class="primary" id="wizard-next">下一步</button>' : '<button type="button" class="primary" id="wizard-create">创建用户</button>'}
+        </div>`;
+
+      document.querySelectorAll('.wizard-service').forEach((cb) => cb.addEventListener('change', () => {
+        w.services = Array.from(document.querySelectorAll('.wizard-service:checked')).map((el) => el.value);
+        S.drawerDirty = true;
+      }));
+      const nameEl = $('#wizard-username');
+      if (nameEl) nameEl.addEventListener('input', () => { w.username = nameEl.value; S.drawerDirty = true; });
+      const pwEl = $('#wizard-password');
+      if (pwEl) pwEl.addEventListener('input', () => { w.password = pwEl.value; S.drawerDirty = true; });
+      const pskEl = $('#wizard-psk');
+      if (pskEl) pskEl.addEventListener('input', () => { w.psk = pskEl.value; S.drawerDirty = true; });
+      const pskToggle = $('#wizard-psk-toggle');
+      if (pskToggle && pskEl) pskToggle.addEventListener('click', () => {
+        const hidden = pskEl.type === 'password';
+        pskEl.type = hidden ? 'text' : 'password';
+        pskToggle.textContent = hidden ? '隐藏' : '显示';
+      });
+      const randBtn = $('#wizard-random');
+      if (randBtn) randBtn.addEventListener('click', () => {
+        w.username = generateRandomUsername();
+        w.password = generateRandomPassword();
+        w.psk = generateRandomPSK();
+        if (nameEl) nameEl.value = w.username;
+        if (pwEl) { pwEl.value = w.password; pwEl.type = 'text'; }
+        if (pskEl) { pskEl.value = w.psk; pskEl.type = 'text'; if (pskToggle) pskToggle.textContent = '隐藏'; }
+        S.drawerDirty = true;
+      });
+      const ruleSel = $('#wizard-rule');
+      if (ruleSel) ruleSel.addEventListener('change', () => { w.ruleId = ruleSel.value; updateWizardRuleSummary(); updateWizardSummary(); S.drawerDirty = true; });
+      const maxEl = $('#wizard-max-sessions');
+      if (maxEl) maxEl.addEventListener('input', () => { w.maxSessions = maxEl.value; updateWizardSummary(); S.drawerDirty = true; });
+      const noteEl = $('#wizard-note');
+      if (noteEl) noteEl.addEventListener('input', () => { w.note = noteEl.value; updateWizardSummary(); S.drawerDirty = true; });
+      if (step === 3) { updateWizardRuleSummary(); updateWizardSummary(); }
+      $('#wizard-cancel').addEventListener('click', requestCloseDrawer);
+      const prevBtn = $('#wizard-prev');
+      if (prevBtn) prevBtn.addEventListener('click', () => { w.step = Math.max(1, step - 1); renderDrawer(); });
+      const nextBtn = $('#wizard-next');
+      if (nextBtn) nextBtn.addEventListener('click', () => {
+        if (!validateWizardStep(step)) return;
+        w.step = step + 1;
+        renderDrawer();
+      });
+      const createBtn = $('#wizard-create');
+      if (createBtn) createBtn.addEventListener('click', submitWizardUser);
+      if (step === 2) setTimeout(() => { const el = $('#wizard-username'); if (el) el.focus(); }, 20);
+    }
+
+    function validateWizardStep(step) {
+      const w = S.wizard || {};
+      const err = $('#wizard-error');
+      const fail = (msg) => { if (err) err.textContent = msg; return false; };
+      if (step === 1) {
+        if (!(w.services || []).length) return fail('请至少选择一项开通服务（OpenVPN / L2TP / WireGuard）');
+      } else if (step === 2) {
+        const name = String(w.username || '').trim();
+        if (!/^[A-Za-z0-9_.-]{2,32}$/.test(name)) return fail('用户名只能是 2-32 位字母、数字、下划线、点或横线');
+        const pw = String(w.password || '');
+        if (pw.length < 4 || pw.length > 64 || /[\s"'\\]/.test(pw)) return fail('密码需要 4-64 位，且不能包含空白或引号');
+        if ((w.services || []).includes('l2tp')) {
+          const psk = String(w.psk || '').trim();
+          if (psk.length < 8 || psk.length > 64 || /[\s"\\]/.test(psk)) return fail('L2TP 预共享密钥需要 8-64 位，不能包含空白、引号或反斜杠');
+        }
+      } else {
+        const raw = String(w.maxSessions == null ? '' : w.maxSessions).trim();
+        const ms = Number(raw === '' ? '1' : raw);
+        if (!Number.isInteger(ms) || ms < 0 || ms > 100) return fail('最大同时拨号数需要 0-100 的整数');
+      }
+      if (err) err.textContent = '';
+      return true;
+    }
+
+    async function submitWizardUser() {
+      const w = S.wizard;
+      if (!w) return;
+      if (!validateWizardStep(1) || !validateWizardStep(2) || !validateWizardStep(3)) return;
+      const btn = $('#wizard-create');
+      if (btn) btn.disabled = true;
+      const maxRaw = String(w.maxSessions == null ? '' : w.maxSessions).trim();
+      const payload = {
+        username: String(w.username || '').trim(),
+        password: String(w.password || ''),
+        l2tp_psk: (w.services || []).includes('l2tp') ? String(w.psk || '').trim() : '',
+        note: String(w.note || '').trim(),
+        billing_rule_id: w.ruleId || '',
+        allowed_services: w.services || [],
+        max_sessions: Number(maxRaw === '' ? '1' : maxRaw)
+      };
+      try {
+        await api('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+        const message = payload.billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建';
+        closeDrawer();
+        showToast(message, 'success');
+        await loadData();
+      } catch (err) {
+        const e = $('#wizard-error');
+        if (e) e.textContent = err.message;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function toggleUserEnabled() {

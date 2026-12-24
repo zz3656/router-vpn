@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,12 +19,34 @@ var (
 
 // openVPNCA returns the PEM text of the panel-managed OpenVPN CA. It is shown
 // through /api/status so the UI can offer a one-click copy button.
+var openVPNCACache struct {
+	sync.Mutex
+	modTime time.Time
+	size    int64
+	data    string
+}
+
+// openVPNCA returns the CA certificate text, cached until the file changes so
+// the 2-second status poll does not re-read it from disk every time.
 func openVPNCA() string {
-	data, err := os.ReadFile(etcDir + "/openvpn/ca.crt")
+	path := etcDir + "/openvpn/ca.crt"
+	fi, err := os.Stat(path)
 	if err != nil {
 		return ""
 	}
-	return string(data)
+	openVPNCACache.Lock()
+	defer openVPNCACache.Unlock()
+	if !openVPNCACache.modTime.IsZero() && openVPNCACache.modTime.Equal(fi.ModTime()) && openVPNCACache.size == fi.Size() {
+		return openVPNCACache.data
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	openVPNCACache.modTime = fi.ModTime()
+	openVPNCACache.size = fi.Size()
+	openVPNCACache.data = string(data)
+	return openVPNCACache.data
 }
 
 // openVPNManagementCommand sends one command over the OpenVPN management

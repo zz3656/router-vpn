@@ -42,7 +42,7 @@ func TestNormalizePoolsFillsLegacyDefaults(t *testing.T) {
 
 func TestCustomPoolReflectedInProtocolConfigs(t *testing.T) {
 	st := State{
-		DNS: []string{"1.1.1.1"},
+		DNS:              []string{"1.1.1.1"},
 		OpenVPNPoolStart: "10.8.0.20", OpenVPNPoolEnd: "10.8.0.80",
 		L2TPPoolStart: "10.77.0.30", L2TPPoolEnd: "10.77.0.90",
 		WGPoolStart: "10.66.0.40", WGPoolEnd: "10.66.0.100",

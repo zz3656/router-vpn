@@ -3,6 +3,8 @@ package main
 import (
 	"os/exec"
 	"strings"
+	"sync"
+	"time"
 )
 
 // natSubnets are the routed client pools that router-vpn/nat.sh maintains.
@@ -59,4 +61,26 @@ func checkNATRules() ([]string, bool) {
 		return nil, false
 	}
 	return missingNATRules(string(natOut), string(fwOut)), true
+}
+
+// checkNATRulesCached bounds how often the status poll shells out to iptables:
+// the rules change only when the admin/panel restarts the NAT unit.
+var natCheckCache struct {
+	mu      sync.Mutex
+	at      time.Time
+	missing []string
+	checked bool
+}
+
+func checkNATRulesCached() ([]string, bool) {
+	natCheckCache.mu.Lock()
+	defer natCheckCache.mu.Unlock()
+	if !natCheckCache.at.IsZero() && time.Since(natCheckCache.at) < 5*time.Second {
+		return append([]string(nil), natCheckCache.missing...), natCheckCache.checked
+	}
+	missing, checked := checkNATRules()
+	natCheckCache.at = time.Now()
+	natCheckCache.missing = missing
+	natCheckCache.checked = checked
+	return append([]string(nil), missing...), checked
 }

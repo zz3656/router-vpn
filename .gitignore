@@ -8,7 +8,8 @@ dist/
 *.bak
 *.prev.*
 
-# Preview event/usage logs
+# Preview runtime state/logs (seeded from dev/state.example.json by run-preview.sh)
+/dev/state.json
 /dev/events.json
 /dev/usage.json
 /dev/ui-actual/

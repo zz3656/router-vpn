@@ -1,11 +1,10 @@
     function renderOverview() {
       const services = S.status ? S.status.services : {};
-      const defs = Object.keys(serviceDefs);
-      const running = defs.filter((k) => stateClass(services[k]) === 'running').length;
-      const failed = defs.some((k) => stateClass(services[k]) === 'failed');
+      const summary = overviewVerdict(S.status);
+      const defs = summary.keys;
+      const healthy = summary.healthy;
+      const verdict = summary.verdict;
       const activeSessions = S.sessions.filter((s) => s.online);
-      const healthy = running === defs.length;
-      const verdict = healthy ? '全部协议运行中' : failed ? '部分协议异常，请检查' : `还有 ${defs.length - running} 个协议未运行`;
       const pills = defs.map((k) => {
         const cls = stateClass(services[k]);
         return `<span class="protocol-pill ${cls}"><span class="dot ${cls}" aria-hidden="true"></span><strong>${esc(serviceDefs[k].name)}</strong> · ${stateLabel(services[k])}</span>`;
@@ -73,7 +72,7 @@
         </table></div>
         <details class="section-fold">
           <summary>说明：字段与计费口径<span class="subtle">展开查看</span></summary>
-          <div class="subtle" style="padding-bottom:14px">点击“详情”查看状态、开通服务、拨号限制与备注，并在计费标签中设置周期/配额/限速或充值。新账号必须至少开通一项服务；未勾选的服务不可连接。本期流量为账号计费周期累计（双向），重连不清零。</div>
+          <div class="subtle" style="padding-bottom:14px">点击“修改”查看状态、开通服务、拨号限制与备注，并在弹窗的“计费与配额”里设置周期/配额/限速或充值。新账号必须至少开通一项服务；未勾选的服务不可连接。本期流量为账号计费周期累计（双向），重连不清零。</div>
         </details>`;
     }
 
@@ -110,7 +109,7 @@
           <td data-label="L2TP IP">${l2tpAllowed ? (liveL2TPSession && liveL2TPSession.tunnel_ip ? `<code>${esc(liveL2TPSession.tunnel_ip)}</code>` : '<span class="muted">动态分配</span>') : '<span class="muted">未开通</span>'}</td>
           <td data-label="WireGuard IP"><code>${esc(u.wg_address || '—')}</code></td>
           <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
-          <td data-label="操作"><div class="row-actions"><button type="button" data-open-user="${esc(u.username)}">详情</button><button type="button" data-open-billing="${esc(u.username)}">计费</button></div></td>
+          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}">复制凭据</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
         </tr>`;
       }).join('');
     }
@@ -138,369 +137,6 @@
       if (all) {
         const boxes = Array.from(document.querySelectorAll('.user-select'));
         all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
-      }
-    }
-
-    function billingRuleById(id) {
-      return (S.billingRules || []).find((r) => r.id === id) || null;
-    }
-
-    function normalizeBillingCycleMode(mode) {
-      if (mode === 'custom' || mode === 'none' || mode === 'week' || mode === 'quarter' || mode === 'year' || mode === 'month') return mode;
-      return 'month';
-    }
-
-    function billingCycleText(mode, days) {
-      if (mode === 'none') return '流量套餐（不限时间）';
-      if (mode === 'week') return '周期套餐·自然周';
-      if (mode === 'quarter') return '周期套餐·自然季度';
-      if (mode === 'year') return '周期套餐·自然年';
-      if (mode === 'custom') return `自定义 ${Number(days || 0)} 天（旧）`;
-      return '周期套餐·自然月';
-    }
-
-    function billingCycleOptions(selectedMode) {
-      const sel = normalizeBillingCycleMode(selectedMode);
-      const opt = (value, label) => `<option value="${value}" ${sel === value ? 'selected' : ''}>${label}</option>`;
-      let html = `<optgroup label="流量套餐">${opt('none', '不限时间（用完为止）')}</optgroup>`;
-      html += `<optgroup label="周期套餐">${opt('week', '自然周')}${opt('month', '自然月')}${opt('quarter', '自然季度')}${opt('year', '自然年')}`;
-      if (sel === 'custom') html += opt('custom', '自定义天数（旧）');
-      html += '</optgroup>';
-      return html;
-    }
-
-    function billingRuleSummary(rule) {
-      if (!rule) return '不套用规则：流量不限量、不限速、不按金额扣费（可在用户计费中单独设置）';
-      const parts = [];
-      if (rule.cycle_mode === 'none') {
-        parts.push(rule.quota_bytes > 0 ? `流量套餐 ${fmtBytes(rule.quota_bytes)}（不限时间）` : '流量套餐（不限量、不限时间）');
-      } else {
-        parts.push(billingCycleText(rule.cycle_mode, rule.cycle_days));
-        parts.push(rule.quota_bytes > 0 ? `配额 ${fmtBytes(rule.quota_bytes)}/周期` : '流量不限量');
-      }
-      const up = Number(rule.upload_kbps || 0), down = Number(rule.download_kbps || 0);
-      parts.push(up > 0 || down > 0 ? `带宽 ↑${up > 0 ? up + ' kbit/s' : '不限'} / ↓${down > 0 ? down + ' kbit/s' : '不限'}` : '不限速');
-      parts.push(rule.price_per_gb_cents > 0 ? `${fmtMoney(rule.price_per_gb_cents)}/GB` : '不按金额扣费');
-      return parts.join(' · ');
-    }
-
-    function billingRuleOptions(selectedId, customLabel) {
-      let html = `<option value="">${esc(customLabel || '自定义（不套用规则）')}</option>`;
-      (S.billingRules || []).forEach((rule) => {
-        html += `<option value="${esc(rule.id)}" ${rule.id === selectedId ? 'selected' : ''}>${esc(rule.name)}</option>`;
-      });
-      return html;
-    }
-
-    function renderBilling() {
-      const rules = S.billingRules || [];
-      const countFor = (id) => S.users.filter((u) => u.billing_rule_id === id).length;
-      const namesFor = (id) => S.users.filter((u) => u.billing_rule_id === id).map((u) => u.username).join('、');
-      const rows = rules.map((r) => {
-        const up = Number(r.upload_kbps || 0), down = Number(r.download_kbps || 0);
-        const bw = up > 0 || down > 0 ? `↑ ${up > 0 ? up + ' kbit/s' : '不限'}<br>↓ ${down > 0 ? down + ' kbit/s' : '不限'}` : '<span class="muted">不限速</span>';
-        const quota = r.quota_bytes > 0 ? fmtBytes(r.quota_bytes) : '<span class="muted">不限量</span>';
-        const price = r.price_per_gb_cents > 0 ? `${fmtMoney(r.price_per_gb_cents)}/GiB` : '<span class="muted">不扣费</span>';
-        const users = countFor(r.id);
-        return `<tr>
-          <td data-label="规则名称"><strong>${esc(r.name)}</strong>${r.description ? `<div class="subtle">${esc(r.description)}</div>` : ''}</td>
-          <td data-label="套餐类型 / 周期">${billingCycleText(r.cycle_mode, r.cycle_days)}</td>
-          <td data-label="流量配额">${quota}</td>
-          <td data-label="带宽限制" class="subtle">${bw}</td>
-          <td data-label="流量单价">${price}</td>
-          <td data-label="套用用户">${users} 人${users > 0 ? `<div class="subtle">${esc(namesFor(r.id))}</div>` : ''}</td>
-          <td data-label="操作"><div class="row-actions"><button type="button" data-edit-rule="${esc(r.id)}">编辑</button><button type="button" class="danger" data-delete-rule="${esc(r.id)}">删除</button></div></td>
-        </tr>`;
-      }).join('');
-      const assignedUsers = S.users.filter((u) => u.billing_rule_id).length;
-      const limitedRules = rules.filter((r) => Number(r.upload_kbps || 0) > 0 || Number(r.download_kbps || 0) > 0).length;
-      const pricedRules = rules.filter((r) => Number(r.price_per_gb_cents || 0) > 0).length;
-      const billingSummary = uiSummaryStrip([
-        { label: '规则总数', value: `${rules.length} 条` },
-        { label: '已套用用户', value: `${assignedUsers} / ${S.users.length} 人` },
-        { label: '限速规则', value: `${limitedRules} 条` },
-        { label: '按量计费规则', value: `${pricedRules} 条` }
-      ], 'billing-summary', '计费规则概览');
-      return `<section class="section">
-        ${billingSummary}
-        <div class="section-head"><h2>计费规则</h2><span class="subtle">规则是模板：添加用户时选择套用；编辑规则会同步到仍在套用该规则的用户</span></div>
-        <div class="toolbar">
-          <span class="count">共 ${rules.length} 条规则</span>
-          <button class="primary" type="button" id="add-rule-btn">新建计费规则</button>
-        </div>
-        ${rules.length ? `<div class="panel table-wrap"><table class="rules-table">
-          <thead><tr><th>规则名称</th><th>套餐类型 / 周期</th><th>流量配额</th><th>带宽限制</th><th>流量单价</th><th>套用用户</th><th>操作</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table></div>` : `<div class="panel"><div class="empty"><strong>还没有计费规则</strong>点击“新建计费规则”设置周期、流量配额、带宽限制和流量单价，然后在添加用户时选择套用。</div></div>`}
-        <div class="subtle" style="margin-top:12px">规则只定义周期/配额/带宽/单价，不包含余额；余额仍在“用户 → 计费”里手工充值。删除规则前需要先把使用它的用户改派为其它规则或取消套用。</div>
-      </section>
-      <section class="section">
-        <div class="section-head"><h2>用户计费概览</h2><span class="subtle">查看每个用户当前套用的规则、本期流量与余额</span></div>
-        ${S.users.length ? `<div class="panel table-wrap"><table class="billing-users-table">
-          <thead><tr><th>用户</th><th>套用规则</th><th>本期流量</th><th>预付费余额</th><th>操作</th></tr></thead>
-          <tbody>${S.users.map((u) => {
-            const uu = S.usage[u.username] || {};
-            const quota = Number((uu.quota_bytes != null ? uu.quota_bytes : u.quota_bytes) || 0);
-            const total = Number(uu.total_bytes || 0);
-            const rule = u.billing_rule_id ? billingRuleById(u.billing_rule_id) : null;
-            const balance = Number((uu.balance_cents != null ? uu.balance_cents : u.balance_cents) || 0);
-            return `<tr>
-              <td data-label="用户"><strong>${esc(u.username)}</strong>${u.note ? `<div class="subtle">${esc(u.note)}</div>` : ''}</td>
-              <td data-label="套用规则">${rule ? esc(rule.name) : '<span class="muted">自定义 / 不套用规则</span>'}</td>
-              <td data-label="本期流量">${quota > 0 ? `${fmtBytes(total)} / ${fmtBytes(quota)}` : `${fmtBytes(total)} · 不限量`}</td>
-              <td data-label="预付费余额">${fmtMoney(balance)}</td>
-              <td data-label="操作"><button type="button" data-open-billing="${esc(u.username)}">查看计费</button></td>
-            </tr>`;
-          }).join('')}</tbody>
-        </table></div>` : '<div class="panel"><div class="empty"><strong>还没有用户</strong>创建用户后可在这里查看每个用户的计费概况。</div></div>'}
-      </section>`;
-    }
-
-    function openRuleDrawer(mode, ruleId) {
-      S.drawerReturnFocus = document.activeElement;
-      S.drawer = mode === 'edit' ? { mode: 'rule-edit', ruleId } : { mode: 'rule-add' };
-      S.drawerDirty = false;
-      renderDrawer();
-      $('#drawer').classList.add('open');
-      $('#drawer-backdrop').classList.add('open');
-      $('#drawer').setAttribute('aria-hidden', 'false');
-      document.body.style.overflow = 'hidden';
-    }
-
-    function renderRuleDrawer() {
-      const isEdit = S.drawer.mode === 'rule-edit';
-      const rule = isEdit ? billingRuleById(S.drawer.ruleId) : null;
-      if (isEdit && !rule) return closeDrawer();
-      $('#drawer-title').textContent = isEdit ? '编辑计费规则' : '新建计费规则';
-      $('#drawer-sub').textContent = '设置周期、流量配额、带宽限制和流量单价';
-      const mode = rule ? normalizeBillingCycleMode(rule.cycle_mode) : 'month';
-      const days = rule && rule.cycle_days ? rule.cycle_days : 30;
-      const quotaGB = rule && rule.quota_bytes > 0 ? (rule.quota_bytes / 1073741824).toFixed(2).replace(/\.?0+$/, '') : '0';
-      const priceYuan = rule ? (Number(rule.price_per_gb_cents || 0) / 100).toFixed(2) : '0.00';
-      const body = $('#drawer-body');
-      body.innerHTML = `<form id="rule-form" class="stack billing-form">
-        <div class="field"><label for="rule-name">规则名称</label><input id="rule-name" type="text" maxlength="40" placeholder="例如：标准 100G / 月" value="${esc(rule ? rule.name : '')}" required></div>
-        <div class="field"><label for="rule-description">说明（可选）</label><input id="rule-description" type="text" maxlength="200" placeholder="例如：适合普通办公用户" value="${esc(rule ? rule.description || '' : '')}"></div>
-        <div class="field-row">
-          <div class="field"><label for="rule-cycle-mode">套餐类型 / 周期</label><select id="rule-cycle-mode">
-            ${billingCycleOptions(mode)}
-          </select></div>
-          <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数（1-366）</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"></div>
-        </div>
-        <div class="field"><label for="rule-quota">每周期流量配额（GiB，0 = 不限量）</label><input id="rule-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"></div>
-        <div class="field-row">
-          <div class="field"><label for="rule-upload">上行限制（kbit/s，0 = 不限速）</label><input id="rule-upload" type="number" min="0" step="1" value="${esc(rule ? rule.upload_kbps || 0 : 0)}"></div>
-          <div class="field"><label for="rule-download">下行限制（kbit/s，0 = 不限速）</label><input id="rule-download" type="number" min="0" step="1" value="${esc(rule ? rule.download_kbps || 0 : 0)}"></div>
-        </div>
-        <div class="field"><label for="rule-price">流量单价（元/GiB，0 = 不按金额扣费）</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"></div>
-        <p class="form-error" id="rule-error" role="alert"></p>
-        <div class="dialog-actions" style="justify-content:flex-start">
-          <button type="submit" class="primary">${isEdit ? '保存规则' : '创建规则'}</button>
-          ${isEdit ? '<button type="button" class="danger" id="delete-rule-btn">删除规则</button>' : ''}
-        </div>
-      </form>
-      <div class="notice" style="margin-top:14px">添加用户时可在下拉框选择此规则；用户详情“计费”中也可以切换规则。取消套用后用户保留当前数值并变为自定义。</div>`;
-      const modeSelect = $('#rule-cycle-mode');
-      if (modeSelect) modeSelect.addEventListener('change', () => {
-        const wrap = $('#rule-cycle-days-wrap');
-        if (wrap) wrap.hidden = modeSelect.value !== 'custom';
-      });
-      const form = $('#rule-form');
-      if (form) form.addEventListener('submit', saveBillingRule);
-      const del = $('#delete-rule-btn');
-      if (del) del.addEventListener('click', () => deleteBillingRule(S.drawer.ruleId));
-      setTimeout(() => { const name = $('#rule-name'); if (name) name.focus(); }, 20);
-    }
-
-    async function saveBillingRule(ev) {
-      ev.preventDefault();
-      const isEdit = S.drawer && S.drawer.mode === 'rule-edit';
-      const err = $('#rule-error');
-      if (err) err.textContent = '';
-      const fail = (msg) => { if (err) err.textContent = msg; };
-      const name = $('#rule-name').value.trim();
-      const description = $('#rule-description').value.trim();
-      const cycleMode = $('#rule-cycle-mode').value;
-      const cycleDays = Math.round(Number($('#rule-cycle-days').value || 0));
-      const quotaGB = Number($('#rule-quota').value || 0);
-      const upload = Number($('#rule-upload').value || 0);
-      const download = Number($('#rule-download').value || 0);
-      const priceYuan = Number($('#rule-price').value || 0);
-      if (!name) return fail('请填写规则名称');
-      if (cycleMode === 'custom' && (!Number.isFinite(cycleDays) || cycleDays < 1 || cycleDays > 366)) return fail('自定义周期需要 1 到 366 天');
-      if (!Number.isFinite(quotaGB) || quotaGB < 0) return fail('流量配额不能为负数');
-      if (!Number.isFinite(upload) || upload < 0 || !Number.isFinite(download) || download < 0) return fail('带宽限制不能为负数');
-      if (!Number.isFinite(priceYuan) || priceYuan < 0) return fail('流量单价不能为负数');
-      const payload = {
-        name, description, quota_bytes: Math.round(quotaGB * 1073741824),
-        cycle_mode: cycleMode, cycle_days: cycleMode === 'custom' ? cycleDays : 0,
-        upload_kbps: Math.round(upload), download_kbps: Math.round(download),
-        price_per_gb_cents: Math.round(priceYuan * 100)
-      };
-      try {
-        const url = isEdit ? '/api/billing/rules/' + encodeURIComponent(S.drawer.ruleId) : '/api/billing/rules';
-        const res = await api(url, { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
-        closeDrawer();
-        showToast(isEdit ? `规则已保存${res.updated_users ? `，已同步 ${res.updated_users} 个用户` : ''}` : '计费规则已创建', 'success');
-        await loadData();
-      } catch (e) {
-        fail(e.message);
-      }
-    }
-
-    async function deleteBillingRule(ruleId) {
-      const rule = billingRuleById(ruleId);
-      if (!rule) return;
-      const ok = await confirmDialog('删除计费规则“' + rule.name + '”？', '只有未套用到用户的规则可以删除；如果仍有用户使用，请先在用户计费中改派或取消套用。', '删除规则');
-      if (!ok) return;
-      try {
-        await api('/api/billing/rules/' + encodeURIComponent(ruleId), { method: 'DELETE' });
-        showToast('计费规则已删除', 'success');
-        await loadData();
-      } catch (e) {
-        showToast(e.message, 'error');
-      }
-    }
-
-    function renderServices() {
-      const services = S.status ? S.status.services : {};
-      const defs = Object.keys(serviceDefs);
-      const defaultPorts = { openvpn: 1194, l2tp: 1701, wireguard: 51820 };
-      const defaultPools = { openvpn: ['10.8.0.2', '10.8.0.253'], l2tp: ['10.77.0.2', '10.77.0.254'], wireguard: ['10.66.0.2', '10.66.0.254'] };
-      const poolHints = {
-        openvpn: '客户端连接时从该地址池按低→高动态分配。',
-        l2tp: '客户端拨号时从该地址池按低→高动态分配，不再为用户保存固定 IP。',
-        wireguard: 'WireGuard 没有 DHCP：新建用户时从该地址池按低→高分配固定 IP，已有用户地址不变。'
-      };
-      const portHints = {
-        openvpn: '修改后保存会重写服务端配置并重启 OpenVPN，同时自动在防火墙放行新端口；客户端需同步改端口。',
-        l2tp: '修改后保存会重启 strongSwan 与 xl2tpd 并在防火墙放行新端口；IPsec IKE 仍使用固定 UDP 500/4500。',
-        wireguard: '修改后保存会重写 wg0.conf 并重启 WireGuard，同时自动在防火墙放行新端口；客户端 Endpoint 需同步修改。'
-      };
-      return `<section class="section">
-        <div class="section-head"><h2>协议服务</h2><span class="subtle">启停/重启立即生效；端口、开机自启、LZO 点击“保存服务设置”后生效</span></div>
-        <div class="stack" data-service-settings>${defs.map((k) => {
-          const svc = services[k] || {};
-          const def = serviceDefs[k];
-          const port = svc.port || defaultPorts[k];
-          const poolStart = svc.pool_start || defaultPools[k][0];
-          const poolEnd = svc.pool_end || defaultPools[k][1];
-          return `<div class="panel service-card">
-            ${serviceRow({ key: k, ...svc }, false)}
-            <details class="service-config-details" data-service-config="${k}"${S.serviceConfigOpen.has(k) ? ' open' : ''}>
-              <summary>接入配置（保存后生效）</summary>
-              <div class="service-config-block">
-                <div class="service-port-form">
-                  <div class="field service-port-field"><label for="service-port-${k}">监听端口（UDP）</label><div class="password-input-line"><input id="service-port-${k}" data-service-port-input="${k}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${k}" title="随机生成非常用端口">随机</button></div></div>
-                  <div class="service-toggles">
-                    <label class="service-check"><input type="checkbox" data-service-autostart="${k}" ${svc.enabled ? 'checked' : ''}><span>开机启动</span></label>
-                    ${k === 'openvpn' ? `<label class="service-check"><input type="checkbox" data-service-lzo ${(S.status && S.status.openvpn_lzo !== false) ? 'checked' : ''}><span>LZO 压缩</span></label>` : ''}
-                  </div>
-                </div>
-                <div class="service-pool-form">
-                  <div class="field"><label for="service-pool-start-${k}">地址池起始 IP</label><input id="service-pool-start-${k}" data-service-pool-start="${k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}" placeholder="${esc(defaultPools[k][0])}"></div>
-                  <div class="field"><label for="service-pool-end-${k}">地址池结束 IP</label><input id="service-pool-end-${k}" data-service-pool-end="${k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}" placeholder="${esc(defaultPools[k][1])}"></div>
-                </div>
-                <div class="service-hint">${esc(poolHints[k])} 保存后${k === 'wireguard' ? '只影响后续新建用户' : '会重启对应服务，现有客户端需要重连'}。</div>
-                <div class="service-hint">${esc(portHints[k])}</div>
-                ${k === 'openvpn' ? '<div class="service-hint">LZO：开启兼容爱快默认勾选压缩；关闭后客户端也必须取消 LZO，否则可能无法连接。</div>' : ''}
-              </div>
-            </details>
-            <div class="notice service-note"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
-          </div>`;
-        }).join('')}</div>
-        <div class="service-save-bar">
-          <span class="subtle" id="service-dirty-hint" hidden>有未保存更改</span>
-          <button type="button" id="discard-service-settings" hidden>放弃</button>
-          <button type="button" class="primary" id="save-service-settings" disabled>保存服务设置</button>
-          <p class="form-error" id="service-settings-error" role="alert"></p>
-        </div>
-        <div class="drawer-section drawer-danger-zone">
-          <h3>危险操作</h3>
-          <div class="subtle">重启全部 VPN 会中断所有服务上的在线会话，仅在异常时使用。</div>
-          <button type="button" class="danger" id="restart-all-vpn">重启全部 VPN</button>
-        </div>
-      </section>`;
-    }
-
-    async function saveAllServiceSettings(button) {
-      const err = $('#service-settings-error');
-      if (err) err.textContent = '';
-      const names = ['openvpn', 'l2tp', 'wireguard'];
-      const services = (S.status && S.status.services) || {};
-      const changes = [];
-      const seenPorts = new Set();
-      const defaultPools = { openvpn: ['10.8.0.2', '10.8.0.253'], l2tp: ['10.77.0.2', '10.77.0.254'], wireguard: ['10.66.0.2', '10.66.0.254'] };
-      for (const name of names) {
-        const input = document.querySelector(`[data-service-port-input="${name}"]`);
-        const auto = document.querySelector(`[data-service-autostart="${name}"]`);
-        const poolStartInput = document.querySelector(`[data-service-pool-start="${name}"]`);
-        const poolEndInput = document.querySelector(`[data-service-pool-end="${name}"]`);
-        if (!input) continue;
-        const poolStart = poolStartInput ? poolStartInput.value.trim() : '';
-        const poolEnd = poolEndInput ? poolEndInput.value.trim() : '';
-        if (!poolStart || !poolEnd) {
-          if (err) err.textContent = `${name} 地址池需要填写起始和结束 IP`;
-          return;
-        }
-        const port = Number(input.value.trim());
-        if (!Number.isInteger(port) || port < 1 || port > 65535) {
-          if (err) err.textContent = '端口需为 1-65535 之间的整数';
-          return;
-        }
-        if (port === Number((S.status && S.status.panel_port) || 8080) || port === 500 || port === 4500) {
-          if (err) err.textContent = `端口 ${port} 已被面板或 IPsec 固定端口占用`;
-          return;
-        }
-        if (seenPorts.has(port)) {
-          if (err) err.textContent = '不同服务不能使用相同端口';
-          return;
-        }
-        seenPorts.add(port);
-        const svc = services[name] || {};
-        const curPort = Number(svc.port || ({ openvpn: 1194, l2tp: 1701, wireguard: 51820 })[name]);
-        const curEnabled = !!svc.enabled;
-        const nextEnabled = auto ? !!auto.checked : curEnabled;
-        const lzo = document.querySelector('[data-service-lzo]');
-        const curLZO = S.status ? S.status.openvpn_lzo !== false : true;
-        const nextLZO = name === 'openvpn' && lzo ? !!lzo.checked : curLZO;
-        const curPoolStart = svc.pool_start || defaultPools[name][0];
-        const curPoolEnd = svc.pool_end || defaultPools[name][1];
-        changes.push({ name, port, portChanged: port !== curPort, autoChanged: nextEnabled !== curEnabled, enabled: nextEnabled, lzoChanged: name === 'openvpn' && nextLZO !== curLZO, lzoEnabled: nextLZO, poolStart, poolEnd, poolChanged: poolStart !== curPoolStart || poolEnd !== curPoolEnd, active: !!svc.active });
-      }
-      const pending = changes.filter((c) => c.portChanged || c.autoChanged || c.lzoChanged || c.poolChanged);
-      if (!pending.length) {
-        showToast('没有需要保存的更改', 'success');
-        return;
-      }
-      if (pending.some((c) => (c.portChanged || c.lzoChanged || (c.poolChanged && c.name !== 'wireguard')) && c.active)) {
-        const ok = await confirmDialog('修改服务配置并保存？', '修改端口、地址池或 OpenVPN LZO 压缩会重写配置并重启对应服务，现有客户端可能需要重连。', '保存服务设置');
-        if (!ok) return;
-      }
-      button.disabled = true;
-      try {
-        for (const c of pending) {
-          if (c.poolChanged) {
-            await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'pool', pool_start: c.poolStart, pool_end: c.poolEnd }) });
-          }
-          if (c.portChanged) {
-            await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'port', port: c.port }) });
-          }
-          if (c.lzoChanged) {
-            await api('/api/services/openvpn', { method: 'POST', body: JSON.stringify({ action: 'lzo', enabled: c.lzoEnabled }) });
-          }
-          if (c.autoChanged) {
-            await api('/api/services/' + encodeURIComponent(c.name), { method: 'POST', body: JSON.stringify({ action: 'autostart', enabled: c.enabled }) });
-          }
-        }
-        S.serviceConfigOpen.clear();
-        showToast('服务设置已保存', 'success');
-        await loadData();
-      } catch (e) {
-        if (err) err.textContent = e.message;
-        else showToast(e.message, 'error');
-      } finally {
-        button.disabled = false;
       }
     }
 
@@ -634,10 +270,11 @@
     function generateRandomPort(service, currentPort) {
       const commonPorts = new Set([
         20, 21, 22, 23, 25, 53, 67, 68, 69, 80, 110, 123, 143, 389, 443, 465, 587, 636, 993, 995,
-        1080, 1194, 1433, 1521, 1701, 1702, 1723, 1883, 2049, 2181, 2375, 2376, 3000, 3128, 3306,
+        1080, 1433, 1521, 1702, 1723, 1883, 2049, 2181, 2375, 2376, 3000, 3128, 3306,
         3389, 4443, 4500, 5000, 5432, 5672, 5900, 6379, 6443, 7000, 7890, 7897, 8000, 8008, 8080,
         8081, 8443, 8888, 9000, 9090, 9200, 9300, 9418, 10000, 10086, 10443, 11211, 12345, 20000,
-        27017, 30000, 40000, 50000, 51820, 60000
+        27017, 30000, 40000, 50000, 60000,
+        ...Object.values(DEFAULT_SERVICE_PORTS)
       ]);
       const services = (S.status && S.status.services) || {};
       const used = new Set();
@@ -700,15 +337,18 @@
     function renderSettings() {
       const status = S.status || {};
       const host = status.public_host || '';
-      const ovpnPort = Number(status.openvpn_port || 1194);
-      const l2tpPort = Number(status.l2tp_port || 1701);
-      const wgPort = Number(status.wireguard_port || 51820);
+      const ovpnPort = servicePort('openvpn', status);
+      const l2tpPort = servicePort('l2tp', status);
+      const wgPort = servicePort('wireguard', status);
       const panelPort = Number(status.panel_port || 8080);
       const dns = (status.dns || []).join(', ');
       const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
       const ca = status.openvpn_ca || '';
       const upd = S.update || {};
+      const entryEnabled = !!status.entry_enabled;
+      const entryPath = status.entry_path || '';
+      const entryUrl = entryEnabled && entryPath ? `http://${host}:${panelPort}/${entryPath}` : '';
       const currentVersion = upd.current_version || (S.status && S.status.version) || '';
       const latestVersion = upd.latest_version || '';
       const updateAvailable = !!upd.update_available;
@@ -744,6 +384,20 @@
             </div>
           </form>
         </section>
+        <section class="section" id="entry-section">
+          <div class="section-head"><h2>安全入口</h2><span class="subtle">开启后只有地址带安全入口才能打开面板，未带入口返回 404</span></div>
+          <form class="panel settings-form" id="entry-form" autocomplete="off">
+            <label class="service-check"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span>启用安全入口</span></label>
+            <div class="field-row">
+              <div class="field"><label for="entry-path">安全入口（6-32 位小写字母或数字）</label><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="至少 6 位"></div>
+              <div class="field"><label>&nbsp;</label><button type="button" id="entry-gen">随机生成</button></div>
+            </div>
+            <div class="subtle">安全访问地址：<code id="entry-url">${esc(entryUrl || '（未启用）')}</code> ${entryUrl ? `<button type="button" class="btn-sm" data-copy="${esc(entryUrl)}">复制</button>` : ''}</div>
+            <div class="subtle">修改或重新生成后旧入口与旧访问 cookie 立即失效；当前浏览器会自动拿到新入口 cookie，其它设备需用新地址访问。</div>
+            <p class="form-error" id="entry-error" role="alert"></p>
+            <div class="settings-actions"><button type="submit" class="primary" id="entry-save">保存安全入口</button></div>
+          </form>
+        </section>
         <section class="section" id="update-section">
           <div class="section-head"><h2>版本更新</h2><span class="subtle">每天 00:00 自动检查 GitHub Releases</span></div>
           <div class="panel update-panel">
@@ -777,8 +431,9 @@
           <div class="panel info-list">
             <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK</span><div class="password-line"><code id="settings-compat-psk" data-psk="${esc(psk)}">••••••••</code><button type="button" id="toggle-settings-psk">显示</button><button type="button" data-copy="${esc(psk)}">复制</button></div></div>
             <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
-            <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">客户端配置内已包含；路由器手动配置时可直接粘贴</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
+            <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
             <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
+            <div class="info-row"><span class="info-label">数据自动备份</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天下发快照到 <code>/var/lib/router-vpn/backup/state-YYYYMMDD.json</code>（保留 7 天）</span></div>
           </div>
         </section>
         <section class="section">
@@ -787,7 +442,7 @@
             <details class="guide-item">
               <summary>爱快 OpenVPN</summary>
               <div class="guide-body"><ol>
-                <li>在用户详情下载该用户的 OpenVPN 配置；认证方式选账号认证，CA 已内嵌，不要填写 tls-crypt、tls-auth 或客户端证书。</li>
+                <li>在用户详情点“一键复制认证信息”可直接拿到完整 OpenVPN 接入信息（含该用户专属客户端证书）；若要手动配置爱快，需填服务器/端口、用户名密码、CA（公用）、客户端证书、客户端私钥和 TLS Auth，不要配置 tls-crypt。也可直接下载该用户的 .ovpn（以上内容已内嵌）。</li>
                 <li>服务端使用 UDP ${ovpnPort}。爱快客户端必须在“线路”选择可用的 WAN，并在“添加路由”中至少加入 <code>10.8.0.0/24</code>，否则可能拨号成功但拿不到数据；如当前网络屏蔽了默认端口，可在“服务”页修改 OpenVPN 端口并重新保存客户端配置。</li>
                 <li>把配置导入设备后测试访问 <code>10.8.0.1</code>；如需访问其他网段，再追加对应的目标路由。</li>
               </ol></div>
@@ -803,7 +458,7 @@
             <details class="guide-item">
               <summary>RouterOS</summary>
               <div class="guide-body"><ol>
-                <li>OpenVPN：使用账号认证并导入 CA，不要配置 tls-crypt；按需添加路由 <code>10.8.0.0/24</code>。</li>
+                <li>OpenVPN：账号密码 + 客户端证书认证，导入 CA、该用户客户端证书与私钥（或直接用下载的 .ovpn），不要配置 tls-crypt；按需添加路由 <code>10.8.0.0/24</code>。</li>
                 <li>L2TP/IPsec：服务器填 <code>${esc(host)}</code>，端口 <code>${l2tpPort}</code>，在用户详情复制该用户的 L2TP PSK 和账号密码；IPsec IKE 仍使用 UDP 500/4500。</li>
                 <li>WireGuard：导入用户详情下载的配置，确认 Endpoint 端口为 <code>${wgPort}</code>、AllowedIPs 符合你的分流策略。</li>
               </ol></div>
@@ -858,6 +513,8 @@
       button.disabled = true;
       try {
         await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, dns, panel_port: panelPort }) });
+        const settingsFormEl = $('#settings-form');
+        if (settingsFormEl) delete settingsFormEl.dataset.dirty;
         if (panelChanged) {
           showToast(`面板端口已改为 ${panelPort}，正在重启并跳转…`, 'success');
           waitForPanelPort(panelPort);
@@ -954,6 +611,43 @@
       });
       const passwordBtn = $('#settings-password-btn');
       if (passwordBtn) passwordBtn.addEventListener('click', openPasswordDialog);
+      const entryForm = $('#entry-form');
+      if (entryForm) {
+        const en = $('#entry-enabled');
+        const ep = $('#entry-path');
+        const urlEl = $('#entry-url');
+        const host = (S.status && S.status.public_host) || location.hostname;
+        const port = (S.status && S.status.panel_port) || Number(location.port) || 80;
+        const syncEntryUrl = () => {
+          if (!urlEl) return;
+          const path = (ep && ep.value.trim().toLowerCase()) || '';
+          urlEl.textContent = (en && en.checked && path) ? `http://${host}:${port}/${path}` : '（未启用）';
+        };
+        if (en) en.addEventListener('change', syncEntryUrl);
+        if (ep) ep.addEventListener('input', syncEntryUrl);
+        const gen = $('#entry-gen');
+        if (gen) gen.addEventListener('click', () => { if (ep) ep.value = setupRandomEntry(); syncEntryUrl(); });
+        entryForm.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const err = $('#entry-error');
+          if (err) err.textContent = '';
+          const enabled = !!(en && en.checked);
+          const path = (ep && ep.value.trim().toLowerCase()) || '';
+          if (enabled && !validEntryPathInput(path)) { if (err) err.textContent = '安全入口需为 6-32 位小写字母或数字（可点“随机生成”）'; return; }
+          if (enabled && !(S.status && S.status.entry_enabled)) {
+            const ok = await confirmDialog('启用安全入口？', '启用后必须用带安全入口的地址访问面板（当前浏览器会自动记住新地址）；旧的无入口地址会返回 404。', '启用安全入口');
+            if (!ok) return;
+          }
+          try {
+            const res = await api('/api/security/entry', { method: 'PUT', body: JSON.stringify({ enabled, path }) });
+            delete entryForm.dataset.dirty;
+            showToast(res && res.enabled ? '安全入口已保存' : '安全入口已关闭', 'success');
+            await loadData();
+            if (S.status) { S.status.entry_enabled = res.enabled; S.status.entry_path = res.path; }
+            render();
+          } catch (e) { if (err) err.textContent = e.message; }
+        });
+      }
       const resetProblemsBtn = $('#reset-dismissed-problems');
       if (resetProblemsBtn) resetProblemsBtn.addEventListener('click', () => {
         resetDismissedProblems();

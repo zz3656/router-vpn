@@ -1,0 +1,333 @@
+    // 首次进入向导（4 步）：修改密码与安全入口 → 启用服务 → 计费规则 → 测试用户。
+    const SETUP_STEPS = [
+      { n: 1, title: '管理员密码与安全入口' },
+      { n: 2, title: '启用的服务' },
+      { n: 3, title: '计费规则' },
+      { n: 4, title: '测试用户' }
+    ];
+    const SETUP_ENTRY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+    function setupRandomEntry() {
+      let out = '';
+      const buf = new Uint8Array(12);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (let i = 0; i < buf.length; i++) out += SETUP_ENTRY_ALPHABET[buf[i] % SETUP_ENTRY_ALPHABET.length];
+      return out;
+    }
+
+    function setupRandomPSK() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+      let out = '';
+      const buf = new Uint8Array(20);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+      return out;
+    }
+
+    function showSetup() {
+      const view = $('#setup-view');
+      if (!view) return;
+      $('#login-view').hidden = true;
+      $('#app').hidden = true;
+      view.hidden = false;
+      document.body.classList.add('setup-active');
+      if (!S.setup) S.setup = { step: 1, data: null, rules: [], addedRule: '', addedUser: '', error: '', busy: false };
+      loadSetupState();
+    }
+
+    function hideSetup() {
+      const view = $('#setup-view');
+      if (view) view.hidden = true;
+      document.body.classList.remove('setup-active');
+    }
+
+    async function loadSetupState() {
+      try {
+        const [data, rules, status] = await Promise.all([
+          api('/api/setup'),
+          api('/api/billing/rules').catch(() => ({ rules: [] })),
+          api('/api/status').catch(() => null)
+        ]);
+        if (status) S.status = status;
+        S.setup.data = data;
+        S.setup.rules = (rules && rules.rules) || [];
+        if (data && data.setup_completed) { // 已在其他标签页完成
+          hideSetup(); S.setup = null; showApp(); await loadData();
+          return;
+        }
+        renderSetup();
+      } catch (e) {
+        S.setup.error = e.message;
+        renderSetup();
+      }
+    }
+
+    function setupStepBar(cur) {
+      return `<ol class="setup-stepbar">${SETUP_STEPS.map((s) => `<li class="setup-step ${cur === s.n ? 'current' : cur > s.n ? 'done' : ''}"><span class="setup-step-num">${cur > s.n ? '✓' : s.n}</span><span class="setup-step-title">${esc(s.title)}</span></li>`).join('')}</ol>`;
+    }
+
+    function renderSetup() {
+      const body = $('#setup-body');
+      if (!body || !S.setup) return;
+      const st = S.setup;
+      const d = st.data || {};
+      const err = $('#setup-error');
+      if (err) err.textContent = st.error || '';
+      const step = st.step;
+      let html = '';
+      if (!st.data) {
+        html = '<p class="subtle">正在读取设置状态…</p>';
+      } else if (step === 1) {
+        const host = d.host || location.hostname;
+        const port = d.panel_port || Number(location.port) || 80;
+        html = `<form id="setup-step1-form" autocomplete="off">
+          <h2>第 1 步 · 管理员密码与安全入口</h2>
+          ${d.initial_password
+            ? `<p class="subtle">当前使用的是安装时随机生成的管理员密码，请设置一个新密码。</p>
+               <div class="field"><label for="setup-new-password">新管理员密码</label><input id="setup-new-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白/引号/反斜杠" required></div>
+               <div class="field"><label for="setup-new-password2">确认新密码</label><input id="setup-new-password2" type="password" autocomplete="new-password" required></div>`
+            : `<p class="subtle">管理员密码已修改（初始密码已失效）。</p>`}
+          <div class="setup-entry-block">
+            <label class="service-check"><input type="checkbox" id="setup-entry-enabled" ${d.entry_enabled ? 'checked' : ''}><span><strong>启用安全入口</strong>（只有地址后带上安全入口才能打开面板）</span></label>
+            <div class="field-row">
+              <div class="field"><label for="setup-entry-path">安全入口（6-32 位小写字母或数字）</label><input id="setup-entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(d.entry_path || '')}" placeholder="例如 ${esc(setupRandomEntry())}"></div>
+              <div class="field"><label>&nbsp;</label><button type="button" id="setup-entry-gen">随机生成</button></div>
+            </div>
+            <div class="subtle">安全访问地址：<code id="setup-entry-url">${esc(d.entry_url || '')}</code>。访问 <code>http://${esc(host)}:${esc(String(port))}/</code>（不带入口）会返回 404。之后可在「设置 → 安全入口」里修改或关闭。</div>
+          </div>
+          <div class="setup-actions"><button type="submit" class="primary" id="setup-step1-next">下一步</button></div>
+        </form>`;
+      } else if (step === 2) {
+        const es = d.enabled_services || { openvpn: true, l2tp: true, wireguard: true };
+        html = `<form id="setup-step2-form">
+          <h2>第 2 步 · 选择要启用的服务</h2>
+          <p class="subtle">勾选的协议会开机自启并立即启动；未勾选的会被停止并取消开机自启，之后可在「服务」页随时开启。</p>
+          <div class="setup-service-list">
+            ${['openvpn', 'l2tp', 'wireguard'].map((k) => `<label class="service-check setup-service-item"><input type="checkbox" data-setup-svc="${k}" ${es[k] ? 'checked' : ''}><span><strong>${esc(serviceDefs[k].name)}</strong><em>${esc(serviceDescText(k, S.status))}</em></span></label>`).join('')}
+          </div>
+          <div class="setup-actions"><button type="button" id="setup-step2-back">上一步</button><button type="submit" class="primary" id="setup-step2-next">下一步</button></div>
+        </form>`;
+      } else if (step === 3) {
+        html = `<form id="setup-step3-form">
+          <h2>第 3 步 · 添加计费规则</h2>
+          <p class="subtle">已有 ${st.rules.length} 条规则（含系统默认规则）。可在这里再加一条，也可以直接跳过。</p>
+          ${st.addedRule ? `<div class="notice setup-ok">已添加规则「${esc(st.addedRule)}」，可继续添加或进入下一步。</div>` : ''}
+          <div class="field-row">
+            <div class="field"><label for="setup-rule-name">规则名称</label><input id="setup-rule-name" type="text" placeholder="如 月付 100G" autocomplete="off"></div>
+            <div class="field"><label for="setup-rule-cycle">周期</label><select id="setup-rule-cycle">
+              <option value="month">每月</option><option value="quarter">每季</option><option value="year">每年</option><option value="week">每周</option><option value="custom">自定义天数</option><option value="none">不限周期（流量套餐）</option>
+            </select></div>
+            <div class="field" id="setup-rule-days-field" hidden><label for="setup-rule-days">自定义天数（1-366）</label><input id="setup-rule-days" type="number" min="1" max="366" step="1" value="30"></div>
+          </div>
+          <div class="field-row">
+            <div class="field"><label for="setup-rule-quota">流量配额（GiB，0 = 不限）</label><input id="setup-rule-quota" type="number" min="0" step="0.1" value="100"></div>
+            <div class="field"><label for="setup-rule-price">单价（元/GB，0 = 不计费）</label><input id="setup-rule-price" type="number" min="0" step="0.01" value="0"></div>
+          </div>
+          <div class="field-row">
+            <div class="field"><label for="setup-rule-up">上行限速（0 = 不限）</label><div class="unit-input"><input id="setup-rule-up" type="number" min="0" step="0.1" value="0"><select id="setup-rule-up-unit">${rateUnitOptions('Mbps')}</select></div></div>
+            <div class="field"><label for="setup-rule-down">下行限速（0 = 不限）</label><div class="unit-input"><input id="setup-rule-down" type="number" min="0" step="0.1" value="0"><select id="setup-rule-down-unit">${rateUnitOptions('Mbps')}</select></div></div>
+          </div>
+          <div class="setup-actions">
+            <button type="button" id="setup-rule-add">添加这条规则</button>
+            <button type="button" id="setup-step3-back">上一步</button>
+            <button type="button" id="setup-step3-skip">跳过</button>
+            <button type="submit" class="primary" id="setup-step3-next">下一步</button>
+          </div>
+        </form>`;
+      } else if (step === 4) {
+        const es = d.enabled_services || { openvpn: true, l2tp: true, wireguard: true };
+        const enabledKeys = ['openvpn', 'l2tp', 'wireguard'].filter((k) => es[k]);
+        html = `<form id="setup-step4-form">
+          <h2>第 4 步 · 添加测试用户</h2>
+          <p class="subtle">创建后会开放已启用的协议：${enabledKeys.map((k) => esc(protocolName[k])).join('、') || '无'}。也可以跳过，稍后在「用户」页添加。</p>
+          ${st.addedUser ? `<div class="notice setup-ok">已创建测试用户「${esc(st.addedUser)}」，认证信息可在「用户」页一键复制。</div>` : ''}
+          <div class="field-row">
+            <div class="field"><label for="setup-user-name">用户名</label><input id="setup-user-name" type="text" placeholder="2-32 位字母/数字/_ . -" autocomplete="off"></div>
+            <div class="field"><label for="setup-user-pass">密码</label><input id="setup-user-pass" type="text" placeholder="4-64 位" autocomplete="off" value="${esc(st.userPass || '')}"></div>
+          </div>
+          <div class="field-row">
+            <div class="field"><label for="setup-user-rule">计费规则</label><select id="setup-user-rule"><option value="">不绑定规则（不限量）</option>${st.rules.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}</select></div>
+            ${es.l2tp ? `<div class="field"><label for="setup-user-l2tp-psk">该用户 L2TP 预共享密钥（8-64 位）</label><input id="setup-user-l2tp-psk" type="text" spellcheck="false" autocomplete="off" value="${esc(st.userPSK || setupRandomPSK())}"></div>` : ''}
+          </div>
+          <div class="field"><label for="setup-user-note">备注（可选）</label><input id="setup-user-note" type="text" placeholder="如 测试账号" autocomplete="off"></div>
+          <div class="setup-actions">
+            <button type="button" id="setup-user-add">添加这个用户</button>
+            <button type="button" id="setup-step4-back">上一步</button>
+            <button type="button" id="setup-step4-skip">跳过并完成</button>
+            <button type="submit" class="primary" id="setup-step4-done">完成并进入概览</button>
+          </div>
+        </form>`;
+      }
+      const stepsEl = $('#setup-steps');
+      if (stepsEl) stepsEl.innerHTML = st.data ? setupStepBar(step) : '';
+      body.innerHTML = html;
+      bindSetupStep(step);
+    }
+
+    function setupGoStep(step) {
+      if (!S.setup) return;
+      S.setup.step = step;
+      S.setup.error = '';
+      renderSetup();
+      const view = $('#setup-view');
+      if (view && view.scrollIntoView) view.scrollIntoView({ block: 'start' });
+    }
+
+    function setupFail(msg) {
+      S.setup.error = msg || '操作失败';
+      const err = $('#setup-error');
+      if (err) err.textContent = S.setup.error;
+    }
+
+    function bindSetupStep(step) {
+      const st = S.setup;
+      const d = st.data || {};
+      const busy = (on) => { st.busy = on; document.querySelectorAll('#setup-body button').forEach((b) => { b.disabled = on; }); };
+      if (step === 1) {
+        const enabledBox = $('#setup-entry-enabled');
+        const pathInput = $('#setup-entry-path');
+        const urlEl = $('#setup-entry-url');
+        const syncUrl = () => {
+          if (!urlEl) return;
+          const host = d.host || location.hostname;
+          const port = d.panel_port || Number(location.port) || 80;
+          urlEl.textContent = (enabledBox && enabledBox.checked && pathInput && pathInput.value.trim())
+            ? `http://${host}:${port}/${pathInput.value.trim().toLowerCase()}` : '（安全入口未启用）';
+        };
+        if (enabledBox) enabledBox.addEventListener('change', syncUrl);
+        if (pathInput) pathInput.addEventListener('input', syncUrl);
+        const gen = $('#setup-entry-gen');
+        if (gen) gen.addEventListener('click', () => { if (pathInput) pathInput.value = setupRandomEntry(); syncUrl(); });
+        const form = $('#setup-step1-form');
+        if (form) form.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          st.error = '';
+          const needPw = !!d.initial_password;
+          const pw = ($('#setup-new-password') || {}).value || '';
+          const pw2 = ($('#setup-new-password2') || {}).value || '';
+          if (needPw) {
+            if (!pw) return setupFail('请输入新密码');
+            if (pw.length < 4 || pw.length > 64 || /[\s"'\\]/.test(pw)) return setupFail('新密码长度 4-64，且不能含空白、引号或反斜杠');
+            if (pw !== pw2) return setupFail('两次输入的新密码不一致');
+          }
+          const enabled = !!(enabledBox && enabledBox.checked);
+          let path = pathInput ? pathInput.value.trim().toLowerCase() : '';
+          if (enabled && !validEntryPathInput(path)) return setupFail('安全入口需为 6-32 位小写字母或数字（可点“随机生成”）');
+          busy(true);
+          try {
+            if (needPw) {
+              await api('/api/setup/password', { method: 'POST', body: JSON.stringify({ new_password: pw }) });
+              d.initial_password = false;
+            }
+            const res = await api('/api/security/entry', { method: 'PUT', body: JSON.stringify({ enabled, path }) });
+            d.entry_enabled = res.enabled; d.entry_path = res.path; d.entry_url = res.url || '';
+            setupGoStep(2);
+          } catch (e) { setupFail(e.message); } finally { busy(false); }
+        });
+      } else if (step === 2) {
+        const back = $('#setup-step2-back'); if (back) back.addEventListener('click', () => setupGoStep(1));
+        const form = $('#setup-step2-form');
+        if (form) form.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          st.error = '';
+          const services = {};
+          document.querySelectorAll('[data-setup-svc]').forEach((el) => { services[el.dataset.setupSvc] = el.checked; });
+          if (!Object.values(services).some(Boolean)) return setupFail('至少启用一个服务');
+          busy(true);
+          try {
+            const res = await api('/api/setup/services', { method: 'POST', body: JSON.stringify({ services }) });
+            d.enabled_services = res.enabled_services || services;
+            setupGoStep(3);
+          } catch (e) { setupFail(e.message); } finally { busy(false); }
+        });
+      } else if (step === 3) {
+        const cycle = $('#setup-rule-cycle');
+        const daysField = $('#setup-rule-days-field');
+        const syncDays = () => { if (daysField && cycle) daysField.hidden = cycle.value !== 'custom'; };
+        if (cycle) cycle.addEventListener('change', syncDays);
+        syncDays();
+        const collectRule = () => {
+          const name = (($('#setup-rule-name') || {}).value || '').trim();
+          if (!name) throw new Error('请填写规则名称');
+          const quotaGiB = Number((($('#setup-rule-quota') || {}).value) || 0);
+          if (!(quotaGiB >= 0)) throw new Error('流量配额格式错误');
+          const price = Number((($('#setup-rule-price') || {}).value) || 0);
+          const payload = {
+            name,
+            cycle_mode: cycle ? cycle.value : 'month',
+            cycle_days: cycle && cycle.value === 'custom' ? Number((($('#setup-rule-days') || {}).value) || 0) : 0,
+            quota_bytes: Math.round(quotaGiB * 1073741824),
+            upload_kbps: rateToKbps((($('#setup-rule-up') || {}).value) || 0, (($('#setup-rule-up-unit') || {}).value) || 'Mbps'),
+            download_kbps: rateToKbps((($('#setup-rule-down') || {}).value) || 0, (($('#setup-rule-down-unit') || {}).value) || 'Mbps'),
+            price_per_gb_cents: Math.round(price * 100)
+          };
+          return payload;
+        };
+        const addBtn = $('#setup-rule-add');
+        if (addBtn) addBtn.addEventListener('click', async () => {
+          st.error = '';
+          let payload;
+          try { payload = collectRule(); } catch (e) { return setupFail(e.message); }
+          busy(true);
+          try {
+            const res = await api('/api/billing/rules', { method: 'POST', body: JSON.stringify(payload) });
+            const rule = (res && res.rule) || { id: '', name: payload.name };
+            st.rules.push(rule);
+            st.addedRule = rule.name || payload.name;
+            setupGoStep(3);
+          } catch (e) { setupFail(e.message); } finally { busy(false); }
+        });
+        const back = $('#setup-step3-back'); if (back) back.addEventListener('click', () => setupGoStep(2));
+        const skip = $('#setup-step3-skip'); if (skip) skip.addEventListener('click', () => setupGoStep(4));
+        const form = $('#setup-step3-form');
+        if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); setupGoStep(4); });
+      } else if (step === 4) {
+        const es = d.enabled_services || { openvpn: true, l2tp: true, wireguard: true };
+        const enabledKeys = ['openvpn', 'l2tp', 'wireguard'].filter((k) => es[k]);
+        const back = $('#setup-step4-back'); if (back) back.addEventListener('click', () => setupGoStep(3));
+        const collectUser = () => {
+          const username = (($('#setup-user-name') || {}).value || '').trim();
+          const password = (($('#setup-user-pass') || {}).value || '').trim();
+          if (!username) throw new Error('请填写用户名');
+          if (!password) throw new Error('请填写密码');
+          const pskEl = $('#setup-user-l2tp-psk');
+          const payload = {
+            username, password,
+            allowed_services: enabledKeys,
+            max_sessions: 1,
+            note: (($('#setup-user-note') || {}).value || '').trim(),
+            billing_rule_id: (($('#setup-user-rule') || {}).value || '')
+          };
+          if (es.l2tp) payload.l2tp_psk = pskEl ? pskEl.value.trim() : '';
+          return payload;
+        };
+        const addBtn = $('#setup-user-add');
+        if (addBtn) addBtn.addEventListener('click', async () => {
+          st.error = '';
+          let payload;
+          try { payload = collectUser(); } catch (e) { return setupFail(e.message); }
+          busy(true);
+          try {
+            await api('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+            st.addedUser = payload.username;
+            st.userPass = '';
+            setupGoStep(4);
+          } catch (e) { setupFail(e.message); } finally { busy(false); }
+        });
+        const finish = async () => {
+          busy(true);
+          try {
+            await api('/api/setup/complete', { method: 'POST', body: JSON.stringify({}) });
+            S.setup = null;
+            hideSetup();
+            showApp();
+            goPage('overview');
+            await loadData();
+            showToast('初始设置完成，已进入项目概览', 'success');
+          } catch (e) { setupFail(e.message); busy(false); }
+        };
+        const skip = $('#setup-step4-skip'); if (skip) skip.addEventListener('click', finish);
+        const form = $('#setup-step4-form');
+        if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); finish(); });
+      }
+    }

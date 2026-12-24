@@ -30,6 +30,20 @@ jobs:
       - name: Install test dependencies
         run: sudo apt-get update && sudo apt-get install -y wireguard-tools
 
+      - name: Lint (gofmt, go vet, JS syntax)
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt required for:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+          node --version
+          for f in web/assets/js/*.js; do node --check "$f"; done
+          node dev/ui-unit-tests.mjs
+
       - name: Compute version and release notes
         id: meta
         run: python3 scripts/ci-release.py --output-dir dist/release --write-version

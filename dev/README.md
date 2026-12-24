@@ -2,7 +2,8 @@
 
 只用于开发/UI 验证，**不是生产配置**，其中的密码、密钥、PSK 全是假值。
 
-- `state.json`：预览面板的状态文件，管理员 `admin` / 密码 `smoke-pass-123`，含一个启用用户 `alice` 和一个停用用户 `bob`
+- `state.example.json`：预览面板的状态样例（管理员 `admin` / 密码 `smoke-pass-123`，含一个启用用户 `alice` 和一个停用用户 `bob`；全部是假凭据）
+- `state.json`：本地运行时副本（已 gitignore）。`run-preview.sh` 发现缺失时会自动从 `state.example.json` 复制一份，首次加载会把明文密码迁移成哈希并改写这个本地副本
 - `openvpn-status.txt`：OpenVPN status-version 1 样例，用于验证会话解析
 - `run-preview.sh`：以当前用户启动预览实例，默认 `http://127.0.0.1:18080/`
 

@@ -4,10 +4,12 @@
       const clientId = btn.dataset.closeClientId || '';
       const username = btn.dataset.closeUser || '';
       const isOpenVPN = protocol === 'openvpn';
+      const isWireGuard = protocol === 'wireguard';
+      const wgKey = btn.dataset.closeWgKey || '';
       const ok = await confirmDialog(
-        isOpenVPN ? '断开 OpenVPN 会话？' : `断开 L2TP 会话 ${iface}？`,
+        isOpenVPN ? '断开 OpenVPN 会话？' : isWireGuard ? '断开 WireGuard 会话？' : `断开 L2TP 会话 ${iface}？`,
         username
-          ? (isOpenVPN ? `用户 ${username} 的该 OpenVPN 会话会被立即终止，客户端需要重新连接。` : `用户 ${username} 的该会话会被立即终止，路由器需要重新拨号。`)
+          ? (isOpenVPN ? `用户 ${username} 的该 OpenVPN 会话会被立即终止，客户端需要重新连接。` : isWireGuard ? `用户 ${username} 的 WireGuard 对端会立即被移除（断开），15 秒后自动恢复，客户端会自动重连。` : `用户 ${username} 的该会话会被立即终止，路由器需要重新拨号。`)
           : '该会话会被立即终止。',
         '断开会话'
       );
@@ -16,15 +18,110 @@
       try {
         const body = isOpenVPN
           ? { protocol: 'openvpn', client_id: clientId, username }
-          : { protocol: 'l2tp', interface: iface };
+          : isWireGuard
+            ? { protocol: 'wireguard', wg_public_key: wgKey, username }
+            : { protocol: 'l2tp', interface: iface };
         await api('/api/sessions/close', { method: 'POST', body: JSON.stringify(body) });
-        showToast(isOpenVPN ? 'OpenVPN 会话已断开' : 'L2TP 会话已断开', 'success');
+        showToast(isOpenVPN ? 'OpenVPN 会话已断开' : isWireGuard ? 'WireGuard 会话已断开' : 'L2TP 会话已断开', 'success');
         await loadData();
         setTimeout(() => { if (S.user) loadData(); }, 6000);
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
         btn.disabled = false;
+      }
+    }
+
+    // Multi-choice dialog: resolves to the picked option's value, or null when
+    // cancelled (Esc included). Each button closes the dialog itself — <dialog>
+    // stays modal until close() is called.
+    function chooseDialog(title, options) {
+      return new Promise((resolve) => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'dialog';
+        const form = document.createElement('form');
+        form.method = 'dialog';
+        const h2 = document.createElement('h2');
+        h2.textContent = title;
+        form.appendChild(h2);
+        const actions = document.createElement('div');
+        actions.className = 'dialog-actions';
+        options.forEach((opt) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = opt.label;
+          btn.addEventListener('click', () => { dialog.close(); resolve(opt.value); });
+          actions.appendChild(btn);
+        });
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = '取消';
+        cancel.addEventListener('click', () => { dialog.close(); resolve(null); });
+        actions.appendChild(cancel);
+        form.appendChild(actions);
+        dialog.appendChild(form);
+        dialog.addEventListener('close', () => { dialog.remove(); resolve(null); });
+        document.body.appendChild(dialog);
+        dialog.showModal();
+      });
+    }
+
+    // Fallback when the clipboard is unavailable (non-secure http origin or
+    // blocked): show the text in a pre-selected textarea for manual copy.
+    function showTextDialog(title, text) {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'dialog';
+      dialog.style.width = 'min(720px, calc(100vw - 32px))';
+      const form = document.createElement('form');
+      form.method = 'dialog';
+      const h2 = document.createElement('h2');
+      h2.textContent = title;
+      form.appendChild(h2);
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.readOnly = true;
+      area.rows = 14;
+      area.style.width = '100%';
+      area.style.fontFamily = 'var(--font-mono, monospace)';
+      area.style.fontSize = '12px';
+      form.appendChild(area);
+      const actions = document.createElement('div');
+      actions.className = 'dialog-actions';
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '关闭';
+      close.addEventListener('click', () => dialog.close());
+      actions.appendChild(close);
+      form.appendChild(actions);
+      dialog.appendChild(form);
+      dialog.addEventListener('close', () => dialog.remove());
+      document.body.appendChild(dialog);
+      dialog.showModal();
+      area.focus();
+      area.select();
+    }
+
+    async function copyUserAuthInfo(username) {
+      if (!username) return;
+      try {
+        const data = await api('/api/users/' + encodeURIComponent(username) + '/authinfo');
+        const items = (data && data.items) || [];
+        if (!items.length) { showToast('该用户没有开通可复制的协议', 'error'); return; }
+        let item = items[0];
+        if (items.length > 1) {
+          const choice = await chooseDialog('复制哪个协议的认证信息？', items.map((i) => ({ value: i.protocol, label: i.label })));
+          if (!choice) return;
+          item = items.find((i) => i.protocol === choice) || items[0];
+        }
+        const ok = await copyText(item.text);
+        if (ok) {
+          showToast(item.label + ' 认证信息已复制', 'success');
+        } else {
+          showToast('自动复制失败，已弹出手动复制窗口', 'error');
+          showTextDialog(item.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', item.text);
+        }
+      } catch (err) {
+        showToast(err.message, 'error');
       }
     }
 
@@ -100,7 +197,9 @@
 
     function openPasswordDialog() {
       $('#account-menu').hidden = true;
-      $('#password-form').reset();
+      const form = $('#password-form');
+      form.reset();
+      delete form.dataset.dirty;
       $('#password-error').textContent = '';
       $('#password-dialog').showModal();
       setTimeout(() => $('#old-password').focus(), 20);
@@ -116,6 +215,7 @@
       if (newPassword !== confirmed) { err.textContent = '两次新密码不一致'; return; }
       try {
         await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }) });
+        delete $('#password-form').dataset.dirty;
         $('#password-dialog').close();
         showToast('管理员密码已更新', 'success');
       } catch (e) {
@@ -201,6 +301,7 @@
           const data = await authRequest('/api/auth/login', { username: $('#login-username').value.trim(), password: $('#login-password').value });
           S.user = data.user; S.csrf = data.csrf;
           form.reset();
+          if (data.setup_completed === false) { showSetup(); return; }
           showApp();
           await loadData();
         } catch (e) {
@@ -216,15 +317,9 @@
         $('#account-btn').setAttribute('aria-expanded', String(!menu.hidden));
       });
       document.addEventListener('keydown', (ev) => {
-        const drawer = $('#drawer');
-        const drawerOpen = drawer && drawer.classList.contains('open');
-        if (ev.key === 'Escape' && drawerOpen && !document.querySelector('dialog[open]')) {
-          ev.preventDefault();
-          requestCloseDrawer();
-          return;
-        }
         if (ev.key !== 'Tab') return;
-        const container = document.querySelector('dialog[open]') || (drawerOpen ? drawer : null);
+        const openDialogs = [...document.querySelectorAll('dialog[open]')];
+        const container = openDialogs.pop();
         if (!container) return;
         const focusables = Array.from(container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
         if (!focusables.length) return;
@@ -232,42 +327,21 @@
         if (ev.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) { ev.preventDefault(); last.focus(); }
         else if (!ev.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) { ev.preventDefault(); first.focus(); }
       });
-      document.addEventListener('input', (ev) => {
+      // 只有可见表单里的编辑才算「未保存修改」；隐藏视图/已关闭弹窗不要打标。
+      const markFormDirty = (ev) => {
         const form = ev.target && ev.target.closest ? ev.target.closest('form') : null;
-        if (form && form.id !== 'login-form') form.dataset.dirty = '1';
-        const svc = ev.target && ev.target.closest ? ev.target.closest('[data-service-settings]') : null;
-        if (svc) {
-          svc.dataset.dirty = '1';
-          const bar = $('#service-dirty-hint'); const discard = $('#discard-service-settings'); const save = $('#save-service-settings');
-          if (bar) bar.hidden = false; if (discard) discard.hidden = false; if (save) save.disabled = false;
-        }
-      });
-      document.addEventListener('toggle', (ev) => {
-        const details = ev.target;
-        if (!details || !details.classList || !details.classList.contains('service-config-details')) return;
-        const name = details.dataset.serviceConfig;
-        if (!name) return;
-        if (details.open) S.serviceConfigOpen.add(name); else S.serviceConfigOpen.delete(name);
-      }, true);
-      document.addEventListener('change', (ev) => {
-        const form = ev.target && ev.target.closest ? ev.target.closest('form') : null;
-        if (form && form.id !== 'login-form') form.dataset.dirty = '1';
-        const svc = ev.target && ev.target.closest ? ev.target.closest('[data-service-settings]') : null;
-        if (svc) {
-          svc.dataset.dirty = '1';
-          const bar = $('#service-dirty-hint'); const discard = $('#discard-service-settings'); const save = $('#save-service-settings');
-          if (bar) bar.hidden = false; if (discard) discard.hidden = false; if (save) save.disabled = false;
-        }
-      });
+        if (!form || form.id === 'login-form') return;
+        if (!form.getClientRects().length || form.closest('dialog:not([open])')) return;
+        form.dataset.dirty = '1';
+      };
+      document.addEventListener('input', markFormDirty);
+      document.addEventListener('change', markFormDirty);
       document.addEventListener('click', (ev) => {
         if (ev.target.closest('#command-btn')) { openCommand(); return; }
         if (ev.target.closest('#command-close')) { const d = $('#command-dialog'); if (d) d.close(); return; }
         const cmdItem = ev.target.closest('[data-command-index]');
         if (cmdItem) { runCommandIndex(Number(cmdItem.dataset.commandIndex)); return; }
         if (ev.target.closest('#bulk-action')) return;
-        if (ev.target.closest('#discard-service-settings')) {
-          S.status = S.status; render(); showToast('已放弃未保存的服务设置', 'success'); return;
-        }
         if (!ev.target.closest('.account')) {
           $('#account-menu').hidden = true;
           $('#account-btn').setAttribute('aria-expanded', 'false');
@@ -290,9 +364,19 @@
         if (S.confirmResolve) { S.confirmResolve(false); S.confirmResolve = null; }
       });
       $('#password-dialog').addEventListener('cancel', () => { $('#password-error').textContent = ''; });
+      $('#password-dialog').addEventListener('close', () => {
+        $('#password-error').textContent = '';
+        const pf = $('#password-form');
+        if (pf) delete pf.dataset.dirty;
+      });
 
       $('#drawer-close').addEventListener('click', requestCloseDrawer);
-      $('#drawer-backdrop').addEventListener('click', requestCloseDrawer);
+      const drawerDialog = $('#drawer');
+      if (drawerDialog) {
+        // ESC 关闭走原生 dialog 的 cancel 事件：有未保存修改时先确认再关。
+        drawerDialog.addEventListener('cancel', (ev) => { ev.preventDefault(); requestCloseDrawer(); });
+        drawerDialog.addEventListener('click', (ev) => { if (ev.target === drawerDialog) requestCloseDrawer(); });
+      }
 
       const mobileMoreDialog = $('#mobile-more-dialog');
       if (mobileMoreDialog) {
@@ -332,6 +416,8 @@
           render();
           return;
         }
+        const copyAuthBtn = ev.target.closest('[data-copy-auth]');
+        if (copyAuthBtn) { copyUserAuthInfo(copyAuthBtn.dataset.copyAuth); return; }
         const billingUser = ev.target.closest('[data-open-billing]');
         if (billingUser) {
           openDrawer('edit', billingUser.dataset.openBilling, 'billing');
@@ -363,7 +449,8 @@
           }
           return;
         }
-        if (ev.target.closest('#save-service-settings')) { saveAllServiceSettings(ev.target.closest('#save-service-settings')); return; }
+        const svcAdvBtn = ev.target.closest('[data-service-advanced]');
+        if (svcAdvBtn) { openServiceAdvanced(svcAdvBtn.dataset.serviceAdvanced); return; }
         const closeSessionBtn = ev.target.closest('[data-close-protocol]');
         if (closeSessionBtn) { closeSession(closeSessionBtn); return; }
         const copyBtn = ev.target.closest('[data-copy]');
@@ -457,16 +544,18 @@
       document.addEventListener('mousemove', updateChartTip);
       document.documentElement.addEventListener('mouseleave', hideChartTips);
       window.addEventListener('scroll', hideChartTips, { passive: true });
-      window.addEventListener('hashchange', () => {
-        if (!S.user) return;
+      const onRouteChange = () => {
+        if (!S.user || document.body.classList.contains('setup-active')) return;
         const page = location.hash.replace(/^#\/?/, '') || 'overview';
-        if (pageMeta[page]) { S.page = page; render(); if (page === 'overview') refreshSystem(); }
-      });
-      window.addEventListener('popstate', () => {
-        if (!S.user) return;
-        const page = location.hash.replace(/^#\/?/, '') || 'overview';
-        if (pageMeta[page]) { S.page = page; render(); if (page === 'overview') refreshSystem(); }
-      });
+        if (!pageMeta[page]) return;
+        S.page = page;
+        render();
+        if (page === 'overview') refreshSystem();
+        // 自动刷新只拉实时数据，切到用户/计费/日志页时补一次全量刷新。
+        if (page === 'users' || page === 'billing' || page === 'logs') loadData(true);
+      };
+      window.addEventListener('hashchange', onRouteChange);
+      window.addEventListener('popstate', onRouteChange);
       window.addEventListener('resize', () => {
         if (S.user && S.page === 'overview') drawDashboardCharts();
         const historyDialog = $('#history-dialog');

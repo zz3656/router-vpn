@@ -130,6 +130,8 @@ type sessionChange struct {
 	Category string
 	Message  string
 	Details  string
+	Key      string
+	Offline  bool
 }
 
 func protocolEventName(protocol string) string {
@@ -212,7 +214,7 @@ func diffSessions(prev, cur map[string]VPNSession) []sessionChange {
 		if s, ok := cur[k]; ok {
 			out = append(out, sessionChange{Level: "info", Category: "client", Message: sessionEventMessage("上线", s), Details: sessionEventDetails(s)})
 		} else {
-			out = append(out, sessionChange{Level: "info", Category: "client", Message: sessionEventMessage("下线", prev[k]), Details: sessionEventDetails(prev[k])})
+			out = append(out, sessionChange{Level: "info", Category: "client", Message: sessionEventMessage("下线", prev[k]), Details: sessionEventDetails(prev[k]), Key: k, Offline: true})
 		}
 	}
 	return out
@@ -350,11 +352,18 @@ func (a *App) runSessionWatcher() {
 	var known map[string]VPNSession
 	lastKill := make(map[string]time.Time)
 	killed := make(map[string]time.Time)
+	lastProbe := time.Time{}
+	probeWarned := make(map[string]bool)
 	for range ticker.C {
 		sessions := a.collectSessions()
 		now := time.Now()
 		a.settleUsage(sessions, now)
 		a.syncBandwidth(sessions)
+		if now.Sub(lastProbe) >= sessionProbeInterval {
+			lastProbe = now
+			snapshot := sessions
+			go a.probeSessions(snapshot)
+		}
 		cur := make(map[string]VPNSession, len(sessions))
 		for _, s := range sessions {
 			if s.Online {
@@ -385,7 +394,29 @@ func (a *App) runSessionWatcher() {
 			if category == "" {
 				category = "client"
 			}
-			a.appendEventC(ev.Level, category, ev.Message, ev.Details)
+			details := ev.Details
+			if ev.Offline {
+				if sum := probeHistorySummary(ev.Key); sum != "" {
+					details += " " + sum
+				}
+			}
+			a.appendEventC(ev.Level, category, ev.Message, details)
+		}
+		live := make(map[string]bool, len(cur))
+		for k := range cur {
+			live[k] = true
+		}
+		pruneSessionProbeHistory(live)
+		for _, s := range cur {
+			k := sessionKey(s)
+			if trailingProbeFailures(k, now) >= 3 {
+				if !probeWarned[k] {
+					probeWarned[k] = true
+					a.appendEventC("warn", "client", "客户端隧道探测连续 3 次无响应："+sessionEventMessage("探测异常", s), sessionEventDetails(s))
+				}
+			} else if probeWarned[k] {
+				delete(probeWarned, k)
+			}
 		}
 		limits := a.sessionLimitsByUser()
 		for _, excess := range pickSessionsOverLimit(sessions, limits) {
