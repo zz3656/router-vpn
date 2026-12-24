@@ -4,4 +4,4 @@ package main
 // Bump it with every release: patch for small fixes, minor for features,
 // major for breaking changes. It can also be overridden at build time with
 // -ldflags "-X main.version=x.y.z".
-var version = "1.11.0"
+var version = "1.11.1"
