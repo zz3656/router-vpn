@@ -39,11 +39,51 @@ func initPanelPortFromEnv() (int, error) {
 	return port, nil
 }
 
+// initCredentialsFromEnv resolves the administrator username/password and
+// entry path for a fresh installation from environment variables. Empty
+// values fall back to defaults: user "admin", random 12-char password and a
+// random 8-char entry path. customPass is true when the password was supplied
+// by the installer (so the first-run wizard does not force another change).
+func initCredentialsFromEnv() (adminUser, adminPass, entry string, customPass bool, err error) {
+	adminUser = strings.TrimSpace(os.Getenv("ROUTER_VPN_ADMIN_USER"))
+	if adminUser == "" {
+		adminUser = "admin"
+	} else if !usernameRE.MatchString(adminUser) {
+		return "", "", "", false, fmt.Errorf("ROUTER_VPN_ADMIN_USER 需为 2-32 位字母、数字、下划线、点或短横线")
+	}
+	adminPass = os.Getenv("ROUTER_VPN_ADMIN_PASSWORD")
+	if strings.TrimSpace(adminPass) == "" {
+		adminPass, err = randomToken(12)
+		if err != nil {
+			return "", "", "", false, err
+		}
+	} else {
+		if !validPassword(adminPass) {
+			return "", "", "", false, fmt.Errorf("ROUTER_VPN_ADMIN_PASSWORD 长度需为 4-64，且不能含空白、引号或反斜杠")
+		}
+		customPass = true
+	}
+	entry = strings.ToLower(strings.TrimSpace(os.Getenv("ROUTER_VPN_ENTRY_PATH")))
+	if entry == "" {
+		entry, err = generateEntryPath()
+		if err != nil {
+			return "", "", "", false, err
+		}
+	} else if !validEntryPath(entry) {
+		return "", "", "", false, fmt.Errorf("ROUTER_VPN_ENTRY_PATH 需为 6-32 位小写字母或数字，且不能是 api/assets 等保留路径")
+	}
+	return adminUser, adminPass, entry, customPass, nil
+}
+
 func initInstall() error {
 	if _, err := os.Stat(statePath); err == nil {
 		return fmt.Errorf("state already exists at %s", statePath)
 	}
 	panelPort, err := initPanelPortFromEnv()
+	if err != nil {
+		return err
+	}
+	adminUser, adminPass, entry, customPass, err := initCredentialsFromEnv()
 	if err != nil {
 		return err
 	}
@@ -75,17 +115,9 @@ func initInstall() error {
 	if err != nil {
 		return err
 	}
-	adminPass, err := randomToken(12)
-	if err != nil {
-		return err
-	}
-	entry, err := generateEntryPath()
-	if err != nil {
-		return err
-	}
 	st := State{
 		Schema:             11,
-		AdminUser:          "admin",
+		AdminUser:          adminUser,
 		AdminPasswordHash:  hashAdminPassword(adminPass),
 		PublicHost:         publicHost,
 		OpenVPNPort:        defaultOpenVPNPort,
@@ -102,7 +134,7 @@ func initInstall() error {
 		EntryEnabled:       true,
 		EntryPath:          entry,
 		SetupDone:          false,
-		InitialPassword:    true,
+		InitialPassword:    !customPass,
 		EnabledServices:    map[string]bool{"openvpn": true, "l2tp": true, "wireguard": true},
 	}
 	a := &App{State: st}

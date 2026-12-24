@@ -48,15 +48,20 @@ detect_public_host() {
 usage() {
   cat <<'EOF'
 用法: install-vps-remote.sh [--host <公网IP或域名>] --binary <router-vpn二进制路径> [--panel-port <端口>]
+                            [--admin-user <用户名>] [--admin-password <密码>] [--entry <安全入口>]
       install-vps-remote.sh --uninstall [--purge]
 
-  --host        可选，写入 public_host；默认自动识别本机公网 IPv4
-  --binary      必填，已上传的 Linux amd64 router-vpn 二进制
-  --panel-port  可选，首次安装时的面板监听端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
-  --uninstall   卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
-  --purge       与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
+  --host            可选，写入 public_host；默认自动识别本机公网 IPv4
+  --binary          必填，已上传的 Linux amd64 router-vpn 二进制
+  --panel-port      可选，首次安装时的面板监听端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
+  --admin-user      可选，首次安装的管理员用户名；默认 admin（2-32 位字母、数字、下划线、点或短横线）
+  --admin-password  可选，首次安装的管理员密码；默认随机生成（4-64 位，不含空白/引号/反斜杠）
+  --entry           可选，首次安装的安全入口；默认随机 8 位（6-32 位小写字母或数字，不可为 api/assets）
+  --uninstall       卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
+  --purge           与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
 
-已有 /var/lib/router-vpn/state.json 时进入升级模式：保留全部配置/用户/计费数据，
+管理员用户名/密码/安全入口/面板端口仅在全新安装（无 state.json）时生效；
+已有 /var/lib/router-vpn/state.json 时进入升级模式：保留全部配置、用户/计费数据、管理员密码与安全入口，
 只替换二进制并重启面板服务，不重启 OpenVPN/L2TP/WireGuard，不中断在线会话。
 EOF
 }
@@ -143,6 +148,9 @@ uninstall_routervpn() {
 HOST=""
 BINARY=""
 PANEL_PORT=""
+ADMIN_USER=""
+ADMIN_PASSWORD=""
+ENTRY_PATH=""
 UNINSTALL=0
 PURGE=0
 
@@ -151,6 +159,9 @@ while [ "$#" -gt 0 ]; do
     --host) HOST="${2:-}"; shift 2 ;;
     --binary) BINARY="${2:-}"; shift 2 ;;
     --panel-port) PANEL_PORT="${2:-}"; shift 2 ;;
+    --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
+    --admin-password) ADMIN_PASSWORD="${2:-}"; shift 2 ;;
+    --entry) ENTRY_PATH="${2:-}"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -198,6 +209,23 @@ if [ -n "$PANEL_PORT" ]; then
     exit 2
   fi
 fi
+if [ -n "$ADMIN_USER" ] && ! [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{2,32}$ ]]; then
+  echo "--admin-user 需为 2-32 位字母、数字、下划线、点或短横线" >&2
+  exit 2
+fi
+if [ -n "$ADMIN_PASSWORD" ]; then
+  if [ "${#ADMIN_PASSWORD}" -lt 4 ] || [ "${#ADMIN_PASSWORD}" -gt 64 ] || printf '%s' "$ADMIN_PASSWORD" | grep -qE "[[:space:]\"'\\\\]"; then
+    echo "--admin-password 需为 4-64 位，且不能含空白、引号或反斜杠" >&2
+    exit 2
+  fi
+fi
+if [ -n "$ENTRY_PATH" ]; then
+  ENTRY_PATH="$(printf '%s' "$ENTRY_PATH" | tr 'A-Z' 'a-z')"
+  if ! [[ "$ENTRY_PATH" =~ ^[a-z0-9]{6,32}$ ]] || [ "$ENTRY_PATH" = "api" ] || [ "$ENTRY_PATH" = "assets" ]; then
+    echo "--entry 需为 6-32 位小写字母或数字，且不能使用 api/assets 等保留路径" >&2
+    exit 2
+  fi
+fi
 
 if ! command -v apt-get >/dev/null 2>&1; then
   echo "当前脚本仅支持 Ubuntu/Debian（缺少 apt-get）" >&2
@@ -242,12 +270,18 @@ if [ ! -f "$STATE" ]; then
   fi
   echo "==> 首次安装：初始化配置、证书、密钥和管理员账号"
   INIT_ENV=(ROUTER_VPN_PUBLIC_HOST="$HOST" ROUTER_VPN_PANEL_PORT="$PANEL_PORT")
+  if [ -n "$ADMIN_USER" ]; then INIT_ENV+=(ROUTER_VPN_ADMIN_USER="$ADMIN_USER"); fi
+  if [ -n "$ADMIN_PASSWORD" ]; then INIT_ENV+=(ROUTER_VPN_ADMIN_PASSWORD="$ADMIN_PASSWORD"); fi
+  if [ -n "$ENTRY_PATH" ]; then INIT_ENV+=(ROUTER_VPN_ENTRY_PATH="$ENTRY_PATH"); fi
   INIT_OUT="$(env "${INIT_ENV[@]}" /opt/router-vpn/router-vpn init)"
   printf '%s\n' "$INIT_OUT" | tee /root/router-vpn-init.txt
   chmod 0600 /root/router-vpn-init.txt
   echo "初始化凭据已保存到 /root/router-vpn-init.txt（权限 0600）"
 else
   echo "==> 检测到已有安装，进入升级模式（保留 state/用户/计费/配置）"
+  if [ -n "$ADMIN_USER$ADMIN_PASSWORD$ENTRY_PATH" ] || [ -n "$PANEL_PORT" ]; then
+    echo "提示：--panel-port/--admin-user/--admin-password/--entry 仅在全新安装（无 state.json）时生效，本次已忽略"
+  fi
   if [ ! -f /etc/systemd/system/router-vpn.service ] || [ ! -f /etc/systemd/system/router-vpn-nat.service ] || [ ! -f /etc/systemd/system/router-vpn-openvpn.service ]; then
     echo "==> 未找到 RouterVPN 服务单元（可能是卸载后保留数据重装），按现有数据重建配置"
     /opt/router-vpn/router-vpn repair
@@ -329,8 +363,14 @@ else
   echo "  安全入口:     未启用（可在设置页或首次向导里开启）"
 fi
 if [ "$FRESH" -eq 1 ]; then
-  echo "  管理员账号:   admin"
-  echo "  初始密码:     ${PANEL_PASSWORD}  （首次登录后向导会要求修改）"
+  ADMIN_USER_OUT="$(printf '%s\n' "$INIT_OUT" | sed -n 's/^Admin:[[:space:]]*//p' | head -n1 || true)"
+  if [ -z "$ADMIN_USER_OUT" ]; then ADMIN_USER_OUT="admin"; fi
+  echo "  管理员账号:   ${ADMIN_USER_OUT}"
+  if [ -n "$ADMIN_PASSWORD" ]; then
+    echo "  管理员密码:   已使用 --admin-password 自定义（首次登录无需强制修改）"
+  else
+    echo "  初始密码:     ${PANEL_PASSWORD}  （首次登录后向导会要求修改）"
+  fi
   echo "  凭据文件:     /root/router-vpn-init.txt（0600）"
 else
   echo "  升级模式: 已保留原管理员密码、安全入口和全部用户数据"

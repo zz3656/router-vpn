@@ -19,10 +19,12 @@ RouterVPN 安装管理（root@VPS_IP）
   0) 退出
 ```
 
-- `1 安装`：检测到已有 `state.json` 时提示并进入升级模式（保留数据、用户与配置）
+- `1 安装`：全新安装时随后依次询问**面板端口、管理员用户名、管理员密码、安全入口**（直接回车使用默认值：自动端口 / `admin` / 随机密码 / 随机 8 位安全入口）；检测到已有 `state.json` 时提示并进入升级模式（保留数据、用户与配置），不询问
 - `2 更新`：要求已安装，否则提示先选 1
 - `3 卸载`：再进入二级菜单 `1 卸载项目` / `2 卸载项目 + 数据` / `0 返回上一级`
 - `0 退出`
+
+非交互参数（跳过菜单）：`--panel-port <端口> --admin-user <用户名> --admin-password <密码> --entry <安全入口>`，`install-vps.sh`、`install-vps-online.sh` 与 `install-vps-remote.sh` 都支持；校验规则：用户名 `2-32` 位字母/数字/`_.-`，密码 `4-64` 位且不含空白/引号/反斜杠，安全入口 `6-32` 位小写字母/数字且不可为 `api`/`assets`。这些值与面板端口仅在全新安装（无 `state.json`）时生效；自定义密码后首次登录向导不再强制改密。
 
 带参数执行时跳过菜单（脚本化用法）：
 
@@ -77,7 +79,8 @@ SSH_OPTS="-b 172.16.0.2 -o StrictHostKeyChecking=accept-new" \
 也可以在 VPS 上直接运行上传后的 `install-vps-remote.sh`：
 
 ```sh
-bash install-vps-remote.sh --binary /tmp/router-vpn [--host VPS_IP] [--panel-port 28473]
+bash install-vps-remote.sh --binary /tmp/router-vpn [--host VPS_IP] [--panel-port 28473] \
+  [--admin-user boss] [--admin-password 'MyPass123'] [--entry myentry8]
 ```
 
 不传 `--host` 时自动识别本机公网 IPv4；首次安装不传 `--panel-port` 时，8080 可用则用 8080，否则随机选择 5 位非常用端口。
@@ -116,7 +119,7 @@ curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/inst
 curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
 ```
 
-无参数运行时会显示交互菜单（`curl | sudo bash` 通过 `/dev/tty` 读取输入，同样可交互）：`1 安装` / `2 更新` / `3 卸载`（二级菜单：`1 卸载项目` 保留数据与证书、`2 卸载项目 + 数据`、`0 返回上一级`）/ `0 退出`。带参数（如 `--uninstall`、`--host ...`）或非交互环境（无终端）时跳过菜单，直接执行对应动作。
+无参数运行时会显示交互菜单（`curl | sudo bash` 通过 `/dev/tty` 读取输入，同样可交互）：`1 安装` / `2 更新` / `3 卸载`（二级菜单：`1 卸载项目` 保留数据与证书、`2 卸载项目 + 数据`、`0 返回上一级`）/ `0 退出`。全新安装选 `1` 后会依次询问面板端口、管理员用户名、管理员密码、安全入口，直接回车使用默认值（自动端口 / `admin` / 随机密码 / 随机 8 位入口）；自定义密码后首次登录无需强制改密。带参数（如 `--uninstall`、`--host ...`、`--panel-port ...`、`--admin-user ...`、`--admin-password ...`、`--entry ...`）或非交互环境（无终端）时跳过菜单与询问，直接执行对应动作。
 
 脚本会自动识别 VPS 公网 IP 与可用面板端口，无需传 `--host`、`--panel-port`；如需覆盖可追加 `--host vpn.example.com --panel-port 28473`。
 
