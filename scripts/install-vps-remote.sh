@@ -289,21 +289,33 @@ else
 fi
 
 systemctl daemon-reload
-SERVICES=(
-  router-vpn-nat.service
-  router-vpn.service
-  router-vpn-openvpn.service
-  wg-quick@wg0.service
-  strongswan-starter.service
-  xl2tpd.service
-)
+
+# 按 state 中的 enabled_services 决定启用/启动哪些协议服务（旧版无该映射时视为全部启用）。
+# 全新安装时 enabled_services 全为 false，只启动面板与 NAT；协议由首次登录向导选择后启用。
+HAS_ENABLED_MAP=0
+if grep -q '"enabled_services"[[:space:]]*:[[:space:]]*{' "$STATE" 2>/dev/null; then
+  HAS_ENABLED_MAP=1
+fi
+svc_enabled_in_state() {
+  if [ "$HAS_ENABLED_MAP" -eq 0 ]; then return 0; fi
+  grep -q "\"$1\"[[:space:]]*:[[:space:]]*true" "$STATE" 2>/dev/null
+}
+START_UNITS=(router-vpn-nat.service router-vpn.service)
+if svc_enabled_in_state openvpn; then START_UNITS+=(router-vpn-openvpn.service); fi
+if svc_enabled_in_state l2tp; then START_UNITS+=(strongswan-starter.service xl2tpd.service); fi
+if svc_enabled_in_state wireguard; then START_UNITS+=(wg-quick@wg0.service); fi
+
 if [ "$FRESH" -eq 1 ]; then
-  systemctl enable --now "${SERVICES[@]}"
+  systemctl enable --now "${START_UNITS[@]}"
 else
-  systemctl enable "${SERVICES[@]}" >/dev/null 2>&1 || true
+  systemctl enable "${START_UNITS[@]}" >/dev/null 2>&1 || true
   # 升级模式只重启面板；VPN 守护进程若未运行则启动，已运行的保持在线
   systemctl restart router-vpn.service
-  systemctl start router-vpn-nat.service router-vpn-openvpn.service wg-quick@wg0.service strongswan-starter.service xl2tpd.service
+  for u in "${START_UNITS[@]}"; do
+    if [ "$u" != "router-vpn.service" ]; then
+      systemctl start "$u" >/dev/null 2>&1 || true
+    fi
+  done
 fi
 
 if [ -z "$PANEL_PORT" ]; then
@@ -329,13 +341,16 @@ fi
 
 echo "==> 服务状态"
 FAILED=0
-for svc in "${SERVICES[@]}"; do
+for svc in "${START_UNITS[@]}"; do
   state="$(systemctl is-active "$svc" 2>/dev/null || true)"
   printf '  %-38s %s\n' "$svc" "$state"
   if [ "$state" != "active" ]; then
     FAILED=1
   fi
 done
+if [ "$FRESH" -eq 1 ]; then
+  echo "  OpenVPN / L2TP / WireGuard 尚未启用：首次登录后在设置向导中选择启用，届时自动生成密钥与证书"
+fi
 if [ "$FAILED" -ne 0 ]; then
   echo "存在未处于 active 的服务，请检查 systemctl status / journalctl" >&2
   exit 1

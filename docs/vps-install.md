@@ -56,13 +56,14 @@ SSH_OPTS="-b 172.16.0.2 -o StrictHostKeyChecking=accept-new" \
 3. 在 VPS 上：
    - 安装缺失依赖：openvpn、strongswan、xl2tpd、ppp、wireguard-tools、iptables、openssl、ca-certificates
    - 安装二进制到 `/opt/router-vpn/router-vpn`（已有旧版会自动备份）
-   - 无 `state.json`：执行 `router-vpn init` 生成证书/密钥/管理员密码/服务单元
+   - 无 `state.json`：执行 `router-vpn init`，**只初始化面板**（管理员用户名/密码、面板端口、安全入口、公网地址）与 systemd 单元、NAT 脚本；不生成 VPN 证书/密钥/PSK，也不启动 OpenVPN/L2TP/WireGuard 服务
    - 有 `state.json`：自动进入升级模式，保留用户/计费配置
-   - 启用并检查 `router-vpn-nat`、`router-vpn`、`router-vpn-openvpn`、`wg-quick@wg0`、`strongswan-starter`、`xl2tpd`
+   - 首次安装只启用并检查 `router-vpn-nat`、`router-vpn`；VPN 协议服务在首次登录向导第 2 步按所选项启用（此时才生成 OpenVPN 证书、WireGuard 密钥、L2TP PSK 并写配置）
+   - 升级模式启用并检查全部服务
    - 等待面板端口可连接并输出服务状态
 4. 清理 VPS 上的 `/tmp/router-vpn-install/`
 
-首次安装时，初始化输出及管理员初始密码同时保存在 VPS 的 `/root/router-vpn-init.txt`（权限 `0600`）。安装脚本结束时会打印**安全访问地址**（`http://<HOST>:<PORT>/<安全入口>`）、管理员账号、初始密码，并用 `curl` 自检安全入口（带入口 302 / 不带入口 404）；不带入口直接访问根地址返回 404 属正常。首次登录面板会进入 4 步设置向导（改密码与安全入口 → 启用服务 → 计费规则 → 测试用户），完成后进入概览。
+首次安装时，初始化输出（面板地址/入口/管理员账号/初始密码）同时保存在 VPS 的 `/root/router-vpn-init.txt`（权限 `0600`）；VPN 密钥/证书/PSK 不在安装阶段生成，之后可在「服务」页查看。安装脚本结束时会打印**安全访问地址**（`http://<HOST>:<PORT>/<安全入口>`）、管理员账号、初始密码，并用 `curl` 自检安全入口（带入口 302 / 不带入口 404）；不带入口直接访问根地址返回 404 属正常。首次登录面板会进入 4 步设置向导（改密码与安全入口 → 启用服务 → 计费规则 → 测试用户），完成后进入概览。
 
 ## 首次安装后的收尾
 

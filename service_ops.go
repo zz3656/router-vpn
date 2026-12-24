@@ -5,8 +5,70 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
+
+// serviceProvisioned reports whether a protocol's server secrets/configs have
+// already been generated. Installation only prepares the panel; each protocol
+// is provisioned lazily when the admin enables it (wizard step 2 or 服务页).
+func serviceProvisioned(st State, name string) bool {
+	switch name {
+	case "openvpn":
+		if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); err != nil {
+			return false
+		}
+		_, err := os.Stat(filepath.Join(openVPNDir, "server.crt"))
+		return err == nil
+	case "l2tp":
+		return strings.TrimSpace(st.L2TPPSK) != ""
+	case "wireguard":
+		return strings.TrimSpace(st.WGServerPrivateKey) != "" && strings.TrimSpace(st.WGServerPublicKey) != ""
+	}
+	return false
+}
+
+// ensureServiceSecretsLocked lazily generates the server-side secrets/certs for
+// a protocol the first time it is enabled and persists state. Caller must hold
+// a.mu (or be single-threaded startup).
+func (a *App) ensureServiceSecretsLocked(name string) error {
+	switch name {
+	case "openvpn":
+		if err := os.MkdirAll(openVPNDir, 0700); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); os.IsNotExist(err) {
+			if err := generateOpenVPNCerts(a.State.PublicHost); err != nil {
+				return err
+			}
+		}
+		return writeOpenVPNAuthScript()
+	case "l2tp":
+		if strings.TrimSpace(a.State.L2TPPSK) == "" {
+			psk, err := randomToken(24)
+			if err != nil {
+				return err
+			}
+			a.State.L2TPPSK = psk
+			return a.saveLocked()
+		}
+	case "wireguard":
+		if strings.TrimSpace(a.State.WGServerPrivateKey) == "" || strings.TrimSpace(a.State.WGServerPublicKey) == "" {
+			priv, err := wgGenKey()
+			if err != nil {
+				return err
+			}
+			pub, err := wgPubKey(priv)
+			if err != nil {
+				return err
+			}
+			a.State.WGServerPrivateKey = priv
+			a.State.WGServerPublicKey = pub
+			return a.saveLocked()
+		}
+	}
+	return nil
+}
 
 func (a *App) setOpenVPNLZO(enabled bool) error {
 	defer a.invalidateCaches()
@@ -49,6 +111,9 @@ func (a *App) setServiceAutostart(name string, enabled bool) error {
 	default:
 		return fmt.Errorf("unknown service %q", name)
 	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
 	action := "disable"
 	if enabled {
 		action = "enable"
@@ -65,10 +130,22 @@ func (a *App) setService(name string, enabled bool) error {
 	defer a.invalidateCaches()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	provisioned := serviceProvisioned(a.State, name)
+	if enabled && !provisioned {
+		if err := a.ensureServiceSecretsLocked(name); err != nil {
+			return err
+		}
+		provisioned = true
+	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
 	switch name {
 	case "openvpn":
-		if err := writeOpenVPNServerConfig(a.State); err != nil {
-			return err
+		if provisioned {
+			if err := writeOpenVPNServerConfig(a.State); err != nil {
+				return err
+			}
 		}
 		if err := runSystemctl("restart", "router-vpn-nat.service"); err != nil {
 			log.Printf("nat service warning: %v", err)
@@ -78,8 +155,10 @@ func (a *App) setService(name string, enabled bool) error {
 		}
 		return stopUnit("router-vpn-openvpn.service")
 	case "l2tp":
-		if err := writeL2TPConfigs(a.State); err != nil {
-			return err
+		if provisioned {
+			if err := writeL2TPConfigs(a.State); err != nil {
+				return err
+			}
 		}
 		_ = runSystemctl("restart", "router-vpn-nat.service")
 		if enabled {
@@ -91,8 +170,10 @@ func (a *App) setService(name string, enabled bool) error {
 		_ = stopUnit("xl2tpd.service")
 		return stopUnit("strongswan-starter.service")
 	case "wireguard":
-		if err := writeWireGuardConfig(a.State); err != nil {
-			return err
+		if provisioned {
+			if err := writeWireGuardConfig(a.State); err != nil {
+				return err
+			}
 		}
 		if err := runSystemctl("restart", "router-vpn-nat.service"); err != nil {
 			log.Printf("nat service warning: %v", err)

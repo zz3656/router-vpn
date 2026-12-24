@@ -100,57 +100,29 @@ func initInstall() error {
 	backupOnce(ipsecSecrets)
 	backupOnce(xl2tpdConf)
 	backupOnce(pppChapSecrets)
-	if err := generateOpenVPNCerts(publicHost); err != nil {
-		return err
-	}
-	wgPriv, err := wgGenKey()
-	if err != nil {
-		return err
-	}
-	wgPub, err := wgPubKey(wgPriv)
-	if err != nil {
-		return err
-	}
-	psk, err := randomToken(24)
-	if err != nil {
-		return err
-	}
+	// 首次安装只初始化面板：管理员账号/密码、面板端口、安全入口、公网地址。
+	// VPN 密钥/证书/PSK 与各协议配置在首次登录向导启用对应服务时生成（见 ensureServiceSecretsLocked）。
 	st := State{
-		Schema:             11,
-		AdminUser:          adminUser,
-		AdminPasswordHash:  hashAdminPassword(adminPass),
-		PublicHost:         publicHost,
-		OpenVPNPort:        defaultOpenVPNPort,
-		L2TPPort:           defaultL2TPPort,
-		WireGuardPort:      defaultWireGuardPort,
-		PanelPort:          panelPort,
-		DNS:                append([]string(nil), defaultDNS...),
-		L2TPPSK:            psk,
-		WGServerPrivateKey: wgPriv,
-		WGServerPublicKey:  wgPub,
-		WGNextIP:           2,
-		L2TPNextIP:         2,
-		Users:              []User{},
-		EntryEnabled:       true,
-		EntryPath:          entry,
-		SetupDone:          false,
-		InitialPassword:    !customPass,
-		EnabledServices:    map[string]bool{"openvpn": true, "l2tp": true, "wireguard": true},
+		Schema:            11,
+		AdminUser:         adminUser,
+		AdminPasswordHash: hashAdminPassword(adminPass),
+		PublicHost:        publicHost,
+		OpenVPNPort:       defaultOpenVPNPort,
+		L2TPPort:          defaultL2TPPort,
+		WireGuardPort:     defaultWireGuardPort,
+		PanelPort:         panelPort,
+		DNS:               append([]string(nil), defaultDNS...),
+		WGNextIP:          2,
+		L2TPNextIP:        2,
+		Users:             []User{},
+		EntryEnabled:      true,
+		EntryPath:         entry,
+		SetupDone:         false,
+		InitialPassword:   !customPass,
+		EnabledServices:   map[string]bool{"openvpn": false, "l2tp": false, "wireguard": false},
 	}
 	a := &App{State: st}
 	if err := a.saveLocked(); err != nil {
-		return err
-	}
-	if err := writeOpenVPNAuthScript(); err != nil {
-		return err
-	}
-	if err := writeOpenVPNServerConfig(st); err != nil {
-		return err
-	}
-	if err := writeL2TPConfigs(st); err != nil {
-		return err
-	}
-	if err := writeWireGuardConfig(st); err != nil {
 		return err
 	}
 	if err := writeNATScript(st); err != nil {
@@ -162,16 +134,16 @@ func initInstall() error {
 	if err := runCmdOK("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	_ = runCmdOK("systemctl", "disable", "--now", "strongswan-starter.service")
-	_ = runCmdOK("systemctl", "disable", "--now", "xl2tpd.service")
+	// VPN 服务保持停止，直到首次登录向导中选择启用
+	for _, unit := range []string{"router-vpn-openvpn.service", "wg-quick@wg0.service", "strongswan-starter.service", "xl2tpd.service"} {
+		_ = runCmdOK("systemctl", "disable", "--now", unit)
+	}
 	_ = runCmdOK("systemctl", "enable", "--now", "router-vpn-nat.service")
 	fmt.Printf("RouterVPN initialized\n")
 	fmt.Printf("Panel:      http://%s:%d/\n", publicHost, panelPortOf(st))
 	fmt.Printf("Entry:      http://%s:%d/%s\n", publicHost, panelPortOf(st), st.EntryPath)
 	fmt.Printf("Admin:      %s\n", st.AdminUser)
 	fmt.Printf("Password:   %s\n", adminPass)
-	fmt.Printf("L2TP PSK:   %s\n", st.L2TPPSK)
-	fmt.Printf("WG public:  %s\n", st.WGServerPublicKey)
 	return nil
 }
 
@@ -261,27 +233,38 @@ func repairInstall() error {
 	if err != nil {
 		return err
 	}
-	st := a.State
-	// The OpenVPN server CA/cert live only on disk (not in state.json).
-	if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); os.IsNotExist(err) {
-		fmt.Println("未找到 OpenVPN 服务器证书，重新生成（旧客户端 .ovpn 需要重新下载）")
-		if err := generateOpenVPNCerts(st.PublicHost); err != nil {
+	// 只为「曾启用过或已生成密钥」的服务重建配置；从未启用的协议保持未初始化，
+	// 由首次登录向导按需生成（见 ensureServiceSecretsLocked）。
+	effective := effectiveEnabledServices(a.State.EnabledServices)
+	for _, k := range allServiceKeys {
+		if effective[k] && !serviceProvisioned(a.State, k) {
+			if k == "openvpn" {
+				fmt.Println("重建 OpenVPN 服务器证书与服务配置（旧客户端 .ovpn 需要重新下载）")
+			}
+			if err := a.ensureServiceSecretsLocked(k); err != nil {
+				return err
+			}
+		}
+	}
+	if serviceProvisioned(a.State, "openvpn") {
+		if err := writeOpenVPNAuthScript(); err != nil {
+			return err
+		}
+		if err := writeOpenVPNServerConfig(a.State); err != nil {
 			return err
 		}
 	}
-	if err := writeOpenVPNAuthScript(); err != nil {
-		return err
+	if serviceProvisioned(a.State, "l2tp") {
+		if err := writeL2TPConfigs(a.State); err != nil {
+			return err
+		}
 	}
-	if err := writeOpenVPNServerConfig(st); err != nil {
-		return err
+	if serviceProvisioned(a.State, "wireguard") {
+		if err := writeWireGuardConfig(a.State); err != nil {
+			return err
+		}
 	}
-	if err := writeL2TPConfigs(st); err != nil {
-		return err
-	}
-	if err := writeWireGuardConfig(st); err != nil {
-		return err
-	}
-	if err := writeNATScript(st); err != nil {
+	if err := writeNATScript(a.State); err != nil {
 		return err
 	}
 	if err := writeSystemdUnits(); err != nil {
