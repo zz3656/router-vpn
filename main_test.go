@@ -349,8 +349,8 @@ func TestL2TPChapSecretsTextOnlyEnabledUsers(t *testing.T) {
 		{Username: "bob", Password: "pw2", Enabled: false, L2TPAddress: "10.77.0.3"},
 	}}
 	text := l2tpChapSecretsText(st)
-	if !strings.Contains(text, `alice * "pw1"`) {
-		t.Errorf("missing enabled user: %q", text)
+	if !strings.Contains(text, `alice * "pw1" *`) {
+		t.Errorf("missing enabled user (with address wildcard): %q", text)
 	}
 	if strings.Contains(text, "10.77.0.") {
 		t.Errorf("chap-secrets must not contain static L2TP addresses: %q", text)
