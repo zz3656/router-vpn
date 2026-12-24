@@ -509,7 +509,7 @@ func l2tpChapSecretsText(st State) string {
 		}
 		// Addresses are assigned from the xl2tpd DHCP pool per dial-in; no
 		// per-user static IP is written here.
-		fmt.Fprintf(&b, "%s * \"%s\"\n", u.Username, u.Password)
+		fmt.Fprintf(&b, "%s * \"%s\" *\n", u.Username, u.Password)
 	}
 	return b.String()
 }
