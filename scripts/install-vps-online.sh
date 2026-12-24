@@ -13,11 +13,15 @@ HOST=""
 PANEL_PORT=""
 UNINSTALL=0
 PURGE=0
+HAS_ARGS=0
 
 usage() {
   cat <<'EOF'
-用法: install-vps-online.sh [--host <公网IP或域名>] [--panel-port <端口>] [--repo owner/repo] [--ref main]
+用法: install-vps-online.sh                     # 进入交互菜单：1 安装  2 更新  3 卸载  0 退出
+      install-vps-online.sh [--host <公网IP或域名>] [--panel-port <端口>] [--repo owner/repo] [--ref main]
       install-vps-online.sh --uninstall [--purge]
+
+  （无参数且存在终端时显示交互菜单；带参数或非交互环境则直接执行对应动作）
 
   --host        可选，写入 public_host；默认自动识别本机公网 IPv4
   --panel-port  可选，首次安装面板端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
@@ -34,13 +38,13 @@ EOF
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --host) HOST="${2:-}"; shift 2 ;;
-    --panel-port) PANEL_PORT="${2:-}"; shift 2 ;;
-    --repo) REPO="${2:-}"; shift 2 ;;
-    --ref) REF="${2:-}"; shift 2 ;;
-    --asset) ASSET_NAME="${2:-}"; shift 2 ;;
-    --uninstall) UNINSTALL=1; shift ;;
-    --purge) PURGE=1; shift ;;
+    --host) HOST="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --panel-port) PANEL_PORT="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --repo) REPO="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --ref) REF="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --asset) ASSET_NAME="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --uninstall) UNINSTALL=1; HAS_ARGS=1; shift ;;
+    --purge) PURGE=1; HAS_ARGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -71,6 +75,86 @@ for cmd in curl python3; do
   fi
 done
 
+# 交互菜单：无参数运行时显示（用 /dev/tty 读取输入，curl | sudo bash 也能交互）
+STATE_FILE="/var/lib/router-vpn/state.json"
+
+menu_uninstall() {
+  local choice
+  while true; do
+    cat <<'EOF'
+
+卸载
+  1) 卸载项目（保留数据与证书，之后可重新安装沿用）
+  2) 卸载项目 + 数据（同时删除用户、计费、日志、历史）
+
+  0) 返回上一级
+EOF
+    printf '请选择 [0-2]: '
+    IFS= read -r choice </dev/tty || return 1
+    case "$choice" in
+      1) UNINSTALL=1; PURGE=0; return 0 ;;
+      2) UNINSTALL=1; PURGE=1; return 0 ;;
+      0) return 1 ;;
+      *) echo "无效选择: $choice" ;;
+    esac
+  done
+}
+
+interactive_menu() {
+  local choice
+  while true; do
+    cat <<'EOF'
+
+RouterVPN 安装管理
+  1) 安装
+  2) 更新
+  3) 卸载
+
+  0) 退出
+EOF
+    printf '请选择 [0-3]: '
+    IFS= read -r choice </dev/tty || exit 0
+    case "$choice" in
+      1)
+        if [ -f "$STATE_FILE" ]; then
+          echo "检测到已有安装，将进入升级模式（保留数据、用户与配置）"
+        fi
+        return 0
+        ;;
+      2)
+        if [ ! -f "$STATE_FILE" ]; then
+          echo "尚未安装 RouterVPN，请先选择 1 安装。"
+          continue
+        fi
+        return 0
+        ;;
+      3)
+        if menu_uninstall; then
+          return 0
+        fi
+        ;;
+      0|q|Q)
+        echo "已退出。"
+        exit 0
+        ;;
+      *) echo "无效选择: $choice" ;;
+    esac
+  done
+}
+
+HAS_TTY=0
+if ( : </dev/tty ) 2>/dev/null; then
+  HAS_TTY=1
+fi
+
+if [ "$HAS_ARGS" -eq 0 ] && [ "$HAS_TTY" -eq 1 ]; then
+  interactive_menu
+  if [ "${ROUTER_VPN_DRY_RUN:-0}" = "1" ]; then
+    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE}"
+    exit 0
+  fi
+fi
+
 TOKEN="${GITHUB_TOKEN:-}"
 AUTH=()
 if [ -n "$TOKEN" ]; then
@@ -83,7 +167,7 @@ cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
 
 echo "==> 从 GitHub 获取安装脚本 (${REPO}@${REF})"
-if ! curl -fsSL "${AUTH[@]}" -H "Accept: application/vnd.github.raw+json" \
+if ! curl -fsSL "${AUTH[@]+"${AUTH[@]}"}" -H "Accept: application/vnd.github.raw+json" \
   "${API}/repos/${REPO}/contents/scripts/install-vps-remote.sh?ref=${REF}" \
   -o "${TMP_DIR}/install-vps-remote.sh"; then
   echo "下载安装脚本失败：请检查网络、仓库地址与 GITHUB_TOKEN 权限（私有仓库需要 repo 读取权限）" >&2
@@ -106,7 +190,7 @@ fi
 
 echo "==> 查询最新 GitHub Release 中的 ${ASSET_NAME}"
 RELEASE_JSON="${TMP_DIR}/release.json"
-if ! curl -fsSL "${AUTH[@]}" -H "Accept: application/vnd.github+json" \
+if ! curl -fsSL "${AUTH[@]+"${AUTH[@]}"}" -H "Accept: application/vnd.github+json" \
   "${API}/repos/${REPO}/releases/latest" -o "$RELEASE_JSON"; then
   echo "查询最新 Release 失败：仓库尚无 Release 或 GITHUB_TOKEN 权限不足" >&2
   exit 1
@@ -128,7 +212,7 @@ if [ -z "$ASSET_API_URL" ]; then
 fi
 
 echo "==> 下载最新二进制"
-if ! curl -fsSL "${AUTH[@]}" -H "Accept: application/octet-stream" -L \
+if ! curl -fsSL "${AUTH[@]+"${AUTH[@]}"}" -H "Accept: application/octet-stream" -L \
   "$ASSET_API_URL" -o "${TMP_DIR}/router-vpn"; then
   echo "下载 Release 二进制失败" >&2
   exit 1

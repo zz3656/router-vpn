@@ -69,6 +69,19 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
 curl -fsSL https://raw.githubusercontent.com/zz3656/router-vpn/main/scripts/install-vps-online.sh | sudo bash
 ```
 
+无参数运行会先显示交互菜单（`curl | sudo bash` 同样可交互）：
+
+```text
+RouterVPN 安装管理
+  1) 安装
+  2) 更新
+  3) 卸载
+
+  0) 退出
+```
+
+选 `3 卸载` 会再进入二级菜单：`1 卸载项目（保留数据与证书）` / `2 卸载项目 + 数据` / `0 返回上一级`。带参数或非交互环境则跳过菜单直接执行。
+
 脚本会：
 
 1. 自动识别 VPS 公网 IPv4 并写入服务器地址；
