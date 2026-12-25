@@ -69,7 +69,7 @@ SSH_OPTS="-b 172.16.0.2 -o StrictHostKeyChecking=accept-new" \
 
 - 云厂商安全组放行：
   - TCP：面板端口（默认 `8080`）
-  - UDP：OpenVPN / L2TP / WireGuard / IPsec 端口（默认 `1194`、`1701`、`51820`、`500`、`4500`）
+  - UDP：IPsec 固定 `500`、`4500`；OpenVPN / L2TP / WireGuard 为安装时随机分配的非常用端口（20000–59999），以安装输出与向导第 2 步显示为准
 - 用带安全入口的地址登录面板（首次登录按向导改密码），再按需修改公网地址、DNS、端口，创建用户
 - 数据备份：每次保存 state 前保留上一版 `/var/lib/router-vpn/state.json.bak`，并按天在 `/var/lib/router-vpn/backup/state-YYYYMMDD.json` 存快照（保留 7 天）
 - 长期公网使用建议配置域名和 HTTPS 反向代理

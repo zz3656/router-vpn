@@ -345,7 +345,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 			_ = a.saveLocked()
 			return nil, err
 		}
-		restart = containsString(changed, "port") || containsString(changed, "advanced")
+		restart = containsString(changed, "port") || hasAdvancedChange(changed)
 		if containsString(changed, "pool") {
 			restart = true
 		}
@@ -355,7 +355,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 			_ = a.saveLocked()
 			return nil, err
 		}
-		restart = containsString(changed, "port") || containsString(changed, "advanced")
+		restart = containsString(changed, "port") || hasAdvancedChange(changed)
 	}
 	if err := writeNATScript(a.State); err != nil {
 		return changed, err
@@ -389,7 +389,9 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		}
 	}
 	if restart && len(wasActive) > 0 {
-		if !waitUnitsActive(wasActive, 4*time.Second) {
+		// strongswan-starter / xl2tpd can take several seconds to report active
+		// after a restart; too short a grace falsely rolls back a good save.
+		if !waitUnitsActive(wasActive, 10*time.Second) {
 			// Config broke the service: roll back state, rewrite old configs and
 			// restart the previous configuration so the panel never leaves a VPN down.
 			a.State = oldState
@@ -423,6 +425,18 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 func containsString(list []string, want string) bool {
 	for _, v := range list {
 		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAdvancedChange reports whether any changed label is an advanced-config
+// diff. Labels are recorded as "advanced(field,...)", so an exact match on
+// "advanced" would never fire and advanced-only saves would skip the restart.
+func hasAdvancedChange(list []string) bool {
+	for _, v := range list {
+		if strings.HasPrefix(v, "advanced") {
 			return true
 		}
 	}
