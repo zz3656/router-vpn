@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,10 +35,42 @@ func initPanelPortFromEnv() (int, error) {
 	if err != nil || port < 1024 || port > 65535 {
 		return 0, fmt.Errorf("ROUTER_VPN_PANEL_PORT 需为 1024-65535 之间的整数")
 	}
-	if port == 500 || port == 4500 || port == defaultOpenVPNPort || port == defaultL2TPPort || port == defaultWireGuardPort {
-		return 0, fmt.Errorf("ROUTER_VPN_PANEL_PORT 不能与 VPN 服务端口或 500/4500 冲突")
+	if port == 500 || port == 4500 {
+		return 0, fmt.Errorf("ROUTER_VPN_PANEL_PORT 不能与 IPsec 固定端口 500/4500 冲突")
 	}
 	return port, nil
+}
+
+// randomServicePorts picks three distinct uncommon listening ports (five-digit
+// range 20000-59999) for OpenVPN/L2TP/WireGuard on a fresh installation, so a
+// new deployment never sits on well-known ports (1194/1701/51820). The panel
+// port and the IPsec fixed ports 500/4500 are excluded.
+func randomServicePorts(panelPort int) (ovpn, l2tp, wg int, err error) {
+	used := map[int]bool{500: true, 4500: true, panelPort: true}
+	pick := func() (int, error) {
+		for i := 0; i < 128; i++ {
+			n, err := rand.Int(rand.Reader, big.NewInt(40000))
+			if err != nil {
+				return 0, err
+			}
+			p := int(n.Int64()) + 20000
+			if !used[p] {
+				used[p] = true
+				return p, nil
+			}
+		}
+		return 0, fmt.Errorf("无法生成随机服务端口")
+	}
+	if ovpn, err = pick(); err != nil {
+		return 0, 0, 0, err
+	}
+	if l2tp, err = pick(); err != nil {
+		return 0, 0, 0, err
+	}
+	if wg, err = pick(); err != nil {
+		return 0, 0, 0, err
+	}
+	return ovpn, l2tp, wg, nil
 }
 
 // initCredentialsFromEnv resolves the administrator username/password and
@@ -91,6 +125,10 @@ func initInstall() error {
 	if publicHost == "" {
 		publicHost = "172.16.0.2"
 	}
+	ovpnPort, l2tpPort, wgPort, err := randomServicePorts(panelPort)
+	if err != nil {
+		return err
+	}
 	for _, d := range []string{baseDir, dataDir, etcDir, openVPNDir, "/etc/wireguard", filepath.Join(etcDir, "backup")} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return err
@@ -107,9 +145,9 @@ func initInstall() error {
 		AdminUser:         adminUser,
 		AdminPasswordHash: hashAdminPassword(adminPass),
 		PublicHost:        publicHost,
-		OpenVPNPort:       defaultOpenVPNPort,
-		L2TPPort:          defaultL2TPPort,
-		WireGuardPort:     defaultWireGuardPort,
+		OpenVPNPort:       ovpnPort,
+		L2TPPort:          l2tpPort,
+		WireGuardPort:     wgPort,
 		PanelPort:         panelPort,
 		DNS:               append([]string(nil), defaultDNS...),
 		WGNextIP:          2,

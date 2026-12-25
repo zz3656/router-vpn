@@ -2,8 +2,6 @@
       const services = S.status ? S.status.services : {};
       const summary = overviewVerdict(S.status);
       const defs = summary.keys;
-      const healthy = summary.healthy;
-      const verdict = summary.verdict;
       const activeSessions = S.sessions.filter((s) => s.online);
       const pills = defs.map((k) => {
         const cls = stateClass(services[k]);
@@ -11,7 +9,6 @@
       }).join('');
       return `<section class="health-rail">
         <div class="health-main">
-          <h2 class="health-verdict ${healthy ? '' : 'bad'}">${esc(verdict)}</h2>
           <div class="health-pills">${pills}</div>
         </div>
         <div class="health-meta">
@@ -109,7 +106,7 @@
           <td data-label="L2TP IP">${l2tpAllowed ? (liveL2TPSession && liveL2TPSession.tunnel_ip ? `<code>${esc(liveL2TPSession.tunnel_ip)}</code>` : '<span class="muted">动态分配</span>') : '<span class="muted">未开通</span>'}</td>
           <td data-label="WireGuard IP"><code>${esc(u.wg_address || '—')}</code></td>
           <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
-          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}">复制凭据</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
+          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
         </tr>`;
       }).join('');
     }

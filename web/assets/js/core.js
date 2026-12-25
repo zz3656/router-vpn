@@ -51,9 +51,9 @@
     };
     const stateLabel = (svc) => {
       if (!svc) return '已停止';
-      if (svc.user_enabled === false) return '未启用';
       if (svc.state === 'running' || svc.active) return '运行中';
       if (svc.state === 'failed' || svc.failed) return '异常';
+      if (svc.user_enabled === false) return '未启用';
       return '已停止';
     };
     const stateClass = (svc) => {

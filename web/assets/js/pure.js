@@ -48,18 +48,18 @@
       return '';
     }
 
-    // 概览顶部结论：只统计用户启用的协议。
+    // 概览状态块：启用的协议，加上实际正在运行的服务。
     function overviewVerdict(status) {
       const st = status || {};
       const services = st.services || {};
       const es = st.enabled_services || {};
-      const keys = SERVICE_ORDER.filter((k) => es[k] !== false);
       const stateOf = (k) => {
         const svc = services[k];
         if (svc && (svc.state === 'running' || svc.active)) return 'running';
         if (svc && (svc.state === 'failed' || svc.failed)) return 'failed';
         return 'stopped';
       };
+      const keys = SERVICE_ORDER.filter((k) => es[k] !== false || stateOf(k) === 'running');
       const names = (list) => list.map((k) => SERVICE_NAME_MAP[k]).join('、');
       const running = keys.filter((k) => stateOf(k) === 'running');
       const failed = keys.filter((k) => stateOf(k) === 'failed');

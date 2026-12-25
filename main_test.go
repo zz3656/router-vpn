@@ -611,7 +611,10 @@ func TestInitPanelPortFromEnv(t *testing.T) {
 	if port, err := initPanelPortFromEnv(); err != nil || port != 28473 {
 		t.Fatalf("custom init panel port = %d, err=%v; want 28473", port, err)
 	}
-	for _, bad := range []string{"80", "500", "4500", "1194", "1701", "51820", "70000", "abc"} {
+	// Service ports are randomized into 20000-59999 at install time, so the
+	// well-known VPN ports no longer conflict with the panel port; only the
+	// IPsec fixed ports and out-of-range values are rejected here.
+	for _, bad := range []string{"80", "500", "4500", "70000", "abc"} {
 		t.Setenv("ROUTER_VPN_PANEL_PORT", bad)
 		if _, err := initPanelPortFromEnv(); err == nil {
 			t.Errorf("ROUTER_VPN_PANEL_PORT=%q should be rejected", bad)

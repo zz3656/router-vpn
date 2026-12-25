@@ -115,6 +115,16 @@ check('overviewVerdict: 只列启用协议，未启用不算异常', () => {
   assert.equal(v.verdict, '运行中 · OpenVPN、WireGuard');
 });
 
+check('overviewVerdict: 未启用但实际运行的服务也纳入', () => {
+  const status = {
+    enabled_services: { openvpn: true, l2tp: false, wireguard: true },
+    services: { openvpn: running(), l2tp: running(), wireguard: running() },
+  };
+  const v = ctx.overviewVerdict(status);
+  assert.equal(v.healthy, true);
+  assert.deepEqual([...v.keys], ['openvpn', 'l2tp', 'wireguard']);
+});
+
 check('overviewVerdict: 有启用协议失败/停止', () => {
   const failed = ctx.overviewVerdict({
     enabled_services: { openvpn: true, l2tp: true, wireguard: true },

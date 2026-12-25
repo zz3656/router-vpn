@@ -59,6 +59,9 @@ func (a *App) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	resp["host"] = host
 	resp["panel_port"] = port
+	resp["openvpn_port"] = openVPNPortOf(a.State)
+	resp["l2tp_port"] = l2tpPortOf(a.State)
+	resp["wireguard_port"] = wireGuardPortOf(a.State)
 	if entry, _ := resp["entry_path"].(string); entry != "" {
 		resp["entry_url"] = fmt.Sprintf("http://%s:%d/%s", host, port, entry)
 	}

@@ -122,6 +122,7 @@
           <div class="setup-service-list">
             ${['openvpn', 'l2tp', 'wireguard'].map((k) => `<label class="service-check setup-service-item"><input type="checkbox" data-setup-svc="${k}" ${es[k] ? 'checked' : ''}><span><strong>${esc(serviceDefs[k].name)}</strong><em>${esc(serviceDescText(k, S.status))}</em></span></label>`).join('')}
           </div>
+          <p class="subtle">监听端口（安装时已随机分配非常用端口）：OpenVPN ${esc(String(d.openvpn_port || ''))} · L2TP ${esc(String(d.l2tp_port || ''))} · WireGuard ${esc(String(d.wireguard_port || ''))}。之后可在「服务」页逐个修改。</p>
           <div class="setup-actions"><button type="button" id="setup-step2-back">上一步</button><button type="submit" class="primary" id="setup-step2-next">下一步</button></div>
         </form>`;
       } else if (step === 3) {
