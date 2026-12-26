@@ -155,6 +155,21 @@ func TestParseOpenVPNSessionsVersion3Tabs(t *testing.T) {
 	}
 }
 
+func TestParseOpenVPNSessionsIgnoresUndefPlaceholder(t *testing.T) {
+	status := "TITLE\tOpenVPN 2.7.0\n" +
+		"HEADER\tCLIENT_LIST\tCommon Name\tReal Address\tVirtual Address\tVirtual IPv6 Address\tBytes Received\tBytes Sent\tConnected Since\tConnected Since (time_t)\tUsername\tClient ID\tPeer ID\tData Channel Cipher\n" +
+		"CLIENT_LIST\tUNDEF\t192.0.2.9:33333\t\t\t215\t2123\tMon Dec 21 20:30:00 2026\t1766320200\tUNDEF\t6\t0\tBF-CBC\n" +
+		"CLIENT_LIST\terin\t192.0.2.9:33334\t10.8.0.7\t\t10\t20\tMon Dec 21 20:31:00 2026\t1766320260\terin\t7\t0\tAES-256-GCM\n" +
+		"END\n"
+	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	if len(sessions) != 1 {
+		t.Fatalf("expected only the named session, got %d: %+v", len(sessions), sessions)
+	}
+	if sessions[0].Username != "erin" {
+		t.Fatalf("unexpected session: %+v", sessions[0])
+	}
+}
+
 func TestParseOpenVPNSessionsRoutingTableFillsMissingVirtualAddress(t *testing.T) {
 	status := "TITLE\tOpenVPN 2.7.0\n" +
 		"HEADER\tCLIENT_LIST\tCommon Name\tReal Address\tVirtual Address\tBytes Received\tBytes Sent\tConnected Since\tConnected Since (time_t)\tUsername\tClient ID\n" +

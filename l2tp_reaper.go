@@ -229,15 +229,24 @@ func (a *App) runL2TPReaper() {
 			}
 		}
 		stale := pickStaleL2TPInterfaces(remotes, peers)
+		now := time.Now()
 		staleSet := make(map[string]bool, len(stale))
 		for _, iface := range stale {
+			// A ppp session without an IPsec/IKE SA can still be the live
+			// data path: iKuai's L2TP client dials L2TP even when the IKE
+			// handshake cannot complete (e.g. replies filtered on the path).
+			// Keep such a session as long as its tunnel probe still succeeds
+			// and only reap interfaces that stopped answering.
+			if l2tpProbeAlive(iface, now) {
+				continue
+			}
 			staleSet[iface] = true
 			misses[iface]++
 			if misses[iface] < l2tpReapMisses {
 				continue
 			}
 			if killPPPInterface(iface) {
-				a.appendEvent("warn", fmt.Sprintf("清理失效 L2TP 会话：%s（对端 %s 无 IPsec SA 且无 IKE SA）", iface, remotes[iface]))
+				a.appendEvent("warn", fmt.Sprintf("清理失效 L2TP 会话：%s（对端 %s 无 IPsec SA 且无 IKE SA，探测无响应）", iface, remotes[iface]))
 				delete(misses, iface)
 				delete(staleSet, iface)
 			}

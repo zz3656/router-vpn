@@ -222,6 +222,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	l2tpPort := l2tpPortOf(a.State)
 	wgPort := wireGuardPortOf(a.State)
 	ovpnAdv := a.State.OpenVPNAdvanced.effective()
+	ovpnLZO := openVPNLZOOf(a.State)
 	wgAdv := a.State.WireGuardAdvanced.effective()
 	serverWGPublic := a.State.WGServerPublicKey
 	dns := append([]string(nil), a.State.DNS...)
@@ -258,7 +259,22 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, name))
 		_, _ = io.WriteString(w, cfg)
 	case "authinfo":
-		writeJSON(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, ovpnAdv, wgAdv)})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})
+	case "ikuai-openvpn":
+		if !user.allowsService("openvpn") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "该账号未开通 OpenVPN 服务"})
+			return
+		}
+		writeJSON(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
+			Host:     publicHost,
+			Port:     ovpnPort,
+			User:     *user,
+			Adv:      ovpnAdv,
+			DNS:      dns,
+			TAKey:    readOpenVPNTAKey(),
+			GlobalCA: buildOpenVPNGlobalCA(),
+			LZO:      ovpnLZO,
+		}))
 	default:
 		http.NotFound(w, r)
 	}
@@ -324,14 +340,18 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 			return User{}, errors.New("用户名已存在")
 		}
 	}
-	wgStart, wgEnd := poolForService(a.State, "wireguard")
-	wgRange, err := parsePoolRange("wireguard", wgStart, wgEnd)
-	if err != nil {
-		return User{}, err
-	}
-	wgAddress, ok := nextFreeHostInRange(a.State.Users, wgPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(u User) string { return u.WGAddress })
-	if !ok {
-		return User{}, fmt.Errorf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd)
+	var wgAddress string
+	if containsString(services, "wireguard") {
+		wgStart, wgEnd := poolForService(a.State, "wireguard")
+		wgRange, err := parsePoolRange("wireguard", wgStart, wgEnd)
+		if err != nil {
+			return User{}, err
+		}
+		var ok bool
+		wgAddress, ok = nextFreeHostInRange(a.State.Users, wgPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(u User) string { return u.WGAddress })
+		if !ok {
+			return User{}, fmt.Errorf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd)
+		}
 	}
 	priv, err := wgGenKey()
 	if err != nil {
@@ -369,8 +389,10 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 		ruleName = rule.Name
 	}
 	snap := a.snapshotLocked()
-	if host := hostOctet(wgAddress, wgPoolPrefix); host+1 > a.State.WGNextIP {
-		a.State.WGNextIP = host + 1
+	if wgAddress != "" {
+		if host := hostOctet(wgAddress, wgPoolPrefix); host+1 > a.State.WGNextIP {
+			a.State.WGNextIP = host + 1
+		}
 	}
 	a.State.Users = append(a.State.Users, user)
 	if err := a.saveLocked(); err != nil {
@@ -518,6 +540,31 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 			changed = true
 			servicesChanged = true
 		}
+	}
+	wgRevoked := false
+	if u.allowsService("wireguard") {
+		if strings.TrimSpace(u.WGAddress) == "" {
+			wgStart, wgEnd := poolForService(a.State, "wireguard")
+			wgRange, err := parsePoolRange("wireguard", wgStart, wgEnd)
+			if err != nil {
+				a.State = snap
+				return User{}, err
+			}
+			addr, ok := nextFreeHostInRange(a.State.Users, wgPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(x User) string { return x.WGAddress })
+			if !ok {
+				a.State = snap
+				return User{}, fmt.Errorf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd)
+			}
+			u.WGAddress = addr
+			changed = true
+			if host := hostOctet(addr, wgPoolPrefix); host+1 > a.State.WGNextIP {
+				a.State.WGNextIP = host + 1
+			}
+		}
+	} else if u.WGAddress != "" {
+		u.WGAddress = ""
+		changed = true
+		wgRevoked = true
 	}
 	if patch.MaxSessions != nil {
 		if *patch.MaxSessions < 0 || *patch.MaxSessions > maxSessionsLimit {
@@ -762,6 +809,11 @@ func (a *App) updateUser(username string, patch userUpdate) (User, error) {
 			if n := terminateL2TPSessionsForAccount(username, u.L2TPAddress); n > 0 {
 				a.appendEventLocked("info", fmt.Sprintf("用户 %s 已取消开通 L2TP，断开 %d 个现有会话", username, n))
 			}
+		}
+	}
+	if wgRevoked {
+		if err := terminateWireGuardSession(u.WGPublicKey); err == nil {
+			a.appendEventLocked("info", fmt.Sprintf("用户 %s 已取消开通 WireGuard，断开现有会话", username))
 		}
 	}
 	if billingChanged {
