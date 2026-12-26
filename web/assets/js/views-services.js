@@ -68,8 +68,14 @@
 
     function renderOpenVPNAdvancedFields(v) {
       v = v || {};
-      const allCiphers = ['AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-256-CBC', 'AES-128-CBC'];
-      const sel = v.data_ciphers || [];
+      const cipher = (v.data_ciphers || [])[0] || 'AES-256-GCM';
+      // 与爱快一致的下拉选择（单选）：服务端 data-ciphers 只放这一种，客户端需选同一算法。
+      // 爱快 V4 下拉实测有 AES-256-GCM 与 AES-128/192/256-CBC；其它算法爱快要在「附加配置」写 cipher X。
+      const cipherGroups = [
+        ['AEAD（推荐）', ['AES-256-GCM', 'AES-192-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305']],
+        ['CBC', ['AES-256-CBC', 'AES-192-CBC', 'AES-128-CBC', 'CAMELLIA-256-CBC', 'CAMELLIA-192-CBC', 'CAMELLIA-128-CBC']]
+      ];
+      const cipherOptions = cipherGroups.map(([group, list]) => `<optgroup label="${esc(group)}">${list.map((c) => `<option value="${c}"${c === cipher ? ' selected' : ''}>${c}${c === 'AES-256-GCM' ? '（默认）' : ''}</option>`).join('')}</optgroup>`).join('');
       const opt = (value, label, cur, dflt) => `<option value="${esc(value)}"${(cur || dflt) === value ? ' selected' : ''}>${esc(label)}</option>`;
       return `<div class="drawer-section">
         <h3>协议与认证</h3>
@@ -105,9 +111,9 @@
         <div class="ikuai-compat" id="adv-ikuai-preview" aria-live="polite"></div>
       </div>
       <div class="drawer-section">
-        <h3>加密算法</h3>
-        <div class="adv-ciphers">${allCiphers.map((c) => `<label class="service-check"><input type="checkbox" data-adv-cipher value="${c}"${sel.includes(c) ? ' checked' : ''}><span>${c}</span></label>`).join('')}</div>
-        <div class="subtle">勾选顺序即优先级（客户端 cipher 取第一个勾选项）。爱快 V4「加密算法」下拉实测含 AES-256-GCM 与 AES-*-CBC，可直接选首项；只有下拉里没有的算法（如 AES-128-GCM、CHACHA20-POLY1305）才让爱快在“附加配置”写 cipher X。下拉里的 BF-CBC / DES / RC2 老算法现代 OpenVPN 已不支持，不要选。</div>
+        <h3>加密与 TLS</h3>
+        <div class="field"><label for="adv-cipher">加密算法</label><select id="adv-cipher">${cipherOptions}</select>
+          <span class="field-hint">服务端只提供选中的这一种（data-ciphers），客户端必须选同一算法；爱快客户端在「加密算法」下拉里选同名算法。</span></div>
         <div class="field-row">
           <div class="field"><label for="adv-auth-digest">认证摘要</label><select id="adv-auth-digest">
             ${opt('SHA256', 'SHA256（默认）', v.auth_digest, 'SHA256')}
@@ -118,19 +124,20 @@
             ${opt('1.3', '1.3', v.tls_version_min, '1.2')}
           </select></div>
         </div>
+        <div class="subtle">爱快 V4「加密算法」下拉里能直接选到 AES-256-GCM 与 AES-128/192/256-CBC（选它们时爱快无需附加配置）；选其它算法（AES-192-GCM、AES-128-GCM、CHACHA20-POLY1305、CAMELLIA-*）时，爱快要在「附加配置」写一行 cipher X。爱快下拉里的 BF-CBC / DES / RC2 / CAST5 / SEED 等老算法现代 OpenVPN 已不支持，不要选。</div>
       </div>
       <div class="drawer-section">
         <h3>MTU 与保活</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-mtu">tun MTU（1400–1500，留空 = 1500）</label><input id="adv-mtu" type="number" min="1400" max="1500" step="1" value="${v.tun_mtu > 0 ? esc(String(v.tun_mtu)) : ''}"></div>
-          <div class="field"><label for="adv-reneg">重协商间隔（秒，0 = 关闭）</label><input id="adv-reneg" type="number" min="0" max="86400" step="1" value="${esc(String(v.reneg_sec || 0))}"></div>
+          <div class="field"><label for="adv-mtu">tun MTU</label><input id="adv-mtu" type="number" min="1400" max="1500" step="1" value="${v.tun_mtu > 0 ? esc(String(v.tun_mtu)) : ''}"><span class="field-hint">1400–1500，留空 = 1500</span></div>
+          <div class="field"><label for="adv-reneg">重协商间隔</label><input id="adv-reneg" type="number" min="0" max="86400" step="1" value="${esc(String(v.reneg_sec || 0))}"><span class="field-hint">秒，0 = 关闭</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-ping">keepalive ping（秒）</label><input id="adv-ping" type="number" min="1" max="120" step="1" value="${esc(String(v.keepalive_ping || 5))}"></div>
-          <div class="field"><label for="adv-timeout">keepalive 超时（秒）</label><input id="adv-timeout" type="number" min="15" max="3600" step="1" value="${esc(String(v.keepalive_timeout || 180))}"></div>
+          <div class="field"><label for="adv-ping">keepalive ping</label><input id="adv-ping" type="number" min="1" max="120" step="1" value="${esc(String(v.keepalive_ping || 5))}"><span class="field-hint">秒</span></div>
+          <div class="field"><label for="adv-timeout">keepalive 超时</label><input id="adv-timeout" type="number" min="15" max="3600" step="1" value="${esc(String(v.keepalive_timeout || 180))}"><span class="field-hint">秒</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-max-clients">最大客户端数（0 = 不限）</label><input id="adv-max-clients" type="number" min="0" max="4096" step="1" value="${esc(String(v.max_clients || 0))}"></div>
+          <div class="field"><label for="adv-max-clients">最大客户端数</label><input id="adv-max-clients" type="number" min="0" max="4096" step="1" value="${esc(String(v.max_clients || 0))}"><span class="field-hint">0 = 不限</span></div>
           <div class="field"><label>连接限制</label>
             <label class="service-check"><input type="checkbox" id="adv-client-to-client" ${v.client_to_client ? 'checked' : ''}><span>允许客户端互通</span></label>
             <label class="service-check"><input type="checkbox" id="adv-single-login" ${v.disable_duplicate_cn ? 'checked' : ''}><span>禁止同一账号多设备同时连接</span></label>
@@ -140,13 +147,13 @@
       </div>
       <div class="drawer-section">
         <h3>推送</h3>
-        <div class="field"><label for="adv-push-dns">推送 DNS（每行一条，留空 = 使用「设置」页的 DNS）</label><textarea id="adv-push-dns" rows="2" placeholder="223.5.5.5">${esc((v.push_dns || []).join('\n'))}</textarea></div>
-        <div class="field"><label for="adv-push-routes">推送路由（CIDR 每行一条，如 192.168.10.0/24）</label><textarea id="adv-push-routes" rows="2" placeholder="192.168.10.0/24">${esc((v.push_routes || []).join('\n'))}</textarea></div>
+        <div class="field"><label for="adv-push-dns">推送 DNS</label><textarea id="adv-push-dns" rows="2" placeholder="223.5.5.5">${esc((v.push_dns || []).join('\n'))}</textarea><span class="field-hint">每行一条，留空 = 使用「设置」页的 DNS</span></div>
+        <div class="field"><label for="adv-push-routes">推送路由</label><textarea id="adv-push-routes" rows="2" placeholder="192.168.10.0/24">${esc((v.push_routes || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，如 192.168.10.0/24</span></div>
         <div class="subtle">爱快客户端需勾上「服务器路由推送」才会接受推送路由。</div>
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
-        <div class="field"><label for="adv-extra-config">OpenVPN 服务端额外指令（每行一条，留空 = 无）</label><textarea id="adv-extra-config" rows="3" spellcheck="false" placeholder="tcp-queue-limit 64">${esc(v.extra_config || '')}</textarea></div>
+        <div class="field"><label for="adv-extra-config">OpenVPN 服务端额外指令</label><textarea id="adv-extra-config" rows="3" spellcheck="false" placeholder="tcp-queue-limit 64">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条，留空 = 无</span></div>
         <div class="subtle">白名单：tcp-queue-limit、mtu-disc、mssfix、fragment、sndbuf、rcvbuf、txqueuelen、link-mtu、socket-flags、replay-window。脚本/插件/端口/认证类指令会被拒绝（已有字段或被面板校验管）。</div>
       </div>`;
     }
@@ -159,16 +166,16 @@
       return `<div class="drawer-section">
         <h3>L2TP / IPsec 参数</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-mtu">MTU（1000–1500）</label><input id="adv-l2tp-mtu" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mtu || 1400))}"></div>
-          <div class="field"><label for="adv-l2tp-mru">MRU（1000–1500）</label><input id="adv-l2tp-mru" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mru || 1400))}"></div>
+          <div class="field"><label for="adv-l2tp-mtu">MTU</label><input id="adv-l2tp-mtu" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mtu || 1400))}"><span class="field-hint">1000–1500</span></div>
+          <div class="field"><label for="adv-l2tp-mru">MRU</label><input id="adv-l2tp-mru" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mru || 1400))}"><span class="field-hint">1000–1500</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-dns1">首选 DNS（留空 = 使用「设置」页的 DNS）</label><input id="adv-l2tp-dns1" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 114.114.114.114" value="${esc(dns[0] || '')}"></div>
-          <div class="field"><label for="adv-l2tp-dns2">备选 DNS（可选）</label><input id="adv-l2tp-dns2" type="text" inputmode="decimal" autocomplete="off" value="${esc(dns[1] || '')}"></div>
+          <div class="field"><label for="adv-l2tp-dns1">首选 DNS</label><input id="adv-l2tp-dns1" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 114.114.114.114" value="${esc(dns[0] || '')}"><span class="field-hint">留空 = 使用「设置」页的 DNS</span></div>
+          <div class="field"><label for="adv-l2tp-dns2">备选 DNS</label><input id="adv-l2tp-dns2" type="text" inputmode="decimal" autocomplete="off" value="${esc(dns[1] || '')}"><span class="field-hint">可选</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-local-id">本地标识（ipsec leftid，可选）</label><input id="adv-l2tp-local-id" type="text" maxlength="64" placeholder="留空 = 不校验标识" value="${esc(v.local_id || '')}"></div>
-          <div class="field"><label for="adv-l2tp-remote-id">对方标识（ipsec rightid，可选）</label><input id="adv-l2tp-remote-id" type="text" maxlength="64" placeholder="留空 = 客户端标识任意" value="${esc(v.remote_id || '')}"></div>
+          <div class="field"><label for="adv-l2tp-local-id">本地标识</label><input id="adv-l2tp-local-id" type="text" maxlength="64" placeholder="留空 = 不校验标识" value="${esc(v.local_id || '')}"><span class="field-hint">ipsec leftid，可选</span></div>
+          <div class="field"><label for="adv-l2tp-remote-id">对方标识</label><input id="adv-l2tp-remote-id" type="text" maxlength="64" placeholder="留空 = 客户端标识任意" value="${esc(v.remote_id || '')}"><span class="field-hint">ipsec rightid，可选</span></div>
         </div>
         <div class="subtle">爱快 L2TP 客户端里的「本地标识 / 对方标识」就是这两项：我们填「本地标识」= 客户端里的「对方标识」，我们填「对方标识」= 客户端里的「本地标识」。留空不加限制（保持现状）。</div>
       </div>
@@ -181,20 +188,20 @@
           </div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-echo-iv">LCP echo 间隔（秒）</label><input id="adv-l2tp-echo-iv" type="number" min="1" max="120" step="1" value="${esc(String(v.lcp_echo_interval || 10))}"></div>
-          <div class="field"><label for="adv-l2tp-echo-fail">LCP echo 失败上限（0 = 永不掉线）</label><input id="adv-l2tp-echo-fail" type="number" min="0" max="10" step="1" value="${esc(String(v.lcp_echo_failure || 0))}"></div>
+          <div class="field"><label for="adv-l2tp-echo-iv">LCP echo 间隔</label><input id="adv-l2tp-echo-iv" type="number" min="1" max="120" step="1" value="${esc(String(v.lcp_echo_interval || 10))}"><span class="field-hint">秒</span></div>
+          <div class="field"><label for="adv-l2tp-echo-fail">LCP echo 失败上限</label><input id="adv-l2tp-echo-fail" type="number" min="0" max="10" step="1" value="${esc(String(v.lcp_echo_failure || 0))}"><span class="field-hint">0 = 永不掉线</span></div>
         </div>
         <div class="subtle">默认 10 / 0（只发探测、永不因它踢客户端）是按爱快客户端调过的抗丢包值；不要改成大于 0 的失败上限，爱快不应答 LCP echo 会被误踢。</div>
       </div>
       <div class="drawer-section">
         <h3>IPsec 提议</h3>
-        <div class="field"><label for="adv-l2tp-ike">IKE 提案（ike=，算法用逗号分隔，! 表示强制）</label><input id="adv-l2tp-ike" type="text" spellcheck="false" placeholder="${ikeDefault}" value="${esc(v.ike_suites || '')}"></div>
-        <div class="field"><label for="adv-l2tp-esp">ESP 提案（esp=）</label><input id="adv-l2tp-esp" type="text" spellcheck="false" placeholder="${espDefault}" value="${esc(v.esp_suites || '')}"></div>
+        <div class="field"><label for="adv-l2tp-ike">IKE 提案</label><input id="adv-l2tp-ike" type="text" spellcheck="false" placeholder="${ikeDefault}" value="${esc(v.ike_suites || '')}"><span class="field-hint">ike=，算法用逗号分隔，! 表示强制</span></div>
+        <div class="field"><label for="adv-l2tp-esp">ESP 提案</label><input id="adv-l2tp-esp" type="text" spellcheck="false" placeholder="${espDefault}" value="${esc(v.esp_suites || '')}"><span class="field-hint">esp=</span></div>
         <div class="subtle">留空 = 默认列表（含 3des 兜底）。严格策略可只填 aes256-sha256-modp3072! / aes256-sha256!，需要更老的客户端时再加 3des-sha1-modp1024。</div>
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
-        <div class="field"><label for="adv-l2tp-extra">pppd 额外选项（每行一条，留空 = 无）</label><textarea id="adv-l2tp-extra" rows="3" spellcheck="false" placeholder="asyncmap 0">${esc(v.extra_config || '')}</textarea></div>
+        <div class="field"><label for="adv-l2tp-extra">pppd 额外选项</label><textarea id="adv-l2tp-extra" rows="3" spellcheck="false" placeholder="asyncmap 0">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条，留空 = 无</span></div>
         <div class="subtle">白名单：asyncmap、ipcp-accept-local、ipcp-accept-remote、usepeerdns、lcp-restart、lcp-max-terminate、lcp-max-configure、lcp-max-failure。plugin/connect/logfile 等一律拒绝。</div>
       </div>`;
     }
@@ -207,20 +214,21 @@
       return `<div class="drawer-section">
         <h3>WireGuard 参数</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-wg-mtu">接口与客户端 MTU（1280–1500，默认 1420）</label><input id="adv-wg-mtu" type="number" min="1280" max="1500" step="1" value="${esc(String(v.mtu || 1420))}"></div>
-          <div class="field"><label for="adv-wg-keepalive">客户端心跳 PersistentKeepalive（秒，0 = 关闭，默认 10）</label><input id="adv-wg-keepalive" type="number" min="0" max="65535" step="1" value="${esc(String(ka))}"></div>
+          <div class="field"><label for="adv-wg-mtu">接口与客户端 MTU</label><input id="adv-wg-mtu" type="number" min="1280" max="1500" step="1" value="${esc(String(v.mtu || 1420))}"><span class="field-hint">1280–1500，默认 1420</span></div>
+          <div class="field"><label for="adv-wg-keepalive">客户端心跳 PersistentKeepalive</label><input id="adv-wg-keepalive" type="number" min="0" max="65535" step="1" value="${esc(String(ka))}"><span class="field-hint">秒，0 = 关闭，默认 10</span></div>
         </div>
         <div class="subtle">心跳只影响给客户端导出的配置（PersistentKeepalive）；默认 10 秒与爱快 V4 一致。</div>
       </div>
       <div class="drawer-section">
         <h3>客户端路由与密钥</h3>
-        <div class="field"><label for="adv-wg-mode">客户端允许目标网段（AllowedIPs）</label><select id="adv-wg-mode">
+        <div class="field"><label for="adv-wg-mode">客户端允许目标网段</label><select id="adv-wg-mode">
           ${opt('all', '全部流量（0.0.0.0/0，全局代理）', mode)}
           ${opt('tunnel', '仅隧道网段（10.66.0.0/24，分流）', mode)}
           ${opt('custom', '自定义网段（下方逐行填写）', mode)}
-        </select></div>
-        <div class="field" id="adv-wg-allowed-wrap"><label for="adv-wg-allowed">自定义允许目标网段（CIDR 每行一条，仅“自定义”模式生效）</label><textarea id="adv-wg-allowed" rows="2" placeholder="192.168.10.0/24">${esc((v.allowed_ips || []).join('\n'))}</textarea></div>
-        <label class="service-check"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span>使用预共享密钥（PresharedKey，两端须一致）</span></label>
+        </select><span class="field-hint">写入客户端配置的 AllowedIPs。</span></div>
+        <div class="field" id="adv-wg-allowed-wrap"><label for="adv-wg-allowed">自定义允许目标网段</label><textarea id="adv-wg-allowed" rows="2" placeholder="192.168.10.0/24">${esc((v.allowed_ips || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，仅“自定义”模式生效</span></div>
+        <label class="service-check"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span>使用预共享密钥</span></label>
+        <span class="field-hint">PresharedKey，两端须一致。</span>
         <div class="subtle">关闭后服务端与客户端配置都不再带 PresharedKey，仅靠公私钥配对（兼容只用公钥的客户端）。</div>
       </div>
       <div class="drawer-section">
@@ -231,7 +239,7 @@
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
-        <div class="field"><label for="adv-wg-extra">[Interface] 额外键值（每行一条 Key = Value，留空 = 无）</label><textarea id="adv-wg-extra" rows="2" spellcheck="false" placeholder="FwMark = 0x1234">${esc(v.extra_config || '')}</textarea></div>
+        <div class="field"><label for="adv-wg-extra">[Interface] 额外键值</label><textarea id="adv-wg-extra" rows="2" spellcheck="false" placeholder="FwMark = 0x1234">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条 Key = Value，留空 = 无</span></div>
         <div class="subtle">白名单：FwMark、SaveConfig、Table。PreUp/PostUp/PreDown/PostDown 等能执行命令的键一律拒绝。</div>
       </div>`;
     }
@@ -260,7 +268,8 @@
             <div class="field"><label for="service-pool-start-${name}">地址池起始 IP</label><input id="service-pool-start-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}"></div>
             <div class="field"><label for="service-pool-end-${name}">地址池结束 IP</label><input id="service-pool-end-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}"></div>
           </div>
-          ${name === 'openvpn' ? `<label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 兼容（migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no）</span></label>` : ''}
+          ${name === 'openvpn' ? `<label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 兼容</span></label>
+          <span class="field-hint">migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no。</span>` : ''}
           <div class="subtle">端口、地址池、开机自启、LZO 兼容与协议参数一起保存：写配置 → 重放防火墙端口 → 重启该服务。</div>
         </div>
         ${name === 'openvpn' ? renderOpenVPNAdvancedFields(v) : ''}
@@ -286,11 +295,10 @@
       const rotateBtn = $('#adv-wg-rotate');
       if (rotateBtn) rotateBtn.addEventListener('click', rotateWireGuardServerKey);
       if (name === 'openvpn') {
-        ['adv-proto', 'adv-tls-mode', 'adv-verify', 'adv-auth-mode', 'svc-adv-lzo'].forEach((id) => {
+        ['adv-proto', 'adv-tls-mode', 'adv-verify', 'adv-auth-mode', 'adv-cipher', 'svc-adv-lzo'].forEach((id) => {
           const el = $('#' + id);
           if (el) el.addEventListener('change', updateIKuaiPreview);
         });
-        document.querySelectorAll('[data-adv-cipher]').forEach((el) => el.addEventListener('change', updateIKuaiPreview));
         updateIKuaiPreview();
       }
     }
@@ -306,8 +314,7 @@
       setSel('adv-auth-mode', d.auth_mode, 'user-pass');
       setSel('adv-auth-digest', d.auth_digest, 'SHA256');
       setSel('adv-tls-version', d.tls_version_min, '1.2');
-      const ciphers = d.data_ciphers || [];
-      document.querySelectorAll('[data-adv-cipher]').forEach((el) => { el.checked = ciphers.includes(el.value); });
+      setSel('adv-cipher', (d.data_ciphers || [])[0], 'AES-256-GCM');
       setVal('adv-mtu', d.tun_mtu > 0 ? d.tun_mtu : '');
       setVal('adv-reneg', d.reneg_sec || 0);
       setVal('adv-ping', d.keepalive_ping || 5);
@@ -330,7 +337,7 @@
         tls_mode: val('adv-tls-mode', 'tls-auth'),
         verify_client_cert: val('adv-verify', 'require'),
         auth_mode: val('adv-auth-mode', 'user-pass'),
-        data_ciphers: Array.from(document.querySelectorAll('[data-adv-cipher]:checked')).map((el) => el.value)
+        data_ciphers: [val('adv-cipher', 'AES-256-GCM')]
       };
     }
 
@@ -443,8 +450,7 @@
       }
       if (name === 'openvpn') {
         payload.lzo = !!($('#svc-adv-lzo') || {}).checked;
-        const ciphers = Array.from(document.querySelectorAll('[data-adv-cipher]:checked')).map((el) => el.value);
-        if (!ciphers.length) return fail('至少勾选一个加密算法');
+        const ciphers = [($('#adv-cipher') || {}).value || 'AES-256-GCM'];
         const lines = (id) => ($('#' + id) ? $('#' + id).value : '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
         payload.advanced = {
           proto: ($('#adv-proto') || {}).value || 'udp',

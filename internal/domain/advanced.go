@@ -29,12 +29,20 @@ type OpenVPNAdvanced struct {
 
 var DefaultOpenVPNCiphers = []string{"AES-256-GCM", "AES-128-GCM", "AES-256-CBC", "AES-128-CBC"}
 
+// AllowedOpenVPNCiphers 是可写进 OpenVPN data-ciphers 的算法（AEAD 与 CBC 两类；
+// CFB/OFB 变体不是合法数据信道模式，BF/DES/RC2/CAST5/SEED 在 OpenSSL 3 已移除，
+// 爱快下拉里虽能看到也不要选）。前端下拉按「AEAD 优先 → CBC」排列，全部列出。
 var AllowedOpenVPNCiphers = map[string]bool{
 	"AES-256-GCM":       true,
+	"AES-192-GCM":       true,
 	"AES-128-GCM":       true,
 	"CHACHA20-POLY1305": true,
 	"AES-256-CBC":       true,
+	"AES-192-CBC":       true,
 	"AES-128-CBC":       true,
+	"CAMELLIA-256-CBC":  true,
+	"CAMELLIA-192-CBC":  true,
+	"CAMELLIA-128-CBC":  true,
 }
 
 // effective fills zero values with the historical defaults.

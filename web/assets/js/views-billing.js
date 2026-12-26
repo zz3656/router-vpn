@@ -132,19 +132,19 @@
       const body = $('#drawer-body');
       body.innerHTML = `<form id="rule-form" class="stack billing-form">
         <div class="field"><label for="rule-name">规则名称</label><input id="rule-name" type="text" maxlength="40" placeholder="例如：标准 100G / 月" value="${esc(rule ? rule.name : '')}" required></div>
-        <div class="field"><label for="rule-description">说明（可选）</label><input id="rule-description" type="text" maxlength="200" placeholder="例如：适合普通办公用户" value="${esc(rule ? rule.description || '' : '')}"></div>
+        <div class="field"><label for="rule-description">说明</label><input id="rule-description" type="text" maxlength="200" placeholder="例如：适合普通办公用户" value="${esc(rule ? rule.description || '' : '')}"><span class="field-hint">可选</span></div>
         <div class="field-row">
           <div class="field"><label for="rule-cycle-mode">套餐类型 / 周期</label><select id="rule-cycle-mode">
             ${billingCycleOptions(mode)}
           </select></div>
-          <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数（1-366）</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"></div>
+          <div class="field" id="rule-cycle-days-wrap" ${mode === 'custom' ? '' : 'hidden'}><label for="rule-cycle-days">自定义天数</label><input id="rule-cycle-days" type="number" min="1" max="366" step="1" value="${esc(days)}"><span class="field-hint">1-366</span></div>
         </div>
-        <div class="field"><label for="rule-quota">每周期流量配额（GiB，0 = 不限量）</label><input id="rule-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"></div>
+        <div class="field"><label for="rule-quota">每周期流量配额</label><input id="rule-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"><span class="field-hint">GiB，0 = 不限量</span></div>
         <div class="field-row">
-          <div class="field"><label for="rule-upload">上行限制（0 = 不限速）</label><div class="unit-input"><input id="rule-upload" type="number" min="0" step="1" value="${esc(rule ? kbpsToMbpsText(rule.upload_kbps) : 0)}"><select id="rule-upload-unit" data-prev-unit="mbps" aria-label="上行列速单位">${rateUnitOptions('mbps')}</select></div></div>
-          <div class="field"><label for="rule-download">下行限制（0 = 不限速）</label><div class="unit-input"><input id="rule-download" type="number" min="0" step="1" value="${esc(rule ? kbpsToMbpsText(rule.download_kbps) : 0)}"><select id="rule-download-unit" data-prev-unit="mbps" aria-label="下行限速单位">${rateUnitOptions('mbps')}</select></div></div>
+          <div class="field"><label for="rule-upload">上行限制</label><div class="unit-input"><input id="rule-upload" type="number" min="0" step="1" value="${esc(rule ? kbpsToMbpsText(rule.upload_kbps) : 0)}"><select id="rule-upload-unit" data-prev-unit="mbps" aria-label="上行列速单位">${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
+          <div class="field"><label for="rule-download">下行限制</label><div class="unit-input"><input id="rule-download" type="number" min="0" step="1" value="${esc(rule ? kbpsToMbpsText(rule.download_kbps) : 0)}"><select id="rule-download-unit" data-prev-unit="mbps" aria-label="下行限速单位">${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
         </div>
-        <div class="field"><label for="rule-price">流量单价（元/GiB，0 = 不按金额扣费）</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"></div>
+        <div class="field"><label for="rule-price">流量单价</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"><span class="field-hint">元/GiB，0 = 不按金额扣费</span></div>
         <p class="form-error" id="rule-error" role="alert"></p>
         <div class="dialog-actions" style="justify-content:flex-start">
           <button type="submit" class="primary">${isEdit ? '保存规则' : '创建规则'}</button>
@@ -196,26 +196,26 @@
         panel = `<div class="drawer-section">
             <h3>规则名称与周期</h3>
             <div class="field"><label for="rule-wizard-name">规则名称</label><input id="rule-wizard-name" type="text" maxlength="40" placeholder="例如：标准 100G / 月" value="${esc(w.name)}"></div>
-            <div class="field"><label for="rule-wizard-desc">说明（可选）</label><input id="rule-wizard-desc" type="text" maxlength="200" placeholder="例如：适合普通网吧客户" value="${esc(w.description)}"></div>
+            <div class="field"><label for="rule-wizard-desc">说明</label><input id="rule-wizard-desc" type="text" maxlength="200" placeholder="例如：适合普通网吧客户" value="${esc(w.description)}"><span class="field-hint">可选</span></div>
             <div class="field"><label for="rule-wizard-cycle">套餐类型 / 周期</label><select id="rule-wizard-cycle">${billingCycleOptions(w.cycleMode)}</select>
               <div class="subtle">周期套餐在自然周/月/季度/年结束后自动清零并恢复；流量套餐（不限时间）用完为止。</div></div>
           </div>`;
       } else if (step === 2) {
-        const unlimitedLabel = w.cycleMode === 'none' ? '总流量配额（GiB，0 = 不限量）' : '每周期流量配额（GiB，0 = 不限量）';
+        const unlimitedLabel = w.cycleMode === 'none' ? '总流量配额' : '每周期流量配额';
         panel = `<div class="drawer-section">
             <h3>流量配额与限速</h3>
-            <div class="field"><label for="rule-wizard-quota">${esc(unlimitedLabel)}</label><input id="rule-wizard-quota" type="number" min="0" step="0.01" value="${esc(w.quotaGb)}"></div>
+            <div class="field"><label for="rule-wizard-quota">${esc(unlimitedLabel)}</label><input id="rule-wizard-quota" type="number" min="0" step="0.01" value="${esc(w.quotaGb)}"><span class="field-hint">GiB；0 = 不限量。</span></div>
             <div class="field-row">
-              <div class="field"><label for="rule-wizard-upload">上行限制（0 = 不限速）</label><div class="unit-input"><input id="rule-wizard-upload" type="number" min="0" step="1" value="${esc(w.upload)}"><select id="rule-wizard-upload-unit" data-prev-unit="${esc(w.uploadUnit || 'mbps')}" aria-label="上行限速单位">${rateUnitOptions(w.uploadUnit)}</select></div></div>
-              <div class="field"><label for="rule-wizard-download">下行限制（0 = 不限速）</label><div class="unit-input"><input id="rule-wizard-download" type="number" min="0" step="1" value="${esc(w.download)}"><select id="rule-wizard-download-unit" data-prev-unit="${esc(w.downloadUnit || 'mbps')}" aria-label="下行限速单位">${rateUnitOptions(w.downloadUnit)}</select></div></div>
+              <div class="field"><label for="rule-wizard-upload">上行限制</label><div class="unit-input"><input id="rule-wizard-upload" type="number" min="0" step="1" value="${esc(w.upload)}"><select id="rule-wizard-upload-unit" data-prev-unit="${esc(w.uploadUnit || 'mbps')}" aria-label="上行限速单位">${rateUnitOptions(w.uploadUnit)}</select></div><span class="field-hint">0 = 不限速</span></div>
+              <div class="field"><label for="rule-wizard-download">下行限制</label><div class="unit-input"><input id="rule-wizard-download" type="number" min="0" step="1" value="${esc(w.download)}"><select id="rule-wizard-download-unit" data-prev-unit="${esc(w.downloadUnit || 'mbps')}" aria-label="下行限速单位">${rateUnitOptions(w.downloadUnit)}</select></div><span class="field-hint">0 = 不限速</span></div>
             </div>
             <div class="subtle">配额是流量（双向之和，达到后自动停用该用户，新周期后恢复）。限速是带宽速率，右侧可选单位：1 Mbps（兆） = 1000 kbit/s，10 兆宽带填 10 Mbps（约 1.25 MB/s）；0 表示不限速。</div>
           </div>`;
       } else {
         panel = `<div class="drawer-section">
             <h3>流量单价与确认</h3>
-            <div class="field"><label for="rule-wizard-price">流量单价（元/GiB，0 = 不按金额扣费）</label><input id="rule-wizard-price" type="number" min="0" step="0.01" value="${esc(w.price)}">
-              <div class="subtle">大于 0 时按实际用量从用户预付费余额里扣费，余额不足会自动停用。</div></div>
+            <div class="field"><label for="rule-wizard-price">流量单价</label><input id="rule-wizard-price" type="number" min="0" step="0.01" value="${esc(w.price)}">
+              <span class="field-hint">元/GiB；0 = 不按金额扣费。大于 0 时按实际用量从用户预付费余额里扣费，余额不足会自动停用。</span></div>
             <div class="notice" id="rule-wizard-summary" aria-live="polite"></div>
           </div>`;
       }

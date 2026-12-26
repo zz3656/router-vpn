@@ -335,7 +335,7 @@ func ikuaiOpenVPNGuide(in ikuaiGuideInput) ikuaiGuide {
 	cipherNote := fmt.Sprintf("下拉里直接选「%s」（爱快 V4 客户端实测有此选项）；不要选 BF/DES/RC2/CAST5/SEED 等老算法或 none —— 服务端 data-ciphers 不含它们，握手会失败", cipher)
 	extraNote := fmt.Sprintf("一般不用填：下拉已能选到 %s", cipher)
 	if !inDropdown {
-		cipherNote = fmt.Sprintf("爱快下拉里没看到「%s」（截图确认的选项里有 AES-256-GCM 与 AES-*-CBC 等）：先在下面「附加配置」写 cipher %s 兜底，或把服务端 data-ciphers 首选改成 AES-256-GCM", cipher, cipher)
+		cipherNote = fmt.Sprintf("爱快下拉里没看到「%s」（截图确认的选项里有 AES-256-GCM 与 AES-*-CBC 等）：先在下面「附加配置」写 cipher %s 兜底，或把服务端加密算法改成 AES-256-GCM", cipher, cipher)
 		extraNote = fmt.Sprintf("必填：下拉没有 %s，用这行强制指定", cipher)
 	}
 	lzoValue := "保持默认开启"

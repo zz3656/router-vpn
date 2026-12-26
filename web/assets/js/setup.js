@@ -109,9 +109,10 @@
           <h2>第 1 步 · 管理员密码与安全入口</h2>
           ${pwBlock}
           <div class="setup-entry-block">
-            <label class="service-check"><input type="checkbox" id="setup-entry-enabled" ${d.entry_enabled ? 'checked' : ''}><span><strong>启用安全入口</strong>（只有地址后带上安全入口才能打开面板）</span></label>
+            <label class="service-check"><input type="checkbox" id="setup-entry-enabled" ${d.entry_enabled ? 'checked' : ''}><span><strong>启用安全入口</strong></span></label>
+            <span class="field-hint">只有地址后带上安全入口才能打开面板。</span>
             <div class="field-row">
-              <div class="field"><label for="setup-entry-path">安全入口（6-32 位小写字母或数字）</label><input id="setup-entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(d.entry_path || '')}" placeholder="例如 ${esc(setupRandomEntry())}"></div>
+              <div class="field"><label for="setup-entry-path">安全入口</label><input id="setup-entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(d.entry_path || '')}" placeholder="例如 ${esc(setupRandomEntry())}"><span class="field-hint">6-32 位小写字母或数字</span></div>
               <div class="field"><label>&nbsp;</label><button type="button" id="setup-entry-gen">随机生成</button></div>
             </div>
             <div class="subtle">安全访问地址：<code id="setup-entry-url">${esc(d.entry_url || '')}</code>。访问 <code>http://${esc(host)}:${esc(String(port))}/</code>（不带入口）会返回 404。之后可在「设置 → 安全入口」里修改或关闭。</div>
@@ -139,15 +140,15 @@
             <div class="field"><label for="setup-rule-cycle">周期</label><select id="setup-rule-cycle">
               <option value="month">每月</option><option value="quarter">每季</option><option value="year">每年</option><option value="week">每周</option><option value="custom">自定义天数</option><option value="none">不限周期（流量套餐）</option>
             </select></div>
-            <div class="field" id="setup-rule-days-field" hidden><label for="setup-rule-days">自定义天数（1-366）</label><input id="setup-rule-days" type="number" min="1" max="366" step="1" value="30"></div>
+            <div class="field" id="setup-rule-days-field" hidden><label for="setup-rule-days">自定义天数</label><input id="setup-rule-days" type="number" min="1" max="366" step="1" value="30"><span class="field-hint">1-366</span></div>
           </div>
           <div class="field-row">
-            <div class="field"><label for="setup-rule-quota">流量配额（GiB，0 = 不限）</label><input id="setup-rule-quota" type="number" min="0" step="0.1" value="100"></div>
-            <div class="field"><label for="setup-rule-price">单价（元/GB，0 = 不计费）</label><input id="setup-rule-price" type="number" min="0" step="0.01" value="0"></div>
+            <div class="field"><label for="setup-rule-quota">流量配额</label><input id="setup-rule-quota" type="number" min="0" step="0.1" value="100"><span class="field-hint">GiB，0 = 不限</span></div>
+            <div class="field"><label for="setup-rule-price">单价</label><input id="setup-rule-price" type="number" min="0" step="0.01" value="0"><span class="field-hint">元/GB，0 = 不计费</span></div>
           </div>
           <div class="field-row">
-            <div class="field"><label for="setup-rule-up">上行限速（0 = 不限）</label><div class="unit-input"><input id="setup-rule-up" type="number" min="0" step="0.1" value="0"><select id="setup-rule-up-unit">${rateUnitOptions('Mbps')}</select></div></div>
-            <div class="field"><label for="setup-rule-down">下行限速（0 = 不限）</label><div class="unit-input"><input id="setup-rule-down" type="number" min="0" step="0.1" value="0"><select id="setup-rule-down-unit">${rateUnitOptions('Mbps')}</select></div></div>
+            <div class="field"><label for="setup-rule-up">上行限速</label><div class="unit-input"><input id="setup-rule-up" type="number" min="0" step="0.1" value="0"><select id="setup-rule-up-unit">${rateUnitOptions('Mbps')}</select></div><span class="field-hint">0 = 不限</span></div>
+            <div class="field"><label for="setup-rule-down">下行限速</label><div class="unit-input"><input id="setup-rule-down" type="number" min="0" step="0.1" value="0"><select id="setup-rule-down-unit">${rateUnitOptions('Mbps')}</select></div><span class="field-hint">0 = 不限</span></div>
           </div>
           <div class="setup-actions">
             <button type="button" id="setup-rule-add">添加这条规则</button>
@@ -169,9 +170,9 @@
           </div>
           <div class="field-row">
             <div class="field"><label for="setup-user-rule">计费规则</label><select id="setup-user-rule"><option value="">不绑定规则（不限量）</option>${st.rules.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}</select></div>
-            ${es.l2tp ? `<div class="field"><label for="setup-user-l2tp-psk">该用户 L2TP 预共享密钥（8-64 位）</label><input id="setup-user-l2tp-psk" type="text" spellcheck="false" autocomplete="off" value="${esc(st.userPSK || setupRandomPSK())}"></div>` : ''}
+            ${es.l2tp ? `<div class="field"><label for="setup-user-l2tp-psk">该用户 L2TP 预共享密钥</label><input id="setup-user-l2tp-psk" type="text" spellcheck="false" autocomplete="off" value="${esc(st.userPSK || setupRandomPSK())}"><span class="field-hint">8-64 位</span></div>` : ''}
           </div>
-          <div class="field"><label for="setup-user-note">备注（可选）</label><input id="setup-user-note" type="text" placeholder="如 测试账号" autocomplete="off"></div>
+          <div class="field"><label for="setup-user-note">备注</label><input id="setup-user-note" type="text" placeholder="如 测试账号" autocomplete="off"><span class="field-hint">可选</span></div>
           <div class="setup-actions">
             <button type="button" id="setup-user-add">添加这个用户</button>
             <button type="button" id="setup-step4-back">上一步</button>

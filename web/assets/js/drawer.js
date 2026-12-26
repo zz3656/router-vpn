@@ -65,11 +65,11 @@
           </div>
           <div class="drawer-section">
             <h3 id="services-section-title">开通服务与拨号限制</h3>
-            <div class="field"><label>开通服务（至少选择一项）</label>
+            <div class="field"><label>开通服务</label>
               <div class="service-checks">${serviceChecksHtml(allowed, 'user-service')}</div>
-              <div class="subtle">当前开通：${allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join('、')}。未勾选的服务会从认证/对端配置移除，正在使用的该协议会话会被断开。</div>
+              <span class="field-hint">至少选择一项。当前开通：${allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join('、')}。未勾选的服务会从认证/对端配置移除，正在使用的该协议会话会被断开。</span>
             </div>
-            <div class="field"><label for="user-max-sessions">最大同时拨号数（OpenVPN + L2TP，0 = 不限制）</label><input id="user-max-sessions" type="number" min="0" max="100" step="1" value="${Number(user.max_sessions || 0)}"><div class="subtle">超过上限时系统自动断开较早建立的会话；旧账号未设置时保持原有默认。</div></div>
+            <div class="field"><label for="user-max-sessions">最大同时拨号数</label><input id="user-max-sessions" type="number" min="0" max="100" step="1" value="${Number(user.max_sessions || 0)}"><span class="field-hint">OpenVPN + L2TP，0 = 不限制。超过上限时系统自动断开较早建立的会话；旧账号未设置时保持原有默认。</span></div>
           </div>
           <div class="drawer-section">
             <h3>备注</h3>
@@ -93,16 +93,16 @@
             </div>
             <div class="field-row">
               <div class="field"><label for="bill-cycle-mode">套餐类型 / 周期</label><select id="bill-cycle-mode"${ruleLocked}>${billingCycleOptions(cycleMode)}</select></div>
-              <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数（1-366）</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}></div>
+              <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}><span class="field-hint">1-366</span></div>
             </div>
-            <div class="field" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日（留空自动设为今天）</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"${ruleLocked}></div>
+            <div class="field" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"${ruleLocked}><span class="field-hint">留空自动设为今天</span></div>
             <div class="field-row">
-              <div class="field"><label for="bill-quota">每周期流量配额（GiB，0 = 不限量）</label><input id="bill-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"${ruleLocked}></div>
-              <div class="field"><label for="bill-price">流量单价（元/GiB，0 = 不按金额扣费）</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}></div>
+              <div class="field"><label for="bill-quota">每周期流量配额</label><input id="bill-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"${ruleLocked}><span class="field-hint">GiB，0 = 不限量</span></div>
+              <div class="field"><label for="bill-price">流量单价</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}><span class="field-hint">元/GiB，0 = 不按金额扣费</span></div>
             </div>
             <div class="field-row">
-              <div class="field"><label for="bill-upload">上行限制（0 = 不限速）</label><div class="unit-input"><input id="bill-upload" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(uploadKbps))}"${ruleLocked}><select id="bill-upload-unit" data-prev-unit="mbps" aria-label="上行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div></div>
-              <div class="field"><label for="bill-download">下行限制（0 = 不限速）</label><div class="unit-input"><input id="bill-download" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(downloadKbps))}"${ruleLocked}><select id="bill-download-unit" data-prev-unit="mbps" aria-label="下行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div></div>
+              <div class="field"><label for="bill-upload">上行限制</label><div class="unit-input"><input id="bill-upload" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(uploadKbps))}"${ruleLocked}><select id="bill-upload-unit" data-prev-unit="mbps" aria-label="上行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
+              <div class="field"><label for="bill-download">下行限制</label><div class="unit-input"><input id="bill-download" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(downloadKbps))}"${ruleLocked}><select id="bill-download-unit" data-prev-unit="mbps" aria-label="下行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
             </div>
             <div class="subtle">按双向流量累计；到达配额自动停用，新周期自动恢复（配额）或充值后恢复（余额）。周期/配额/限速的修改随底部“保存更改”提交。</div>
           </div>
@@ -111,7 +111,7 @@
             <div class="usage-summary">
               <div>预付费余额：<strong>${fmtMoney(balanceCents)}</strong></div>
               <form id="recharge-form" class="field-row" style="margin-top:8px">
-                <div class="field"><label for="recharge-amount">管理员手工充值（元）</label><input id="recharge-amount" type="number" min="0.01" step="0.01" placeholder="例如 50"></div>
+                <div class="field"><label for="recharge-amount">管理员手工充值</label><input id="recharge-amount" type="number" min="0.01" step="0.01" placeholder="例如 50"><span class="field-hint">元</span></div>
                 <button type="submit">立即充值</button>
               </form>
               <p class="form-error" id="recharge-error" role="alert"></p>
@@ -172,8 +172,9 @@
           </div>
           <div class="drawer-section">
             <h3>订阅链接</h3>
-            <div class="field"><label for="sub-url">公开订阅地址（客户端凭它拉取配置，不需要登录面板）</label>
+            <div class="field"><label for="sub-url">公开订阅地址</label>
               <div class="password-input-line"><input id="sub-url" type="text" readonly value="${esc(S.drawerSub && S.drawerSub.username === user.username ? S.drawerSub.url : '')}" placeholder="${user.has_subscription ? '已生成订阅令牌（令牌只在生成时显示一次）' : '尚未生成订阅链接'}"><button type="button" id="sub-copy-btn">复制</button></div>
+              <span class="field-hint">客户端凭它拉取配置，不需要登录面板。</span>
             </div>
             <div class="actions-inline">
               <button type="button" id="sub-rotate-btn" class="primary">${user.has_subscription ? '重新生成' : '生成订阅链接'}</button>
@@ -577,7 +578,7 @@
               <div class="subtle" id="wizard-rule-summary"></div>
               ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
             </div>
-            <div class="field"><label for="wizard-max-sessions">最大同时拨号数（OpenVPN + L2TP，0 = 不限制）</label><input id="wizard-max-sessions" type="number" min="0" max="100" step="1" value="${esc(w.maxSessions)}"><div class="subtle">同时在线超过此数量时自动断开较早建立的会话；新账号默认 1。</div></div>
+            <div class="field"><label for="wizard-max-sessions">最大同时拨号数</label><input id="wizard-max-sessions" type="number" min="0" max="100" step="1" value="${esc(w.maxSessions)}"><span class="field-hint">OpenVPN + L2TP，0 = 不限制；新账号默认 1。同时在线超过此数量时自动断开较早建立的会话。</span></div>
             <div class="field"><label for="wizard-note">备注</label><input id="wizard-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明" value="${esc(w.note)}"></div>
             <div class="notice" id="wizard-summary" aria-live="polite"></div>
           </div>`;
