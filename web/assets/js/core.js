@@ -377,8 +377,18 @@
       }, S.refreshInterval * 1000);
     }
 
-    // 刷新控制区在概览页「实时监控」卡片头里，随整页渲染重建，所以每次渲染后重新
-    // 绑定（老节点随 innerHTML 一起丢弃，不会叠加监听）。
+    // 概览页首卡（健康状态条）里的刷新控制区：自动刷新开关 / 间隔 / 立即刷新。
+    // 随整页渲染重建，绑定由 bindRefreshControls() 负责（Phase 6d/6e）。
+    function refreshControlsHtml() {
+      return `<div class="refresh-controls health-refresh" role="group" aria-label="概览实时刷新控制">
+        <label class="switch refresh-switch" title="自动刷新（仅概览页实时数据）"><input type="checkbox" id="auto-refresh-toggle"${S.autoRefresh ? ' checked' : ''}><span class="switch-track"></span><span class="refresh-switch-label">自动刷新</span></label>
+        <select id="refresh-interval" aria-label="自动刷新间隔" title="自动刷新间隔">${REFRESH_INTERVALS.map((n) => `<option value="${n}"${n === S.refreshInterval ? ' selected' : ''}>${n} 秒</option>`).join('')}</select>
+        <button type="button" id="refresh-btn" title="立即刷新" aria-label="立即刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>刷新</span></button>
+      </div>`;
+    }
+
+    // 控件在概览页首卡里随整页渲染重建，所以每次渲染后重新绑定（老节点随 innerHTML
+    // 一起丢弃，不会叠加监听）。
     function bindRefreshControls() {
       const toggle = $('#auto-refresh-toggle');
       if (toggle) {

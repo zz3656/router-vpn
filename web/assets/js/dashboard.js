@@ -377,16 +377,7 @@
 
     function renderMonitorSection() {
       return `<section class="section">
-        <div class="section-head"><h2>实时监控</h2>
-          <div class="monitor-head-tools">
-            <span class="subtle" id="monitor-updated">接口吞吐与主机 TCP/UDP 连接 · ${refreshCadenceText()}</span>
-            <div class="refresh-controls" role="group" aria-label="概览实时刷新控制">
-              <label class="switch refresh-switch" title="自动刷新（仅概览页实时数据）"><input type="checkbox" id="auto-refresh-toggle"${S.autoRefresh ? ' checked' : ''}><span class="switch-track"></span><span class="refresh-switch-label">自动刷新</span></label>
-              <select id="refresh-interval" aria-label="自动刷新间隔" title="自动刷新间隔">${REFRESH_INTERVALS.map((n) => `<option value="${n}"${n === S.refreshInterval ? ' selected' : ''}>${n} 秒</option>`).join('')}</select>
-              <button type="button" id="refresh-btn" title="立即刷新" aria-label="立即刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>刷新</span></button>
-            </div>
-          </div>
-        </div>
+        <div class="section-head"><h2>实时监控</h2><span class="subtle" id="monitor-updated">接口吞吐与主机 TCP/UDP 连接 · ${refreshCadenceText()}</span></div>
         <div class="monitor-grid">
           <div class="panel traffic-panel">
             <div class="monitor-head">
