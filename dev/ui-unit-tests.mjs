@@ -259,4 +259,40 @@ check('ikuaiCipherHint / ikuaiRouteHint：下拉实测含 AES-256-GCM → 直接
   assert.match(r.route, /隧道网段/);
 });
 
+check('planSummary: 断线判断只信 drops_sessions，notes 也触发确认', () => {
+  const p = ctx.planSummary({
+    files: ['/opt/router-vpn/nat.sh', '/etc/router-vpn/openvpn/server.conf'],
+    steps: [
+      { unit: 'router-vpn-nat.service', action: 'restart', best_effort: true, note: '重载 NAT 与防火墙规则' },
+      { unit: 'router-vpn-openvpn.service', action: 'restart', drops_sessions: true, note: 'OpenVPN 客户端会断开并自动重连' },
+    ],
+  });
+  assert.equal(p.drops, true);
+  assert.equal(p.needsConfirm, true);
+  assert.equal(p.fileCount, 2);
+  assert.equal(p.lines.length, 2);
+  assert.match(p.text, /重启 router-vpn-openvpn\.service（在线客户端会断开并需要重连）：OpenVPN 客户端会断开并自动重连/);
+  assert.match(p.text, /重启 router-vpn-nat\.service（不影响现有连接）/);
+
+  const quiet = ctx.planSummary({ files: [], steps: [{ unit: 'router-vpn-nat.service', action: 'restart', best_effort: true }] });
+  assert.equal(quiet.drops, false);
+  assert.equal(quiet.needsConfirm, false);
+
+  const panelNote = ctx.planSummary({ steps: [], notes: ['面板将在新端口 28472 上重启，当前页面会断开'] });
+  assert.equal(panelNote.drops, false);
+  assert.equal(panelNote.needsConfirm, true);
+  assert.match(panelNote.text, /28472/);
+
+  const wgPool = ctx.planSummary({ files: ['/etc/wireguard/wg0.conf'], steps: [{ unit: 'router-vpn-nat.service', action: 'restart', best_effort: true }], notes: [] });
+  assert.equal(wgPool.drops, false, '只改 WireGuard 地址池不应报断线');
+
+  for (const bad of [undefined, null, {}, { steps: 'x', notes: 3, files: {} }]) {
+    const s = ctx.planSummary(bad);
+    assert.equal(s.drops, false);
+    assert.equal(s.needsConfirm, false);
+    assert.equal(s.fileCount, 0);
+    assert.equal(s.text, '');
+  }
+});
+
 console.log(`✓ pure.js 纯函数单测通过（${passed} 组）`);

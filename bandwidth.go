@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"router-vpn/internal/sysops"
 )
 
 var (
@@ -188,17 +190,11 @@ func (a *App) syncBandwidth(sessions []VPNSession) {
 	a.bandwidthMu.Unlock()
 }
 
+// writeExecutableAtomic 原子地替换可执行脚本（临时文件 + fsync + rename），
+// 避免 /bin/sh 读到写了一半的限速脚本。
 func writeExecutableAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0755); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0755); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
+	return sysops.WriteConfig(path, data, 0755)
 }

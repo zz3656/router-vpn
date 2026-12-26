@@ -498,18 +498,22 @@
         return;
       }
       const panelChanged = panelPort !== Number((S.status && S.status.panel_port) || 8080);
-      const changed = host !== (S.status.public_host || '') || dns.join(',') !== ((S.status.dns || []).join(','));
-      if (panelChanged) {
-        const ok = await confirmDialog('修改面板监听端口？', `保存后面板将在新端口 ${panelPort} 上重启，当前页面会自动跳转；请确保该端口未被防火墙或其它服务占用。`, '保存并重启面板');
-        if (!ok) return;
-      } else if (changed && Object.values(S.status.services || {}).some((s) => s.active)) {
-        const ok = await confirmDialog('保存全局设置？', '保存后运行中的 OpenVPN 或 L2TP/IPsec 服务可能重启，现有客户端需要重新连接。', '保存设置');
-        if (!ok) return;
-      }
       const button = $('#settings-save');
       button.disabled = true;
       try {
-        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ public_host: host, dns, panel_port: panelPort }) });
+        const body = { public_host: host, dns, panel_port: panelPort };
+        // 先预览（dry_run）：影响面由后端计划给出，界面不再猜「改了 DNS 大概要重启」。
+        const preview = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ...body, dry_run: true }) });
+        const impact = planSummary(preview && preview.plan);
+        if (impact.needsConfirm) {
+          const ok = await confirmDialog(
+            panelChanged ? '修改面板监听端口？' : '保存全局设置？',
+            impact.text + (panelChanged ? '；请确保该端口未被防火墙或其它服务占用。' : ''),
+            panelChanged ? '保存并重启面板' : '保存设置'
+          );
+          if (!ok) return;
+        }
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify(body) });
         const settingsFormEl = $('#settings-form');
         if (settingsFormEl) delete settingsFormEl.dataset.dirty;
         if (panelChanged) {

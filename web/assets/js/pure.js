@@ -203,3 +203,38 @@
         route: '「添加路由」至少填隧道网段',
       };
     }
+
+    // 变更计划（后端 dry_run 返回的 plan）→ 预览文案。纯函数，node 单测共用。
+    // 「会不会断线」只信 steps[].drops_sessions：预览与真正执行共用同一份计划，
+    // 界面不再自己猜「改了端口大概要重启吧」。
+    function planSummary(plan) {
+      const labels = {
+        reload: '在线同步', restart: '重启', start: '启动',
+        stop: '停止', enable: '设为开机自启', disable: '取消开机自启',
+      };
+      const p = plan && typeof plan === 'object' ? plan : {};
+      const steps = Array.isArray(p.steps) ? p.steps : [];
+      const notes = Array.isArray(p.notes) ? p.notes : [];
+      const files = Array.isArray(p.files) ? p.files : [];
+      const lines = [];
+      let drops = false;
+      for (const s of steps) {
+        if (!s || typeof s !== 'object' || !s.unit) continue;
+        const action = labels[s.action] || String(s.action || '操作');
+        let line = action + ' ' + s.unit;
+        line += s.drops_sessions ? '（在线客户端会断开并需要重连）' : '（不影响现有连接）';
+        if (s.note) line += '：' + s.note;
+        lines.push(line);
+        if (s.drops_sessions) drops = true;
+      }
+      const noteLines = notes.filter((n) => typeof n === 'string' && n);
+      for (const n of noteLines) lines.push(n);
+      return {
+        drops,
+        // 需要二次确认：会断线，或有不对应任何单元的影响（面板换端口等）。
+        needsConfirm: drops || noteLines.length > 0,
+        fileCount: files.length,
+        lines,
+        text: lines.join('；'),
+      };
+    }

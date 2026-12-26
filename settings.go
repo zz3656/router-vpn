@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -8,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"router-vpn/internal/sysops"
 )
 
 func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +37,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			WireGuardPort *int     `json:"wireguard_port"`
 			PanelPort     *int     `json:"panel_port"`
 			DNS           []string `json:"dns"`
+			DryRun        bool     `json:"dry_run"`
 		}
 		if err := decodeJSONBody(w, r, &req); err != nil {
 			writeErr(w, err)
@@ -44,19 +48,24 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, errBadRequest("settings.invalid_host", "公网地址需为 IPv4 或合法主机名，且不能包含端口"))
 			return
 		}
-		port := openVPNPortOf(a.State)
+		// 未指定的端口沿用当前值；当前值必须在锁内读——后台采样与其它请求随时会
+		// 改 state，这里无锁读会和写方竞争（Phase 3 审计里记的那处「无锁读」）。
+		a.mu.Lock()
+		cur := a.State
+		a.mu.Unlock()
+		port := openVPNPortOf(cur)
 		if req.OpenVPNPort != nil {
 			port = *req.OpenVPNPort
 		}
-		l2tpPort := l2tpPortOf(a.State)
+		l2tpPort := l2tpPortOf(cur)
 		if req.L2TPPort != nil {
 			l2tpPort = *req.L2TPPort
 		}
-		wgPort := wireGuardPortOf(a.State)
+		wgPort := wireGuardPortOf(cur)
 		if req.WireGuardPort != nil {
 			wgPort = *req.WireGuardPort
 		}
-		panelPort := panelPortOf(a.State)
+		panelPort := panelPortOf(cur)
 		if req.PanelPort != nil {
 			panelPort = *req.PanelPort
 		}
@@ -87,12 +96,16 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		panelChanged, err := a.saveSettings(host, dns, port, l2tpPort, wgPort, panelPort)
+		panelChanged, plan, err := a.saveSettings(host, dns, port, l2tpPort, wgPort, panelPort, req.DryRun)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged})
+		if req.DryRun {
+			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": plan})
+			return
+		}
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged, "plan": plan})
 		if panelChanged {
 			schedulePanelRestart()
 		}
@@ -171,38 +184,17 @@ func (a *App) setServicePort(name string, port int) error {
 	if port == 500 || port == 4500 {
 		return errBadRequest("service.port", fmt.Sprintf("端口 %d 已被 IPsec 固定端口占用", port))
 	}
+	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
+		return errBadRequest("service.invalid", "未知服务")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if port == panelPortOf(a.State) {
-		return errBadRequest("service.port", fmt.Sprintf("端口 %d 已被面板占用", port))
+	if err := validateServicePortFor(a.State, name, port); err != nil {
+		return asBadRequest("service.port", err)
 	}
-	ovpnPort := openVPNPortOf(a.State)
-	l2tpPort := l2tpPortOf(a.State)
-	wgPort := wireGuardPortOf(a.State)
-	switch name {
-	case "openvpn":
-		if port == l2tpPort || port == wgPort {
-			return errBadRequest("service.port", "OpenVPN 不能与 L2TP 或 WireGuard 使用相同端口")
-		}
-		if port == ovpnPort {
-			return nil
-		}
-	case "l2tp":
-		if port == ovpnPort || port == wgPort {
-			return errBadRequest("service.port", "L2TP 不能与 OpenVPN 或 WireGuard 使用相同端口")
-		}
-		if port == l2tpPort {
-			return nil
-		}
-	case "wireguard":
-		if port == ovpnPort || port == l2tpPort {
-			return errBadRequest("service.port", "WireGuard 不能与 OpenVPN 或 L2TP 使用相同端口")
-		}
-		if port == wgPort {
-			return nil
-		}
-	default:
-		return errBadRequest("service.invalid", "未知服务")
+	cur := map[string]int{"openvpn": openVPNPortOf(a.State), "l2tp": l2tpPortOf(a.State), "wireguard": wireGuardPortOf(a.State)}[name]
+	if port == cur {
+		return nil
 	}
 	oldState := a.State
 	switch name {
@@ -213,49 +205,8 @@ func (a *App) setServicePort(name string, port int) error {
 	case "wireguard":
 		a.State.WireGuardPort = port
 	}
-	if err := a.saveLocked(); err != nil {
-		a.State = oldState
-		return asInternal("service.save", err)
-	}
-	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-		return nil
-	}
-	switch name {
-	case "openvpn":
-		if err := writeOpenVPNServerConfig(a.State); err != nil {
-			return asInternal("service.config", err)
-		}
-	case "l2tp":
-		if err := writeL2TPConfigs(a.State); err != nil {
-			return asInternal("service.config", err)
-		}
-	case "wireguard":
-		if err := writeWireGuardConfig(a.State); err != nil {
-			return asInternal("service.config", err)
-		}
-	}
-	if err := writeNATScript(a.State); err != nil {
-		return asInternal("service.config", err)
-	}
-	_ = runSystemctl("restart", "router-vpn-nat.service")
-	switch name {
-	case "openvpn":
-		if isActive("router-vpn-openvpn.service") {
-			return asInternal("service.restart", restartUnit("router-vpn-openvpn.service"))
-		}
-	case "l2tp":
-		if isActive("strongswan-starter.service") && isActive("xl2tpd.service") {
-			if err := restartUnit("strongswan-starter.service"); err != nil {
-				return asInternal("service.restart", err)
-			}
-			return asInternal("service.restart", restartUnit("xl2tpd.service"))
-		}
-	case "wireguard":
-		if isActive("wg-quick@wg0.service") {
-			return asInternal("service.restart", restartUnit("wg-quick@wg0.service"))
-		}
-	}
-	return nil
+	plan := planForServiceChange(name, []string{"port"}, a.probeActive(serviceUnits(name)))
+	return a.commitServicePlan(plan, oldState, []string{name, "nat"})
 }
 
 func (a *App) setServicePool(name, start, end string) error {
@@ -280,111 +231,125 @@ func (a *App) setServicePool(name, start, end string) error {
 	default:
 		return errBadRequest("service.invalid", fmt.Sprintf("未知服务：%s", name))
 	}
-	if err := a.saveLocked(); err != nil {
-		a.State = oldState
-		return asInternal("service.save", err)
-	}
-	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-		return nil
-	}
-	switch name {
-	case "openvpn":
-		if err := writeOpenVPNServerConfig(a.State); err != nil {
-			return asInternal("service.config", err)
-		}
-		if isActive("router-vpn-openvpn.service") {
-			return asInternal("service.restart", restartUnit("router-vpn-openvpn.service"))
-		}
-	case "l2tp":
-		if err := writeL2TPConfigs(a.State); err != nil {
-			return asInternal("service.config", err)
-		}
-		if isActive("xl2tpd.service") {
-			return asInternal("service.restart", restartUnit("xl2tpd.service"))
-		}
-	case "wireguard":
-		// WireGuard has no DHCP: a pool change only affects future user
-		// creation, so no daemon restart is needed.
-	}
-	return nil
+	plan := planForServiceChange(name, []string{"pool"}, a.probeActive(serviceUnits(name)))
+	return a.commitServicePlan(plan, oldState, []string{name, "nat"})
 }
 
-func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort, panelPort int) (bool, error) {
+// planForSettingsChange 算出全局设置保存会重写哪些文件、重启哪些守护进程。
+// 端口变了才需要重载 NAT（nat.sh 里写着端口）；公网地址/DNS 变化分别只影响
+// L2TP（left=公网地址）与 OpenVPN（推送 DNS）。面板端口变化不在计划里执行
+// （由调用方在响应写完后异步重启面板），只作为影响说明。
+func planForSettingsChange(changed []string, active map[string]bool, panelPort int) sysops.Plan {
+	plan := sysops.NewPlan()
+	plan.Files = managedFilesAll()
+	has := func(label string) bool { return containsString(changed, label) }
+	if has("openvpn_port") || has("l2tp_port") || has("wireguard_port") || has("panel_port") {
+		plan.Steps = append(plan.Steps, sysops.Step{
+			Unit:       natUnit,
+			Action:     sysops.ActionRestart,
+			BestEffort: true,
+			Note:       "重载 NAT 与防火墙规则",
+		})
+	}
+	if has("openvpn_port") || has("dns") {
+		for _, u := range serviceUnits("openvpn") {
+			if active[u] {
+				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "OpenVPN 客户端会断开并自动重连"})
+			}
+		}
+	}
+	if has("l2tp_port") || has("public_host") {
+		for _, u := range serviceUnits("l2tp") {
+			if active[u] {
+				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "L2TP 客户端会断开并自动重连"})
+			}
+		}
+	}
+	if has("wireguard_port") {
+		for _, u := range serviceUnits("wireguard") {
+			if active[u] {
+				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "WireGuard 客户端会断开并自动重连"})
+			}
+		}
+	}
+	if has("panel_port") {
+		plan.Notes = append(plan.Notes, fmt.Sprintf("面板将在新端口 %d 上重启，当前页面会断开", panelPort))
+	}
+	return plan
+}
+
+// settingsError 把通用提交错误换成 settings.* 机器码：全局设置接口一直用这套码，
+// 前端与 docs/api-contract.md 都按它分支。
+func settingsError(err error) error {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return err
+	}
+	mapped := map[string]string{
+		"service.save":     "settings.save",
+		"service.config":   "settings.config",
+		"service.restart":  "settings.restart",
+		"service.rollback": "settings.rollback",
+	}
+	code, ok := mapped[ae.Code]
+	if !ok {
+		return err
+	}
+	return &apiError{Status: ae.Status, Code: code, Message: ae.Message, Cause: ae.Cause}
+}
+
+// saveSettings 保存全局设置。dryRun 为真时只返回影响面（计划），不落盘、不写
+// 配置、不重启；真正执行时任何一步失败都会把 state 与配置一起退回原值。
+func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort, panelPort int, dryRun bool) (bool, sysops.Plan, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	hostChanged := host != a.State.PublicHost
-	dnsChanged := !sameStrings(dns, a.State.DNS)
-	ovpnChanged := ovpnPort != openVPNPortOf(a.State)
-	l2tpChanged := l2tpPort != l2tpPortOf(a.State)
-	wgChanged := wgPort != wireGuardPortOf(a.State)
+	oldState := a.State
+	var changed []string
+	if host != a.State.PublicHost {
+		changed = append(changed, "public_host")
+	}
+	if !sameStrings(dns, a.State.DNS) {
+		changed = append(changed, "dns")
+	}
+	if ovpnPort != openVPNPortOf(a.State) {
+		changed = append(changed, "openvpn_port")
+	}
+	if l2tpPort != l2tpPortOf(a.State) {
+		changed = append(changed, "l2tp_port")
+	}
+	if wgPort != wireGuardPortOf(a.State) {
+		changed = append(changed, "wireguard_port")
+	}
 	panelChanged := panelPort != panelPortOf(a.State)
-	portChanged := ovpnChanged || l2tpChanged || wgChanged
-	if hostChanged || dnsChanged || portChanged || panelChanged {
-		oldHost := a.State.PublicHost
-		oldDNS := append([]string(nil), a.State.DNS...)
-		oldOvpn := a.State.OpenVPNPort
-		oldL2TP := a.State.L2TPPort
-		oldWG := a.State.WireGuardPort
-		oldPanel := a.State.PanelPort
-		a.State.PublicHost = host
-		a.State.DNS = append([]string(nil), dns...)
-		a.State.OpenVPNPort = ovpnPort
-		a.State.L2TPPort = l2tpPort
-		a.State.WireGuardPort = wgPort
-		a.State.PanelPort = panelPort
-		if err := a.saveLocked(); err != nil {
-			a.State.PublicHost = oldHost
-			a.State.DNS = oldDNS
-			a.State.OpenVPNPort = oldOvpn
-			a.State.L2TPPort = oldL2TP
-			a.State.WireGuardPort = oldWG
-			a.State.PanelPort = oldPanel
-			return false, asInternal("settings.save", err)
+	if panelChanged {
+		changed = append(changed, "panel_port")
+	}
+	plan := planForSettingsChange(changed, a.probeActive(allServiceUnits()), panelPort)
+	if dryRun {
+		return panelChanged, plan, nil
+	}
+	if len(changed) == 0 {
+		// 值没变也重写一遍配置：修复上一次部分失败留下的漂移。幂等，不重启服务。
+		if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+			return false, plan, nil
 		}
-	}
-	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-		return panelChanged, nil
-	}
-	// Rewrite managed config files every time, even when values did not
-	// change: this repairs configs after a previous partially failed save and
-	// is idempotent when nothing drifted.
-	if err := writeOpenVPNServerConfig(a.State); err != nil {
-		return panelChanged, asInternal("settings.config", err)
-	}
-	if err := writeL2TPConfigs(a.State); err != nil {
-		return panelChanged, asInternal("settings.config", err)
-	}
-	if err := writeWireGuardConfig(a.State); err != nil {
-		return panelChanged, asInternal("settings.config", err)
-	}
-	if err := writeNATScript(a.State); err != nil {
-		return panelChanged, asInternal("settings.config", err)
-	}
-	if (dnsChanged || ovpnChanged) && isActive("router-vpn-openvpn.service") {
-		if err := restartUnit("router-vpn-openvpn.service"); err != nil {
-			return panelChanged, asInternal("settings.restart", err)
+		if err := a.writeAllManagedFiles(a.State); err != nil {
+			return false, plan, asInternal("settings.config", err)
 		}
+		return false, plan, nil
 	}
-	if portChanged || panelChanged {
-		_ = runSystemctl("restart", "router-vpn-nat.service")
+	a.State.PublicHost = host
+	a.State.DNS = append([]string(nil), dns...)
+	a.State.OpenVPNPort = ovpnPort
+	a.State.L2TPPort = l2tpPort
+	a.State.WireGuardPort = wgPort
+	a.State.PanelPort = panelPort
+	kinds := []string{"openvpn", "l2tp", "wireguard", "nat"}
+	if err := a.commitServicePlan(plan, oldState, kinds); err != nil {
+		return false, plan, settingsError(err)
 	}
-	if (hostChanged || l2tpChanged) && isActive("strongswan-starter.service") && isActive("xl2tpd.service") {
-		if err := restartUnit("strongswan-starter.service"); err != nil {
-			return panelChanged, asInternal("settings.restart", err)
-		}
-		if err := restartUnit("xl2tpd.service"); err != nil {
-			return panelChanged, asInternal("settings.restart", err)
-		}
-	}
-	if wgChanged && isActive("wg-quick@wg0.service") {
-		if err := restartUnit("wg-quick@wg0.service"); err != nil {
-			return panelChanged, asInternal("settings.restart", err)
-		}
-	}
-	if hostChanged || dnsChanged || portChanged || panelChanged {
-		a.appendEventLockedC("info", "settings", fmt.Sprintf("更新全局设置：公网地址=%s，OpenVPN 端口=%d，L2TP 端口=%d，WireGuard 端口=%d，面板端口=%d，DNS=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")), fmt.Sprintf("public_host=%s openvpn_port=%d l2tp_port=%d wireguard_port=%d panel_port=%d dns=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")))
-	}
-	return panelChanged, nil
+	a.appendEventLockedC("info", "settings", fmt.Sprintf("更新全局设置：公网地址=%s，OpenVPN 端口=%d，L2TP 端口=%d，WireGuard 端口=%d，面板端口=%d，DNS=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")), fmt.Sprintf("public_host=%s openvpn_port=%d l2tp_port=%d wireguard_port=%d panel_port=%d dns=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")))
+	return panelChanged, plan, nil
 }
 
 func sameStrings(a, b []string) bool {

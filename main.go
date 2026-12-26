@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"router-vpn/internal/store"
+	"router-vpn/internal/sysops"
 )
 
 const (
@@ -285,6 +286,9 @@ type App struct {
 	bandwidthMu    sync.Mutex
 	bandwidthSig   string
 	skipApplyFiles bool // tests only: avoid writing system VPN configs
+	// applyFilesHook 仅测试用：替换受管配置写入器（openvpn / l2tp / wireguard /
+	// nat），用来注入「写配置失败」并验证 state 与配置一起回滚。
+	applyFilesHook func(kind string, st State) error
 
 	updateMu sync.Mutex
 	update   UpdateStatus
@@ -314,6 +318,8 @@ func (a *App) invalidateCaches() {
 
 func main() {
 	log.SetFlags(log.LstdFlags)
+	// sysops 里尽力而为的步骤（NAT 重载）失败时只记日志，接到标准日志上。
+	sysops.Logf = log.Printf
 	if len(os.Args) < 2 {
 		lock := mustLockDataDir()
 		defer lock.Unlock()
@@ -770,23 +776,47 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		Port      int    `json:"port"`
 		PoolStart string `json:"pool_start"`
 		PoolEnd   string `json:"pool_end"`
+		// DryRun 只返回影响面（计划），不落盘、不写配置、不动任何服务。
+		DryRun bool `json:"dry_run"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeErr(w, err)
 		return
 	}
 	if req.Action == "pool" {
+		if req.DryRun {
+			// 预览只校验并返回计划：dry_run 在任何 action 下都不许真的动系统。
+			if _, err := parsePoolRange(name, req.PoolStart, req.PoolEnd); err != nil {
+				writeErr(w, asBadRequest("service.pool", err))
+				return
+			}
+			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": planForServiceChange(name, []string{"pool"}, a.probeActive(serviceUnits(name)))})
+			return
+		}
 		if err := a.setServicePool(name, req.PoolStart, req.PoolEnd); err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 地址池更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s start=%s end=%s remote=%s", name, req.PoolStart, req.PoolEnd, clientIP(r)))
 			writeErr(w, err)
 			return
 		}
+		a.mu.Lock()
 		start, end := poolForService(a.State, name)
+		a.mu.Unlock()
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 地址池更新为 %s - %s", serviceLabel(name), start, end), fmt.Sprintf("service=%s pool_start=%s pool_end=%s remote=%s", name, start, end, clientIP(r)))
 		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "pool_start": start, "pool_end": end})
 		return
 	}
 	if req.Action == "port" {
+		if req.DryRun {
+			a.mu.Lock()
+			st := a.State
+			a.mu.Unlock()
+			if err := validateServicePortFor(st, name, req.Port); err != nil {
+				writeErr(w, asBadRequest("service.port", err))
+				return
+			}
+			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": planForServiceChange(name, []string{"port"}, a.probeActive(serviceUnits(name)))})
+			return
+		}
 		if err := a.setServicePort(name, req.Port); err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 端口更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
 			writeErr(w, err)
@@ -805,6 +835,10 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, errBadRequest("service.lzo_unsupported", "只有 OpenVPN 支持 LZO 压缩开关"))
 			return
 		}
+		if req.DryRun {
+			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": planForServiceChange("openvpn", []string{"lzo"}, a.probeActive(serviceUnits("openvpn")))})
+			return
+		}
 		if err := a.setOpenVPNLZO(*req.Enabled); err != nil {
 			writeErr(w, asInternal("service.apply", err))
 			return
@@ -816,6 +850,10 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "autostart" {
 		if req.Enabled == nil {
 			writeErr(w, errBadRequest("service.missing_enabled", "缺少 enabled"))
+			return
+		}
+		if req.DryRun {
+			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": withAutostartSteps(sysops.NewPlan(), name, req.Enabled, a.probeAutostart(name))})
 			return
 		}
 		if err := a.setServiceAutostart(name, *req.Enabled); err != nil {
@@ -842,6 +880,14 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errBadRequest("service.invalid_action", "action 只能是 start/stop/restart"))
 		return
 	}
+	a.mu.Lock()
+	provisioned := serviceProvisioned(a.State, name)
+	a.mu.Unlock()
+	plan := serviceActionPlan(name, req.Action, provisioned)
+	if req.DryRun {
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": plan})
+		return
+	}
 	if err := a.setService(name, req.Action != "stop"); err != nil {
 		a.appendEventC("error", "service", fmt.Sprintf("服务 %s %s 失败: %v", serviceLabel(name), req.Action, err), "service="+name+" action="+req.Action+" remote="+clientIP(r))
 		writeErr(w, asInternal("service.apply", err))
@@ -849,5 +895,5 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 	a.setUserEnabledFlag(name, req.Action != "stop")
 	a.appendEventC("info", "service", fmt.Sprintf("服务 %s %s", serviceLabel(name), req.Action), "service="+name+" action="+req.Action+" remote="+clientIP(r))
-	writeData(w, http.StatusOK, map[string]interface{}{"ok": true})
+	writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "plan": plan})
 }

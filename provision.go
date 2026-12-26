@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"router-vpn/internal/sysops"
 )
 
 const (
@@ -194,7 +196,7 @@ func backupOnce(path string) {
 	if _, err := os.Stat(dst); err == nil {
 		return
 	}
-	_ = os.WriteFile(dst, src, 0600)
+	_ = sysops.WriteConfig(dst, src, 0600)
 }
 
 func execute(name string, args ...string) (string, error) {
@@ -212,7 +214,7 @@ func runCmdOK(name string, args ...string) error {
 }
 
 func writeNATScript(st State) error {
-	return os.WriteFile(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText(st)), 0755)
+	return sysops.WriteConfig(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText(st)), 0755)
 }
 
 func natScriptText(st State) string {
@@ -362,7 +364,7 @@ WantedBy=multi-user.target
 		"/etc/systemd/system/router-vpn.service":         panelUnit,
 		"/etc/systemd/system/router-vpn-openvpn.service": ovpnUnit,
 	} {
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		if err := sysops.WriteConfig(path, []byte(content), 0644); err != nil {
 			return err
 		}
 	}

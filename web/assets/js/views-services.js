@@ -464,12 +464,25 @@
       const btn = form.querySelector('button[type=submit]');
       if (btn) btn.disabled = true;
       try {
-        const res = await api('/api/services/' + encodeURIComponent(name) + '/advanced', { method: 'PUT', body: JSON.stringify(payload) });
+        const url = '/api/services/' + encodeURIComponent(name) + '/advanced';
+        // 先预览（dry_run）：后端只算影响面，不落盘、不写配置、不重启任何服务；
+        // 确认框里说的就是真正执行时会做的事。
+        const preview = await api(url, { method: 'PUT', body: JSON.stringify({ ...payload, dry_run: true }) });
+        const impact = planSummary(preview && preview.plan);
+        if (impact.needsConfirm) {
+          const ok = await confirmDialog('确认保存并应用？', impact.text, '保存并应用');
+          if (!ok) return;
+        }
+        const res = await api(url, { method: 'PUT', body: JSON.stringify(payload) });
         closeDrawer();
-        showToast(res && res.changed && res.changed.length ? '高级配置已保存，服务已重启' : '没有需要保存的更改', 'success');
+        const applied = planSummary(res && res.plan);
+        showToast(res && res.changed && res.changed.length
+          ? (applied.drops ? '高级配置已保存，服务已重启' : '高级配置已保存（未重启服务）')
+          : '没有需要保存的更改', 'success');
         try { await loadData(); } catch (_) {}
       } catch (e) {
         fail(e.message);
+      } finally {
         if (btn) btn.disabled = false;
       }
     }

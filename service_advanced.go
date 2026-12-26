@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"router-vpn/internal/sysops"
 )
 
 // Extra config whitelists: only directives that cannot escalate privileges
@@ -105,6 +107,8 @@ type serviceAdvancedRequest struct {
 	Autostart *bool           `json:"autostart"`
 	LZO       *bool           `json:"lzo"`
 	Advanced  json.RawMessage `json:"advanced"`
+	// DryRun 只算变更与影响面（计划），不落盘、不写配置、不重启任何服务。
+	DryRun bool `json:"dry_run"`
 }
 
 // validateServicePortFor mirrors setServicePort's conflict checks without
@@ -178,45 +182,107 @@ func serviceUnits(name string) []string {
 	return nil
 }
 
-// waitUnitsActive polls the given systemd units until they are all active or
-// the deadline expires, so a broken config can be detected and rolled back.
-func waitUnitsActive(units []string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
-		ok := true
-		for _, u := range units {
-			if !isActive(u) {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(250 * time.Millisecond)
+// planForServiceChange 算出一次保存会重写哪些文件、要不要重启守护进程。
+// 纯函数：单元活跃状态由调用方探测后传入，dry-run 预览与真正执行共用同一份
+// 计划，所以「预览说会断线」和「实际会不会断线」不会各说各话。
+func planForServiceChange(name string, changed []string, active map[string]bool) sysops.Plan {
+	plan := sysops.NewPlan()
+	plan.Files = managedFiles(name)
+	plan.Steps = append(plan.Steps, sysops.Step{
+		Unit:       natUnit,
+		Action:     sysops.ActionRestart,
+		BestEffort: true,
+		Note:       "重载 NAT 与防火墙规则",
+	})
+	// WireGuard 的地址池只影响以后新建用户的地址分配，wg0.conf 里根本没有池
+	// 信息，所以只改池不需要碰运行中的接口；端口与高级参数则必须重启。
+	needRestart := len(changed) > 0
+	if name == "wireguard" {
+		needRestart = containsString(changed, "port") || hasAdvancedChange(changed)
 	}
+	if needRestart {
+		for _, u := range serviceUnits(name) {
+			if !active[u] {
+				continue
+			}
+			plan.Steps = append(plan.Steps, sysops.Step{
+				Unit:          u,
+				Action:        sysops.ActionRestart,
+				DropsSessions: true,
+				Note:          serviceLabel(name) + " 客户端会断开并自动重连",
+			})
+		}
+	}
+	return plan
 }
 
-// applyServiceAdvanced atomically saves the whole per-service configuration
-// (port, pool, autostart, LZO, protocol advanced options), rewrites configs and
-// restarts the affected service once.
-func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, error) {
-	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		return nil, errBadRequest("service.invalid", "未知服务")
+// withAutostartSteps 把开机自启开关补进计划：它只影响开机自启，不影响当前连接。
+func withAutostartSteps(plan sysops.Plan, name string, autostart *bool, oldAutostart bool) sysops.Plan {
+	if autostart == nil || *autostart == oldAutostart {
+		return plan
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	oldState := a.State
+	action := sysops.ActionDisable
+	if *autostart {
+		action = sysops.ActionEnable
+	}
+	for _, u := range serviceUnits(name) {
+		plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: action, Note: "只影响开机自启"})
+	}
+	return plan
+}
+
+// serviceActionPlan 描述 start / stop / restart 会做什么（只读，用于预览）。
+// 真正的执行仍在 setService 里：它还要处理首次启用时的密钥与证书生成。
+func serviceActionPlan(name, action string, provisioned bool) sysops.Plan {
+	plan := sysops.NewPlan()
+	if provisioned {
+		plan.Files = managedFiles(name)
+	}
+	plan.Steps = append(plan.Steps, sysops.Step{
+		Unit:       natUnit,
+		Action:     sysops.ActionRestart,
+		BestEffort: true,
+		Note:       "重载 NAT 与防火墙规则",
+	})
+	for _, u := range serviceUnits(name) {
+		switch action {
+		case "start":
+			plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionStart})
+		case "stop":
+			plan.Steps = append(plan.Steps, sysops.Step{
+				Unit:          u,
+				Action:        sysops.ActionStop,
+				DropsSessions: true,
+				Note:          "在线客户端会被断开，直到重新启动",
+			})
+		case "restart":
+			plan.Steps = append(plan.Steps, sysops.Step{
+				Unit:          u,
+				Action:        sysops.ActionRestart,
+				DropsSessions: true,
+				Note:          "在线客户端会断开并自动重连",
+			})
+		}
+	}
+	return plan
+}
+
+// mutateServiceAdvanced 把请求里的端口/地址池/LZO/高级参数落到 a.State（只改
+// 内存），返回变更标签。任何一步校验失败都会把 a.State 还原，调用方不会拿到
+// 改了一半的状态。
+func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, error) {
+	old := a.State
+	fail := func(err error) ([]string, error) {
+		a.State = old
+		return nil, err
+	}
 	var changed []string
 
 	if req.Port != 0 {
 		cur := map[string]int{"openvpn": openVPNPortOf(a.State), "l2tp": l2tpPortOf(a.State), "wireguard": wireGuardPortOf(a.State)}[name]
 		if req.Port != cur {
 			if err := validateServicePortFor(a.State, name, req.Port); err != nil {
-				return nil, asBadRequest("service.port", err)
+				return fail(asBadRequest("service.port", err))
 			}
 			switch name {
 			case "openvpn":
@@ -232,8 +298,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 	if strings.TrimSpace(req.PoolStart) != "" || strings.TrimSpace(req.PoolEnd) != "" {
 		r, err := parsePoolRange(name, strings.TrimSpace(req.PoolStart), strings.TrimSpace(req.PoolEnd))
 		if err != nil {
-			a.State = oldState
-			return nil, asBadRequest("service.pool", err)
+			return fail(asBadRequest("service.pool", err))
 		}
 		curStart, curEnd := poolForService(a.State, name)
 		if curStart != r.Start || curEnd != r.End {
@@ -260,13 +325,11 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		case "openvpn":
 			var in OpenVPNAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				a.State = oldState
-				return nil, errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err))
+				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
 			norm, err := normalizeOpenVPNAdvanced(in)
 			if err != nil {
-				a.State = oldState
-				return nil, asBadRequest("service.advanced", err)
+				return fail(asBadRequest("service.advanced", err))
 			}
 			before := a.State.OpenVPNAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -276,13 +339,11 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		case "l2tp":
 			var in L2TPAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				a.State = oldState
-				return nil, errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err))
+				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
 			norm, err := normalizeL2TPAdvanced(in)
 			if err != nil {
-				a.State = oldState
-				return nil, asBadRequest("service.advanced", err)
+				return fail(asBadRequest("service.advanced", err))
 			}
 			before := a.State.L2TPAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -292,13 +353,11 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		case "wireguard":
 			var in WireGuardAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				a.State = oldState
-				return nil, errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err))
+				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
 			norm, err := normalizeWireGuardAdvanced(in)
 			if err != nil {
-				a.State = oldState
-				return nil, asBadRequest("service.advanced", err)
+				return fail(asBadRequest("service.advanced", err))
 			}
 			before := a.State.WireGuardAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -307,119 +366,44 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 			}
 		}
 	}
-	if len(changed) == 0 && (req.Autostart == nil) {
-		return nil, nil
+	return changed, nil
+}
+
+// applyServiceAdvanced 保存某个协议的全部配置（端口、地址池、开机自启、LZO、
+// 高级参数）：先在内存里算出变更，再生成计划；dry_run 只返回计划，不落盘、
+// 不写配置、不重启任何服务（内存里试算出的新值也会丢弃，避免下一次落盘把
+// 预览当成真保存）。
+//
+// 真正执行时任何一步失败（写配置、重启、重启后起不来）都会把 state 与受管配置
+// 一起退回原值，运维不会留下「state 说新端口、配置还是旧端口」或者「配置已改、
+// 服务起不来」的现场。
+func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, sysops.Plan, error) {
+	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
+		return nil, sysops.Plan{}, errBadRequest("service.invalid", "未知服务")
 	}
-	oldAutostart := isActiveUnitEnabled(name)
-	if err := a.saveLocked(); err != nil {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	oldState := a.State
+	changed, err := a.mutateServiceAdvanced(name, req)
+	if err != nil {
+		return nil, sysops.Plan{}, err
+	}
+	if len(changed) == 0 && req.Autostart == nil {
+		return nil, sysops.Plan{}, nil
+	}
+	oldAutostart := a.probeAutostart(name)
+	plan := withAutostartSteps(planForServiceChange(name, changed, a.probeActive(serviceUnits(name))), name, req.Autostart, oldAutostart)
+	if req.DryRun {
 		a.State = oldState
-		return nil, asInternal("service.save", err)
+		return changed, plan, nil
 	}
-	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-		if req.Autostart != nil && *req.Autostart != oldAutostart {
-			if err := a.setServiceAutostart(name, *req.Autostart); err != nil {
-				return nil, asInternal("service.autostart", err)
-			}
-			changed = append(changed, "autostart")
-		}
-		return changed, nil
-	}
-	restart := false
-	wasActive := make([]string, 0, 2)
-	for _, u := range serviceUnits(name) {
-		if isActive(u) {
-			wasActive = append(wasActive, u)
-		}
-	}
-	switch name {
-	case "openvpn":
-		if err := writeOpenVPNServerConfig(a.State); err != nil {
-			a.State = oldState
-			_ = a.saveLocked()
-			return nil, asInternal("service.config", err)
-		}
-		restart = len(changed) > 0
-	case "l2tp":
-		if err := writeL2TPConfigs(a.State); err != nil {
-			a.State = oldState
-			_ = a.saveLocked()
-			return nil, asInternal("service.config", err)
-		}
-		restart = containsString(changed, "port") || hasAdvancedChange(changed)
-		if containsString(changed, "pool") {
-			restart = true
-		}
-	case "wireguard":
-		if err := writeWireGuardConfig(a.State); err != nil {
-			a.State = oldState
-			_ = a.saveLocked()
-			return nil, asInternal("service.config", err)
-		}
-		restart = containsString(changed, "port") || hasAdvancedChange(changed)
-	}
-	if err := writeNATScript(a.State); err != nil {
-		return changed, asInternal("service.config", err)
-	}
-	_ = runSystemctl("restart", "router-vpn-nat.service")
-	if restart {
-		switch name {
-		case "openvpn":
-			if isActive("router-vpn-openvpn.service") {
-				if err := restartUnit("router-vpn-openvpn.service"); err != nil {
-					return changed, asInternal("service.restart", err)
-				}
-			}
-		case "l2tp":
-			if isActive("strongswan-starter.service") {
-				if err := restartUnit("strongswan-starter.service"); err != nil {
-					return changed, asInternal("service.restart", err)
-				}
-			}
-			if isActive("xl2tpd.service") {
-				if err := restartUnit("xl2tpd.service"); err != nil {
-					return changed, asInternal("service.restart", err)
-				}
-			}
-		case "wireguard":
-			if isActive("wg-quick@wg0.service") {
-				if err := restartUnit("wg-quick@wg0.service"); err != nil {
-					return changed, asInternal("service.restart", err)
-				}
-			}
-		}
-	}
-	if restart && len(wasActive) > 0 {
-		// strongswan-starter / xl2tpd can take several seconds to report active
-		// after a restart; too short a grace falsely rolls back a good save.
-		if !waitUnitsActive(wasActive, 10*time.Second) {
-			// Config broke the service: roll back state, rewrite old configs and
-			// restart the previous configuration so the panel never leaves a VPN down.
-			a.State = oldState
-			_ = a.saveLocked()
-			switch name {
-			case "openvpn":
-				_ = writeOpenVPNServerConfig(oldState)
-			case "l2tp":
-				_ = writeL2TPConfigs(oldState)
-			case "wireguard":
-				_ = writeWireGuardConfig(oldState)
-			}
-			_ = writeNATScript(oldState)
-			_ = runSystemctl("restart", "router-vpn-nat.service")
-			for _, u := range serviceUnits(name) {
-				_ = restartUnit(u)
-			}
-			waitUnitsActive(wasActive, 3*time.Second)
-			return nil, errConflict("service.rollback", "保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
-		}
+	if err := a.commitServicePlan(plan, oldState, []string{name, "nat"}); err != nil {
+		return nil, plan, err
 	}
 	if req.Autostart != nil && *req.Autostart != oldAutostart {
-		if err := a.setServiceAutostart(name, *req.Autostart); err != nil {
-			return changed, asInternal("service.autostart", err)
-		}
 		changed = append(changed, "autostart")
 	}
-	return changed, nil
+	return changed, plan, nil
 }
 
 func containsString(list []string, want string) bool {
@@ -445,17 +429,9 @@ func hasAdvancedChange(list []string) bool {
 
 // isActiveUnitEnabled reports whether systemd has the service's unit(s) enabled.
 func isActiveUnitEnabled(name string) bool {
-	var units []string
-	switch name {
-	case "openvpn":
-		units = []string{"router-vpn-openvpn.service"}
-	case "l2tp":
-		units = []string{"strongswan-starter.service", "xl2tpd.service"}
-	case "wireguard":
-		units = []string{"wg-quick@wg0.service"}
-	}
+	units := serviceUnits(name)
 	for _, u := range units {
-		if err := runSystemctl("is-enabled", u); err != nil {
+		if !sysops.UnitEnabled(u) {
 			return false
 		}
 	}
@@ -494,17 +470,22 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 			writeErr(w, err)
 			return
 		}
-		changed, err := a.applyServiceAdvanced(name, req)
+		changed, plan, err := a.applyServiceAdvanced(name, req)
 		if err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 高级配置保存失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s remote=%s", name, clientIP(r)))
 			writeErr(w, err)
+			return
+		}
+		if req.DryRun {
+			// 预览不落盘、不重启，所以也不写「已保存」事件。
+			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "changed": changed, "plan": plan})
 			return
 		}
 		if len(changed) > 0 {
 			a.appendEventC("info", "service", fmt.Sprintf("服务 %s 高级配置已保存（%s）", serviceLabel(name), strings.Join(changed, ", ")), fmt.Sprintf("service=%s changed=%s remote=%s", name, strings.Join(changed, ","), clientIP(r)))
 		}
 		a.mu.Lock()
-		resp := map[string]interface{}{"ok": true, "changed": changed}
+		resp := map[string]interface{}{"ok": true, "changed": changed, "plan": plan}
 		switch name {
 		case "openvpn":
 			resp["values"] = a.State.OpenVPNAdvanced.effective()
@@ -521,7 +502,8 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 }
 
 // rotateWireGuardServerKey generates a new server key pair (all WireGuard
-// clients must re-download their config afterwards) and restarts wg0.
+// clients must re-download their config afterwards) and restarts wg0. If the
+// new key leaves wg0 down, the old key is restored so clients keep working.
 func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, http.MethodPost)
@@ -549,24 +531,30 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, asInternal("service.save", err))
 		return
 	}
-	if !a.skipApplyFiles && os.Getenv("ROUTER_VPN_PREVIEW") != "1" {
-		if err := writeWireGuardConfig(a.State); err != nil {
-			a.State = oldState
-			_ = a.saveLocked()
+	apply := !a.skipApplyFiles && os.Getenv("ROUTER_VPN_PREVIEW") != "1"
+	wgUnit := "wg-quick@wg0.service"
+	if apply {
+		if err := a.writeManagedFile("wireguard", a.State); err != nil {
+			a.rollbackService(oldState, []string{"wireguard"}, nil)
 			a.mu.Unlock()
 			writeErr(w, asInternal("service.config", err))
 			return
 		}
-	}
-	restartErr := error(nil)
-	if !a.skipApplyFiles && os.Getenv("ROUTER_VPN_PREVIEW") != "1" && isActive("wg-quick@wg0.service") {
-		restartErr = restartUnit("wg-quick@wg0.service")
+		if isActive(wgUnit) {
+			restartErr := restartUnit(wgUnit)
+			if restartErr == nil && !sysops.WaitActive([]string{wgUnit}, 10*time.Second) {
+				restartErr = fmt.Errorf("重启后 wg0 未能正常启动")
+			}
+			if restartErr != nil {
+				a.rollbackService(oldState, []string{"wireguard"}, []string{wgUnit})
+				a.mu.Unlock()
+				a.appendEventC("error", "service", "WireGuard 服务端密钥轮换失败，已回滚到原密钥", fmt.Sprintf("remote=%s", clientIP(r)))
+				writeErr(w, errConflict("service.rollback", "新密钥未能让 WireGuard 正常启动，已回滚到原密钥（客户端配置无需更换）"))
+				return
+			}
+		}
 	}
 	a.mu.Unlock()
 	a.appendEventC("warn", "service", "WireGuard 服务端密钥已重新生成（所有客户端需重新下载配置）", fmt.Sprintf("remote=%s", clientIP(r)))
-	if restartErr != nil {
-		writeErr(w, asInternal("service.restart", restartErr))
-		return
-	}
 	writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})
 }

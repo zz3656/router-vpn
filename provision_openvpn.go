@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"router-vpn/internal/sysops"
 )
 
 func generateOpenVPNCerts(publicHost string) error {
@@ -37,7 +39,7 @@ func generateOpenVPNCerts(publicHost string) error {
 	}
 	extPath := filepath.Join(openVPNDir, "server.ext")
 	ext := "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=" + san + "\n"
-	if err := os.WriteFile(extPath, []byte(ext), 0600); err != nil {
+	if err := sysops.WriteConfig(extPath, []byte(ext), 0600); err != nil {
 		return err
 	}
 	if _, err := runCmdOK2("openssl", "x509", "-req", "-in", srvCSR, "-CA", caCert, "-CAkey", caKey,
@@ -53,10 +55,7 @@ func runCmdOK2(name string, args ...string) (string, error) {
 
 func writeOpenVPNAuthScript() error {
 	script := "#!/bin/sh\nexec /opt/router-vpn/router-vpn auth-file \"$1\"\n"
-	if err := os.WriteFile(openVPNAuthSh, []byte(script), 0755); err != nil {
-		return err
-	}
-	return nil
+	return sysops.WriteConfig(openVPNAuthSh, []byte(script), 0755)
 }
 
 // ensureOpenVPNTLSKey creates the tls-auth key on first use. tls-auth wraps
@@ -105,7 +104,7 @@ func ensureOpenVPNUserCerts(u *User) error {
 		return err
 	}
 	ext := "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth\n"
-	if err := os.WriteFile(extPath, []byte(ext), 0600); err != nil {
+	if err := sysops.WriteConfig(extPath, []byte(ext), 0600); err != nil {
 		return err
 	}
 	if _, err := runCmdOK2("openssl", "x509", "-req", "-in", cliCSR, "-CA", caCert, "-CAkey", caKey,
@@ -158,10 +157,10 @@ func writeOpenVPNServerConfig(st State) error {
 	if _, err := ensureOpenVPNTLSKey(); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(openVPNDir, "ca-bundle.crt"), []byte(openVPNCABundleText(st)), 0644); err != nil {
+	if err := sysops.WriteConfig(filepath.Join(openVPNDir, "ca-bundle.crt"), []byte(openVPNCABundleText(st)), 0644); err != nil {
 		return err
 	}
-	return os.WriteFile(openVPNServer, []byte(openVPNServerConfigText(st)), 0644)
+	return sysops.WriteConfig(openVPNServer, []byte(openVPNServerConfigText(st)), 0644)
 }
 
 func openVPNServerConfigText(st State) string {
