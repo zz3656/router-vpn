@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"router-vpn/internal/api"
 )
 
 // Prometheus 指标端点（Phase 5b）：GET /metrics，只读。令牌由环境变量
@@ -27,17 +29,17 @@ func metricsAuthorized(r *http.Request) bool {
 
 func (a *App) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if metricsToken == "" {
-		writeAPIError(w, http.StatusNotFound, "metrics.disabled", "指标端点未启用（需设置 ROUTER_VPN_METRICS_TOKEN）")
+		api.WriteAPIError(w, http.StatusNotFound, "metrics.disabled", "指标端点未启用（需设置 ROUTER_VPN_METRICS_TOKEN）")
 		return
 	}
 	if !metricsAuthorized(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="router-vpn-metrics"`)
-		writeAPIError(w, http.StatusUnauthorized, "metrics.unauthorized", "缺少或错误的指标令牌")
+		api.WriteAPIError(w, http.StatusUnauthorized, "metrics.unauthorized", "缺少或错误的指标令牌")
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

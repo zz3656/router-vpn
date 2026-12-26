@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
@@ -28,7 +29,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"openvpn_ca":           openVPNCA(),
 		}
 		a.mu.Unlock()
-		writeData(w, http.StatusOK, result)
+		api.WriteData(w, http.StatusOK, result)
 	case http.MethodPut:
 		var req struct {
 			PublicHost    string   `json:"public_host"`
@@ -39,13 +40,13 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			DNS           []string `json:"dns"`
 			DryRun        bool     `json:"dry_run"`
 		}
-		if err := decodeJSONBody(w, r, &req); err != nil {
-			writeErr(w, err)
+		if err := api.DecodeJSONBody(w, r, &req); err != nil {
+			api.WriteErr(w, err)
 			return
 		}
 		host := strings.TrimSpace(req.PublicHost)
 		if !domain.ValidPublicHost(host) {
-			writeErr(w, errBadRequest("settings.invalid_host", "公网地址需为 IPv4 或合法主机名，且不能包含端口"))
+			api.WriteErr(w, api.BadRequest("settings.invalid_host", "公网地址需为 IPv4 或合法主机名，且不能包含端口"))
 			return
 		}
 		// 未指定的端口沿用当前值；当前值必须在锁内读——后台采样与其它请求随时会
@@ -71,46 +72,46 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		for name, p := range map[string]int{"OpenVPN": port, "L2TP": l2tpPort, "WireGuard": wgPort} {
 			if p < 1 || p > 65535 {
-				writeErr(w, errBadRequest("settings.invalid_port", name+" 端口需为 1-65535 之间的整数"))
+				api.WriteErr(w, api.BadRequest("settings.invalid_port", name+" 端口需为 1-65535 之间的整数"))
 				return
 			}
 			if p == panelPort || p == 500 || p == 4500 {
-				writeErr(w, errBadRequest("settings.invalid_port", fmt.Sprintf("端口 %d 已被面板或 IPsec 固定端口占用", p)))
+				api.WriteErr(w, api.BadRequest("settings.invalid_port", fmt.Sprintf("端口 %d 已被面板或 IPsec 固定端口占用", p)))
 				return
 			}
 		}
 		if port == l2tpPort || port == wgPort || l2tpPort == wgPort {
-			writeErr(w, errBadRequest("settings.invalid_port", "OpenVPN、L2TP、WireGuard 不能使用相同端口"))
+			api.WriteErr(w, api.BadRequest("settings.invalid_port", "OpenVPN、L2TP、WireGuard 不能使用相同端口"))
 			return
 		}
 		if panelPort < 1024 || panelPort > 65535 {
-			writeErr(w, errBadRequest("settings.invalid_port", "面板端口需为 1024-65535 之间的整数"))
+			api.WriteErr(w, api.BadRequest("settings.invalid_port", "面板端口需为 1024-65535 之间的整数"))
 			return
 		}
 		if panelPort == 500 || panelPort == 4500 || panelPort == port || panelPort == l2tpPort || panelPort == wgPort {
-			writeErr(w, errBadRequest("settings.invalid_port", "面板端口不能与 IPsec 固定端口或 VPN 服务端口相同"))
+			api.WriteErr(w, api.BadRequest("settings.invalid_port", "面板端口不能与 IPsec 固定端口或 VPN 服务端口相同"))
 			return
 		}
 		dns, err := normalizeDNS(req.DNS)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		panelChanged, plan, err := a.saveSettings(host, dns, port, l2tpPort, wgPort, panelPort, req.DryRun)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		if req.DryRun {
-			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": plan})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": plan})
 			return
 		}
-		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged, "plan": plan})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged, "plan": plan})
 		if panelChanged {
 			schedulePanelRestart()
 		}
 	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
+		api.WriteMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
 }
 
@@ -124,7 +125,7 @@ func normalizeDNS(input []string) ([]string, error) {
 		}
 		ip := net.ParseIP(value)
 		if ip == nil || ip.To4() == nil {
-			return nil, errBadRequest("settings.dns", "DNS 服务器格式不正确："+value)
+			return nil, api.BadRequest("settings.dns", "DNS 服务器格式不正确："+value)
 		}
 		if seen[value] {
 			continue
@@ -133,10 +134,10 @@ func normalizeDNS(input []string) ([]string, error) {
 		out = append(out, value)
 	}
 	if len(out) == 0 {
-		return nil, errBadRequest("settings.dns", "至少需要一个 DNS 服务器")
+		return nil, api.BadRequest("settings.dns", "至少需要一个 DNS 服务器")
 	}
 	if len(out) > 4 {
-		return nil, errBadRequest("settings.dns", "最多设置 4 个 DNS 服务器")
+		return nil, api.BadRequest("settings.dns", "最多设置 4 个 DNS 服务器")
 	}
 	return out, nil
 }
@@ -155,13 +156,13 @@ func schedulePanelRestart() {
 
 func (a *App) setServicePort(name string, port int) error {
 	if port < 1 || port > 65535 {
-		return errBadRequest("service.port", "端口需为 1-65535 之间的整数")
+		return api.BadRequest("service.port", "端口需为 1-65535 之间的整数")
 	}
 	if port == 500 || port == 4500 {
-		return errBadRequest("service.port", fmt.Sprintf("端口 %d 已被 IPsec 固定端口占用", port))
+		return api.BadRequest("service.port", fmt.Sprintf("端口 %d 已被 IPsec 固定端口占用", port))
 	}
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		return errBadRequest("service.invalid", "未知服务")
+		return api.BadRequest("service.invalid", "未知服务")
 	}
 	a.mu.Lock()
 	curState := a.State
@@ -169,7 +170,7 @@ func (a *App) setServicePort(name string, port int) error {
 	validateErr := domain.ValidateServicePortFor(curState, name, port)
 	a.mu.Unlock()
 	if validateErr != nil {
-		return asBadRequest("service.port", validateErr)
+		return api.AsBadRequest("service.port", validateErr)
 	}
 	if port == cur {
 		return nil
@@ -179,7 +180,7 @@ func (a *App) setServicePort(name string, port int) error {
 	mutate := func(st *domain.State) error {
 		// 等待 applyMu 期间端口可能被别人改过，这里按最新 state 再校验一次。
 		if err := domain.ValidateServicePortFor(*st, name, port); err != nil {
-			return asBadRequest("service.port", err)
+			return api.AsBadRequest("service.port", err)
 		}
 		prev = map[string]int{"openvpn": domain.OpenVPNPortOf(*st), "l2tp": domain.L2TPPortOf(*st), "wireguard": domain.WireGuardPortOf(*st)}[name]
 		switch name {
@@ -208,7 +209,7 @@ func (a *App) setServicePort(name string, port int) error {
 func (a *App) setServicePool(name, start, end string) error {
 	r, err := domain.ParsePoolRange(name, start, end)
 	if err != nil {
-		return asBadRequest("service.pool", err)
+		return api.AsBadRequest("service.pool", err)
 	}
 	a.mu.Lock()
 	curStart, curEnd := domain.PoolForService(a.State, name)
@@ -291,7 +292,7 @@ func planForSettingsChange(changed []string, active map[string]bool, panelPort i
 // settingsError 把通用提交错误换成 settings.* 机器码：全局设置接口一直用这套码，
 // 前端与 docs/api-contract.md 都按它分支。
 func settingsError(err error) error {
-	var ae *apiError
+	var ae *api.Error
 	if !errors.As(err, &ae) {
 		return err
 	}
@@ -305,7 +306,7 @@ func settingsError(err error) error {
 	if !ok {
 		return err
 	}
-	return &apiError{Status: ae.Status, Code: code, Message: ae.Message, Cause: ae.Cause}
+	return &api.Error{Status: ae.Status, Code: code, Message: ae.Message, Cause: ae.Cause}
 }
 
 // saveSettings 保存全局设置。dryRun 为真时只返回影响面（计划），不落盘、不写
@@ -340,7 +341,7 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 	if len(changed) == 0 {
 		// 值没变也重写一遍配置：修复上一次部分失败留下的漂移。幂等，不重启服务。
 		if err := a.rewriteManagedFiles(kinds); err != nil {
-			return false, plan, asInternal("settings.config", err)
+			return false, plan, api.AsInternal("settings.config", err)
 		}
 		return false, plan, nil
 	}

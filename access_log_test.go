@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/api"
 )
 
 func captureLogOutput(t *testing.T) *bytes.Buffer {
@@ -20,10 +22,10 @@ func captureLogOutput(t *testing.T) *bytes.Buffer {
 
 func TestWithAccessLogSkipsRoutineGETAndLogsMutationsAnd5xx(t *testing.T) {
 	buf := captureLogOutput(t)
-	h := withAccessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := api.WithAccessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/boom":
-			writeAPIError(w, http.StatusInternalServerError, "boom", "boom")
+			api.WriteAPIError(w, http.StatusInternalServerError, "boom", "boom")
 		case "/api/users":
 			w.WriteHeader(http.StatusCreated)
 		}
@@ -65,18 +67,18 @@ func TestWithAccessLogSkipsRoutineGETAndLogsMutationsAnd5xx(t *testing.T) {
 
 func TestStatusRecorderDefaultsAndWriteHeader(t *testing.T) {
 	rec := httptest.NewRecorder()
-	sr := &statusRecorder{ResponseWriter: rec}
+	sr := &api.StatusRecorder{ResponseWriter: rec}
 	if _, err := sr.Write([]byte("ok")); err != nil {
 		t.Fatal(err)
 	}
-	if sr.status != http.StatusOK {
-		t.Fatalf("Write without WriteHeader recorded status %d, want 200", sr.status)
+	if sr.Status() != http.StatusOK {
+		t.Fatalf("Write without WriteHeader recorded status %d, want 200", sr.Status())
 	}
 
 	rec2 := httptest.NewRecorder()
-	sr2 := &statusRecorder{ResponseWriter: rec2}
+	sr2 := &api.StatusRecorder{ResponseWriter: rec2}
 	sr2.WriteHeader(http.StatusNoContent)
-	if sr2.status != http.StatusNoContent {
-		t.Fatalf("WriteHeader recorded status %d, want 204", sr2.status)
+	if sr2.Status() != http.StatusNoContent {
+		t.Fatalf("WriteHeader recorded status %d, want 204", sr2.Status())
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
 )
@@ -378,7 +379,7 @@ func TestWithSecurityHeaders(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withSecurityHeaders(next)
+	handler := api.WithSecurityHeaders(next)
 
 	for _, path := range []string{"/api/status", "/"} {
 		rec := httptest.NewRecorder()
@@ -424,23 +425,23 @@ func TestWithSecurityHeaders(t *testing.T) {
 
 func TestIsHTTPSRequest(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://example/", nil)
-	if isHTTPSRequest(req) {
+	if api.IsHTTPSRequest(req) {
 		t.Error("plain HTTP should not be HTTPS")
 	}
 	req.Header.Set("X-Forwarded-Proto", "https")
 	// 默认不信任任何代理：伪造的 X-Forwarded-Proto 不算 HTTPS（Phase 4f）。
-	if isHTTPSRequest(req) {
+	if api.IsHTTPSRequest(req) {
 		t.Error("X-Forwarded-Proto from an untrusted peer must be ignored")
 	}
-	oldProxies := trustedProxies
-	trustedProxies = parseTrustedProxies("192.0.2.0/24")
-	defer func() { trustedProxies = oldProxies }()
-	if !isHTTPSRequest(req) {
+	oldProxies := api.TrustedProxies()
+	api.SetTrustedProxies(api.ParseTrustedProxies("192.0.2.0/24"))
+	defer api.SetTrustedProxies(oldProxies)
+	if !api.IsHTTPSRequest(req) {
 		t.Error("X-Forwarded-Proto: https from a trusted proxy should be detected")
 	}
 	req2 := httptest.NewRequest(http.MethodGet, "https://example/", nil)
 	req2.TLS = &tls.ConnectionState{}
-	if !isHTTPSRequest(req2) {
+	if !api.IsHTTPSRequest(req2) {
 		t.Error("TLS connection should be detected")
 	}
 }
@@ -451,23 +452,23 @@ func TestTrustedProxyClientIP(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "198.51.100.7:1234"
 	req.Header.Set("X-Forwarded-For", "203.0.113.9")
-	if got := clientIP(req); got != "198.51.100.7" {
+	if got := api.ClientIP(req); got != "198.51.100.7" {
 		t.Fatalf("untrusted peer: clientIP = %q, want direct remote", got)
 	}
-	oldProxies := trustedProxies
-	trustedProxies = parseTrustedProxies("10.0.0.0/8, 192.168.1.10")
-	defer func() { trustedProxies = oldProxies }()
+	oldProxies := api.TrustedProxies()
+	api.SetTrustedProxies(api.ParseTrustedProxies("10.0.0.0/8, 192.168.1.10"))
+	defer api.SetTrustedProxies(oldProxies)
 	req.RemoteAddr = "10.1.2.3:5555"
 	req.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.9")
-	if got := clientIP(req); got != "203.0.113.9" {
+	if got := api.ClientIP(req); got != "203.0.113.9" {
 		t.Fatalf("trusted peer: clientIP = %q, want rightmost untrusted hop", got)
 	}
 	req.Header.Set("X-Forwarded-For", "203.0.113.9, 10.9.9.9")
-	if got := clientIP(req); got != "203.0.113.9" {
+	if got := api.ClientIP(req); got != "203.0.113.9" {
 		t.Fatalf("clientIP = %q, want to skip trusted hops", got)
 	}
 	req.Header.Set("X-Forwarded-For", "not-an-ip")
-	if got := clientIP(req); got != "10.1.2.3" {
+	if got := api.ClientIP(req); got != "10.1.2.3" {
 		t.Fatalf("clientIP = %q, want fallback to proxy address", got)
 	}
 }

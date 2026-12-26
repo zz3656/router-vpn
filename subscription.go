@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -36,11 +37,11 @@ func (a *App) setSubscriptionToken(username, token string) error {
 		a.State.Users[i].SubToken = token
 		if err := a.saveLocked(); err != nil {
 			a.State.Users[i].SubToken = prev
-			return asInternal("user.save", err)
+			return api.AsInternal("user.save", err)
 		}
 		return nil
 	}
-	return errNotFound("user.not_found", "用户不存在")
+	return api.NotFound("user.not_found", "用户不存在")
 }
 
 // handleUserSubscription 服务 POST /api/users/{name}/subscription（生成/轮换）与
@@ -50,24 +51,24 @@ func (a *App) handleUserSubscription(w http.ResponseWriter, r *http.Request, nam
 	case http.MethodPost:
 		token, err := randomToken(24)
 		if err != nil {
-			writeErr(w, asInternal("user.subscription", err))
+			api.WriteErr(w, api.AsInternal("user.subscription", err))
 			return
 		}
 		if err := a.setSubscriptionToken(name, token); err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		a.appendEventC("info", "user", "生成用户订阅令牌："+name, "user="+name)
-		writeData(w, http.StatusOK, map[string]interface{}{"sub_token": token, "sub_path": "/s/" + token})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"sub_token": token, "sub_path": "/s/" + token})
 	case http.MethodDelete:
 		if err := a.setSubscriptionToken(name, ""); err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		a.appendEventC("info", "user", "吊销用户订阅令牌："+name, "user="+name)
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		writeMethodNotAllowed(w, http.MethodPost, http.MethodDelete)
+		api.WriteMethodNotAllowed(w, http.MethodPost, http.MethodDelete)
 	}
 }
 
@@ -94,17 +95,17 @@ type subscriptionPayload struct {
 // 回 404（不区分原因，避免枚举）；无效令牌按 IP 限速，防止拿订阅端点当 oracle。
 func (a *App) handleSubscriptionPublic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	token := strings.TrimPrefix(r.URL.Path, "/s/")
-	ip := clientIP(r)
+	ip := api.ClientIP(r)
 	now := time.Now()
 	limits := a.loginLimits()
 	limKey := loginKeySubPrefix + ip
 	if allowed, _ := limits.allowKey(limKey, now); !allowed {
-		writeAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
+		api.WriteAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
 		return
 	}
 	var user domain.User
@@ -121,12 +122,12 @@ func (a *App) handleSubscriptionPublic(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		limits.failKey(limKey, now, subBadTokenLimit, subBadTokenWindow, subBadTokenLockout)
-		writeAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
+		api.WriteAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
 		return
 	}
 	if !user.Enabled {
 		// 停用的账号（配额用尽/余额不足/管理员停用）订阅同样停用。
-		writeAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
+		api.WriteAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
 		return
 	}
 	limits.clearKey(limKey)

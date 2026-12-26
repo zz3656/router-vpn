@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -22,23 +23,23 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		// 列表只回脱敏 DTO：口令、PSK、私钥都不出服务端，凭据走
 		// GET /api/users/{name}/credentials（带审计）。
 		a.mu.Lock()
-		users := toUserDTOs(a.State.Users)
+		users := api.ToUserDTOs(a.State.Users)
 		a.mu.Unlock()
-		writeData(w, http.StatusOK, map[string]interface{}{"users": users})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
 		in, err := parseUserCreateInput(w, r)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		user, err := a.addUser(in.Username, in.Password, in.BillingRuleID, in.AllowedServices, in.MaxSessions, in.Note, in.L2TPPSK)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
-		writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"user": api.ToUserDTO(user)})
 	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
+		api.WriteMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
 }
 
@@ -66,15 +67,15 @@ type userCreateInput struct {
 
 func parseUserCreateInput(w http.ResponseWriter, r *http.Request) (userCreateInput, error) {
 	var req userCreateRequest
-	if err := decodeJSONBody(w, r, &req); err != nil {
+	if err := api.DecodeJSONBody(w, r, &req); err != nil {
 		return userCreateInput{}, err
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	if !domain.UsernameRE.MatchString(req.Username) {
-		return userCreateInput{}, errBadRequest("user.invalid_username", "用户名只能是 2-32 位字母、数字、下划线、点或横线")
+		return userCreateInput{}, api.BadRequest("user.invalid_username", "用户名只能是 2-32 位字母、数字、下划线、点或横线")
 	}
 	if !domain.ValidPassword(req.Password) {
-		return userCreateInput{}, errBadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号")
+		return userCreateInput{}, api.BadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号")
 	}
 	note, err := normalizeUserNote(req.Note)
 	if err != nil {
@@ -85,7 +86,7 @@ func parseUserCreateInput(w http.ResponseWriter, r *http.Request) (userCreateInp
 		return userCreateInput{}, err
 	}
 	if requestedL2TP(req.AllowedServices) && l2tpPSK == "" {
-		return userCreateInput{}, errBadRequest("user.l2tp_psk_required", "勾选 L2TP 时必须填写预共享密钥")
+		return userCreateInput{}, api.BadRequest("user.l2tp_psk_required", "勾选 L2TP 时必须填写预共享密钥")
 	}
 	maxSessions := 1
 	if req.MaxSessions != nil {
@@ -117,16 +118,16 @@ type userPatchRequest struct {
 
 func parseUserPatchRequest(w http.ResponseWriter, r *http.Request) (userUpdate, error) {
 	var req userPatchRequest
-	if err := decodeJSONBody(w, r, &req); err != nil {
+	if err := api.DecodeJSONBody(w, r, &req); err != nil {
 		return userUpdate{}, err
 	}
 	if req.Enabled == nil && req.Password == nil && req.L2TPPSK == nil && req.Note == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
 		req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil &&
 		req.AllowedServices == nil && req.MaxSessions == nil {
-		return userUpdate{}, errBadRequest("user.empty_patch", "至少需要 enabled、password、L2TP PSK、备注、计费或服务权限字段")
+		return userUpdate{}, api.BadRequest("user.empty_patch", "至少需要 enabled、password、L2TP PSK、备注、计费或服务权限字段")
 	}
 	if req.Password != nil && !domain.ValidPassword(*req.Password) {
-		return userUpdate{}, errBadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号")
+		return userUpdate{}, api.BadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号")
 	}
 	if req.L2TPPSK != nil {
 		psk, err := normalizeL2TPPSK(*req.L2TPPSK)
@@ -160,7 +161,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/users/")
 	parts := strings.Split(rest, "/")
 	if len(parts) == 0 || parts[0] == "" {
-		writeNotFound(w, "用户名不能为空")
+		api.WriteNotFound(w, "用户名不能为空")
 		return
 	}
 	name := parts[0]
@@ -168,7 +169,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			if err := a.removeUser(name); err != nil {
-				writeErr(w, err)
+				api.WriteErr(w, err)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -176,23 +177,23 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		case http.MethodPatch:
 			patch, err := parseUserPatchRequest(w, r)
 			if err != nil {
-				writeErr(w, err)
+				api.WriteErr(w, err)
 				return
 			}
 			user, err := a.updateUser(name, patch)
 			if err != nil {
-				writeErr(w, err)
+				api.WriteErr(w, err)
 				return
 			}
-			writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"user": api.ToUserDTO(user)})
 			return
 		default:
-			writeMethodNotAllowed(w, http.MethodDelete, http.MethodPatch)
+			api.WriteMethodNotAllowed(w, http.MethodDelete, http.MethodPatch)
 			return
 		}
 	}
 	if len(parts) != 2 {
-		writeNotFound(w, "未知的用户子路径")
+		api.WriteNotFound(w, "未知的用户子路径")
 		return
 	}
 	if parts[1] == "subscription" {
@@ -201,29 +202,29 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost && parts[1] == "recharge" {
 		var req rechargeRequest
-		if err := decodeJSONBody(w, r, &req); err != nil {
-			writeErr(w, err)
+		if err := api.DecodeJSONBody(w, r, &req); err != nil {
+			api.WriteErr(w, err)
 			return
 		}
 		user, err := a.rechargeUser(name, req.AmountCents, req.Note)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
-		writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"user": api.ToUserDTO(user)})
 		return
 	}
 	if r.Method == http.MethodPost && parts[1] == "reset-wireguard" {
 		user, err := a.resetUserWG(name)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
-		writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"user": api.ToUserDTO(user)})
 		return
 	}
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	a.mu.Lock()
@@ -248,17 +249,17 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	pskSource := "none"
 	if user != nil {
 		l2tpPSK = domain.UserL2TPPSK(*user, a.State)
-		pskSource = l2tpPSKSource(*user, a.State)
+		pskSource = api.L2TPSKSource(*user, a.State)
 	}
 	a.mu.Unlock()
 	if user == nil {
-		writeErr(w, errNotFound("user.not_found", "用户不存在"))
+		api.WriteErr(w, api.NotFound("user.not_found", "用户不存在"))
 		return
 	}
 	switch parts[1] {
 	case "credentials":
 		a.auditCredentialRead(r, name, "账号凭据（密码 / L2TP PSK）")
-		writeData(w, http.StatusOK, userCredentials{
+		api.WriteData(w, http.StatusOK, api.UserCredentials{
 			Username:      name,
 			Password:      user.Password,
 			L2TPPSK:       l2tpPSK,
@@ -266,12 +267,12 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		})
 	case "openvpn":
 		if !user.AllowsService("openvpn") {
-			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
+			api.WriteErr(w, api.Forbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
 			return
 		}
 		cfg, err := openVPNClientConfig(publicHost, ovpnPort, *user, ovpnAdv)
 		if err != nil {
-			writeErr(w, asInternal("user.openvpn_config", err))
+			api.WriteErr(w, api.AsInternal("user.openvpn_config", err))
 			return
 		}
 		a.auditCredentialRead(r, name, "OpenVPN 配置文件")
@@ -280,7 +281,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, cfg)
 	case "wireguard":
 		if !user.AllowsService("wireguard") {
-			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 WireGuard 服务"))
+			api.WriteErr(w, api.Forbidden("user.service_disabled", "该账号未开通 WireGuard 服务"))
 			return
 		}
 		a.auditCredentialRead(r, name, "WireGuard 配置文件")
@@ -290,14 +291,14 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, cfg)
 	case "authinfo":
 		a.auditCredentialRead(r, name, "接入信息（含口令 / PSK / 私钥）")
-		writeData(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})
 	case "ikuai-openvpn":
 		if !user.AllowsService("openvpn") {
-			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
+			api.WriteErr(w, api.Forbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
 			return
 		}
 		a.auditCredentialRead(r, name, "爱快 OpenVPN 填写向导（含客户端私钥）")
-		writeData(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
+		api.WriteData(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
 			Host:     publicHost,
 			Port:     ovpnPort,
 			User:     *user,
@@ -308,18 +309,18 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			LZO:      ovpnLZO,
 		}))
 	default:
-		writeNotFound(w, "未知的用户子路径")
+		api.WriteNotFound(w, "未知的用户子路径")
 	}
 }
 
 func normalizeUserNote(raw string) (string, error) {
 	note := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(raw))
 	if utf8.RuneCountInString(note) > 100 {
-		return "", errBadRequest("user.note", "备注最多 100 个字符")
+		return "", api.BadRequest("user.note", "备注最多 100 个字符")
 	}
 	for _, r := range note {
 		if unicode.IsControl(r) {
-			return "", errBadRequest("user.note", "备注不能包含控制字符")
+			return "", api.BadRequest("user.note", "备注不能包含控制字符")
 		}
 	}
 	return note, nil
@@ -340,22 +341,22 @@ func normalizeL2TPPSK(raw string) (string, error) {
 		return "", nil
 	}
 	if len(psk) < 8 || len(psk) > 64 {
-		return "", errBadRequest("user.l2tp_psk", "L2TP 预共享密钥需要 8-64 位")
+		return "", api.BadRequest("user.l2tp_psk", "L2TP 预共享密钥需要 8-64 位")
 	}
 	for _, r := range psk {
 		if r < 33 || r > 126 || r == '"' || r == '\\' {
-			return "", errBadRequest("user.l2tp_psk", "L2TP 预共享密钥不能包含空白、引号或反斜杠")
+			return "", api.BadRequest("user.l2tp_psk", "L2TP 预共享密钥不能包含空白、引号或反斜杠")
 		}
 	}
 	return psk, nil
 }
 
 // auditCredentialRead 记录一次凭据导出：谁、从哪个 IP、导出了哪个账号的哪类
-// 凭据。凭据端点是只读 GET，而 withAccessLog 只记非 GET 与 5xx，所以留痕必须
+// 凭据。凭据端点是只读 GET，而 api.WithAccessLog 只记非 GET 与 5xx，所以留痕必须
 // 在 handler 里显式做。调用方必须已经释放 a.mu（appendEventC 自己会加锁）。
 func (a *App) auditCredentialRead(r *http.Request, username, what string) {
 	a.appendEventC("info", "audit", fmt.Sprintf("导出凭据：%s（%s）", what, username),
-		"user="+username+" kind="+what+" ip="+clientIP(r))
+		"user="+username+" kind="+what+" ip="+api.ClientIP(r))
 }
 
 // precheckAddUser 在生成密钥前先做一遍只读校验：用户名重复、地址池已满、计费规则
@@ -365,21 +366,21 @@ func (a *App) precheckAddUser(username, billingRuleID string, services []string)
 	defer a.mu.Unlock()
 	for _, u := range a.State.Users {
 		if u.Username == username {
-			return errConflict("user.exists", "用户名已存在")
+			return api.Conflict("user.exists", "用户名已存在")
 		}
 	}
 	if domain.ContainsString(services, "wireguard") {
 		wgStart, wgEnd := domain.PoolForService(a.State, "wireguard")
 		wgRange, err := domain.ParsePoolRange("wireguard", wgStart, wgEnd)
 		if err != nil {
-			return asBadRequest("user.pool", err)
+			return api.AsBadRequest("user.pool", err)
 		}
 		if _, ok := domain.NextFreeHostInRange(a.State.Users, domain.WGPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(u domain.User) string { return u.WGAddress }); !ok {
-			return errConflict("user.pool_full", fmt.Sprintf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd))
+			return api.Conflict("user.pool_full", fmt.Sprintf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd))
 		}
 	}
 	if rid := strings.TrimSpace(billingRuleID); rid != "" && findBillingRule(a.State.BillingRules, rid) == nil {
-		return errBadRequest("user.billing_rule", "计费规则不存在")
+		return api.BadRequest("user.billing_rule", "计费规则不存在")
 	}
 	return nil
 }
@@ -387,10 +388,10 @@ func (a *App) precheckAddUser(username, billingRuleID string, services []string)
 func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int, note, l2tpPSK string) (domain.User, error) {
 	services, err := domain.ValidateAllowedServices(allowedServices)
 	if err != nil {
-		return domain.User{}, asBadRequest("user.services", err)
+		return domain.User{}, api.AsBadRequest("user.services", err)
 	}
 	if maxSessions < 0 || maxSessions > domain.MaxSessionsLimit {
-		return domain.User{}, errBadRequest("user.max_sessions", fmt.Sprintf("最大同时拨号数需要 0 到 %d 之间的整数", domain.MaxSessionsLimit))
+		return domain.User{}, api.BadRequest("user.max_sessions", fmt.Sprintf("最大同时拨号数需要 0 到 %d 之间的整数", domain.MaxSessionsLimit))
 	}
 
 	// 先做一遍只读校验：参数错误必须先于「生成密钥失败」返回（契约测试依赖这个顺序）。
@@ -404,22 +405,22 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 
 	priv, err := wgGenKey()
 	if err != nil {
-		return domain.User{}, asInternal("user.wg_key", err)
+		return domain.User{}, api.AsInternal("user.wg_key", err)
 	}
 	pub, err := wgPubKey(priv)
 	if err != nil {
-		return domain.User{}, asInternal("user.wg_key", err)
+		return domain.User{}, api.AsInternal("user.wg_key", err)
 	}
 	psk, err := wgGenPSK()
 	if err != nil {
-		return domain.User{}, asInternal("user.wg_key", err)
+		return domain.User{}, api.AsInternal("user.wg_key", err)
 	}
 
 	a.mu.Lock()
 	for _, u := range a.State.Users {
 		if u.Username == username {
 			a.mu.Unlock()
-			return domain.User{}, errConflict("user.exists", "用户名已存在")
+			return domain.User{}, api.Conflict("user.exists", "用户名已存在")
 		}
 	}
 	var wgAddress string
@@ -428,13 +429,13 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 		wgRange, err := domain.ParsePoolRange("wireguard", wgStart, wgEnd)
 		if err != nil {
 			a.mu.Unlock()
-			return domain.User{}, asBadRequest("user.pool", err)
+			return domain.User{}, api.AsBadRequest("user.pool", err)
 		}
 		var ok bool
 		wgAddress, ok = domain.NextFreeHostInRange(a.State.Users, domain.WGPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(u domain.User) string { return u.WGAddress })
 		if !ok {
 			a.mu.Unlock()
-			return domain.User{}, errConflict("user.pool_full", fmt.Sprintf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd))
+			return domain.User{}, api.Conflict("user.pool_full", fmt.Sprintf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd))
 		}
 	}
 	user := domain.User{
@@ -456,7 +457,7 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 		rule := findBillingRule(a.State.BillingRules, rid)
 		if rule == nil {
 			a.mu.Unlock()
-			return domain.User{}, errBadRequest("user.billing_rule", "计费规则不存在")
+			return domain.User{}, api.BadRequest("user.billing_rule", "计费规则不存在")
 		}
 		domain.ApplyBillingRuleToUser(&user, *rule, true)
 		ruleName = rule.Name
@@ -472,7 +473,7 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 		a.State.Users = a.State.Users[:len(a.State.Users)-1]
 		a.State.WGNextIP = prevNextIP
 		a.mu.Unlock()
-		return domain.User{}, asInternal("user.save", err)
+		return domain.User{}, api.AsInternal("user.save", err)
 	}
 	st := a.State.Clone()
 	a.mu.Unlock()
@@ -487,7 +488,7 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 				}
 			}
 		})
-		return domain.User{}, asInternal("user.apply_files", err)
+		return domain.User{}, api.AsInternal("user.apply_files", err)
 	}
 	event := "创建用户：" + username
 	if ruleName != "" {
@@ -533,7 +534,7 @@ func (a *App) removeUser(username string) error {
 	}
 	if idx < 0 {
 		a.mu.Unlock()
-		return errNotFound("user.not_found", "用户不存在")
+		return api.NotFound("user.not_found", "用户不存在")
 	}
 	removed := a.State.Users[idx].Clone()
 	a.State.Users = append(a.State.Users[:idx], a.State.Users[idx+1:]...)
@@ -542,7 +543,7 @@ func (a *App) removeUser(username string) error {
 		copy(a.State.Users[idx+1:], a.State.Users[idx:])
 		a.State.Users[idx] = removed
 		a.mu.Unlock()
-		return asInternal("user.save", err)
+		return api.AsInternal("user.save", err)
 	}
 	st := a.State.Clone()
 	a.mu.Unlock()
@@ -562,7 +563,7 @@ func (a *App) removeUser(username string) error {
 			copy(s.Users[pos+1:], s.Users[pos:])
 			s.Users[pos] = removed
 		})
-		return asInternal("user.apply_files", err)
+		return api.AsInternal("user.apply_files", err)
 	}
 	// Keep the deleted account's ledger rows in the archive and drop its
 	// cursors, so an account created later with the same name does not inherit
@@ -630,7 +631,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 		}
 	}
 	if idx < 0 {
-		return userUpdatePlan{}, errNotFound("user.not_found", "用户不存在")
+		return userUpdatePlan{}, api.NotFound("user.not_found", "用户不存在")
 	}
 	snap := a.snapshotLocked()
 	rollback := captureUserRollback(&a.State, idx)
@@ -643,7 +644,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 		services, err := domain.ValidateAllowedServices(*patch.AllowedServices)
 		if err != nil {
 			a.State = snap
-			return userUpdatePlan{}, asBadRequest("user.services", err)
+			return userUpdatePlan{}, api.AsBadRequest("user.services", err)
 		}
 		if !domain.SameStringSet(u.EffectiveServices(), services) || len(u.AllowedServices) == 0 {
 			u.AllowedServices = services
@@ -657,12 +658,12 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 			wgRange, err := domain.ParsePoolRange("wireguard", wgStart, wgEnd)
 			if err != nil {
 				a.State = snap
-				return userUpdatePlan{}, asBadRequest("user.pool", err)
+				return userUpdatePlan{}, api.AsBadRequest("user.pool", err)
 			}
 			addr, ok := domain.NextFreeHostInRange(a.State.Users, domain.WGPoolPrefix, wgRange.StartHost, wgRange.EndHost, func(x domain.User) string { return x.WGAddress })
 			if !ok {
 				a.State = snap
-				return userUpdatePlan{}, errConflict("user.pool_full", fmt.Sprintf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd))
+				return userUpdatePlan{}, api.Conflict("user.pool_full", fmt.Sprintf("WireGuard 地址池已满（%s - %s）", wgStart, wgEnd))
 			}
 			u.WGAddress = addr
 			changed = true
@@ -678,7 +679,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.MaxSessions != nil {
 		if *patch.MaxSessions < 0 || *patch.MaxSessions > domain.MaxSessionsLimit {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.max_sessions", fmt.Sprintf("最大同时拨号数需要 0 到 %d 之间的整数", domain.MaxSessionsLimit))
+			return userUpdatePlan{}, api.BadRequest("user.max_sessions", fmt.Sprintf("最大同时拨号数需要 0 到 %d 之间的整数", domain.MaxSessionsLimit))
 		}
 		if u.MaxSessions != *patch.MaxSessions {
 			u.MaxSessions = *patch.MaxSessions
@@ -691,7 +692,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.L2TPPSK != nil {
 		if *patch.L2TPPSK == "" && u.AllowsService("l2tp") {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.l2tp_psk_required", "L2TP 用户需要预共享密钥")
+			return userUpdatePlan{}, api.BadRequest("user.l2tp_psk_required", "L2TP 用户需要预共享密钥")
 		}
 		if *patch.L2TPPSK != u.L2TPPSK {
 			u.L2TPPSK = *patch.L2TPPSK
@@ -702,7 +703,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if !oldL2TP && u.AllowsService("l2tp") && u.L2TPPSK == "" {
 		if newPSKErr != nil {
 			a.State = snap
-			return userUpdatePlan{}, asInternal("user.l2tp_psk", newPSKErr)
+			return userUpdatePlan{}, api.AsInternal("user.l2tp_psk", newPSKErr)
 		}
 		u.L2TPPSK = newPSK
 		changed = true
@@ -734,7 +735,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.QuotaBytes != nil {
 		if *patch.QuotaBytes < 0 || *patch.QuotaBytes > domain.MaxQuotaBytes {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.quota", "流量配额格式错误：需要 0 到 1024 TB 之间的字节数")
+			return userUpdatePlan{}, api.BadRequest("user.quota", "流量配额格式错误：需要 0 到 1024 TB 之间的字节数")
 		}
 		if u.QuotaBytes != *patch.QuotaBytes {
 			u.QuotaBytes = *patch.QuotaBytes
@@ -749,7 +750,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 		}
 		if mode != "month" && mode != "custom" && mode != "none" && mode != "package" && mode != "week" && mode != "quarter" && mode != "year" {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.cycle", "套餐周期格式错误：流量套餐用 none，周期套餐可用 week/quarter/month/year 或 custom")
+			return userUpdatePlan{}, api.BadRequest("user.cycle", "套餐周期格式错误：流量套餐用 none，周期套餐可用 week/quarter/month/year 或 custom")
 		}
 		mode = domain.NormalizeCycleMode(mode)
 		if u.CycleMode != mode {
@@ -761,7 +762,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.CycleDays != nil {
 		if *patch.CycleDays < 0 || *patch.CycleDays > 366 {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.cycle", "自定义周期天数格式错误：需要 1 到 366")
+			return userUpdatePlan{}, api.BadRequest("user.cycle", "自定义周期天数格式错误：需要 1 到 366")
 		}
 		if u.CycleDays != *patch.CycleDays {
 			u.CycleDays = *patch.CycleDays
@@ -773,7 +774,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 		anchor := strings.TrimSpace(*patch.CycleAnchor)
 		if anchor != "" && !domain.ValidCycleDate(anchor) {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.cycle", "周期起始日期格式错误：需要 YYYY-MM-DD")
+			return userUpdatePlan{}, api.BadRequest("user.cycle", "周期起始日期格式错误：需要 YYYY-MM-DD")
 		}
 		if u.CycleAnchor != anchor {
 			u.CycleAnchor = anchor
@@ -784,7 +785,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.UploadKbps != nil {
 		if *patch.UploadKbps < 0 || *patch.UploadKbps > domain.MaxBandwidthKbps {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.bandwidth", "上行带宽限制格式错误：需要 0 到 10000000 kbit/s")
+			return userUpdatePlan{}, api.BadRequest("user.bandwidth", "上行带宽限制格式错误：需要 0 到 10000000 kbit/s")
 		}
 		if u.UploadKbps != *patch.UploadKbps {
 			u.UploadKbps = *patch.UploadKbps
@@ -795,7 +796,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.DownloadKbps != nil {
 		if *patch.DownloadKbps < 0 || *patch.DownloadKbps > domain.MaxBandwidthKbps {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.bandwidth", "下行带宽限制格式错误：需要 0 到 10000000 kbit/s")
+			return userUpdatePlan{}, api.BadRequest("user.bandwidth", "下行带宽限制格式错误：需要 0 到 10000000 kbit/s")
 		}
 		if u.DownloadKbps != *patch.DownloadKbps {
 			u.DownloadKbps = *patch.DownloadKbps
@@ -806,7 +807,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	if patch.PricePerGBCents != nil {
 		if *patch.PricePerGBCents < 0 || *patch.PricePerGBCents > domain.MaxPricePerGBCents {
 			a.State = snap
-			return userUpdatePlan{}, errBadRequest("user.price", "流量单价格式错误：需要 0 到 10000000 元/GB")
+			return userUpdatePlan{}, api.BadRequest("user.price", "流量单价格式错误：需要 0 到 10000000 元/GB")
 		}
 		if u.PricePerGBCents != *patch.PricePerGBCents {
 			u.PricePerGBCents = *patch.PricePerGBCents
@@ -820,7 +821,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 			rule := findBillingRule(a.State.BillingRules, rid)
 			if rule == nil {
 				a.State = snap
-				return userUpdatePlan{}, errBadRequest("user.billing_rule", "计费规则不存在")
+				return userUpdatePlan{}, api.BadRequest("user.billing_rule", "计费规则不存在")
 			}
 			before := *u
 			domain.ApplyBillingRuleToUser(u, *rule, u.BillingRuleID != rid)
@@ -851,7 +852,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 		case "custom":
 			if u.CycleDays < 1 || u.CycleDays > 366 {
 				a.State = snap
-				return userUpdatePlan{}, errBadRequest("user.cycle", "自定义周期必须设置 1 到 366 天")
+				return userUpdatePlan{}, api.BadRequest("user.cycle", "自定义周期必须设置 1 到 366 天")
 			}
 			if strings.TrimSpace(u.CycleAnchor) == "" {
 				u.CycleAnchor = domain.BillingToday()
@@ -891,7 +892,7 @@ func (a *App) planUserUpdate(username string, patch userUpdate, newPSK string, n
 	}
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return userUpdatePlan{}, asInternal("user.save", err)
+		return userUpdatePlan{}, api.AsInternal("user.save", err)
 	}
 	return userUpdatePlan{
 		changed:  true,
@@ -924,7 +925,7 @@ func (a *App) updateUser(username string, patch userUpdate) (domain.User, error)
 	}
 	if err := a.applyUserFiles(plan.state); err != nil {
 		a.revertUserChange(plan.rollback.restore)
-		return domain.User{}, asInternal("user.apply_files", err)
+		return domain.User{}, api.AsInternal("user.apply_files", err)
 	}
 
 	u := plan.user
@@ -993,15 +994,15 @@ func (a *App) resetUserWG(username string) (domain.User, error) {
 	// 密钥生成是 exec，放在锁外。
 	priv, err := wgGenKey()
 	if err != nil {
-		return domain.User{}, asInternal("user.wg_key", err)
+		return domain.User{}, api.AsInternal("user.wg_key", err)
 	}
 	pub, err := wgPubKey(priv)
 	if err != nil {
-		return domain.User{}, asInternal("user.wg_key", err)
+		return domain.User{}, api.AsInternal("user.wg_key", err)
 	}
 	psk, err := wgGenPSK()
 	if err != nil {
-		return domain.User{}, asInternal("user.wg_key", err)
+		return domain.User{}, api.AsInternal("user.wg_key", err)
 	}
 
 	a.mu.Lock()
@@ -1014,7 +1015,7 @@ func (a *App) resetUserWG(username string) (domain.User, error) {
 	}
 	if idx < 0 {
 		a.mu.Unlock()
-		return domain.User{}, errNotFound("user.not_found", "用户不存在")
+		return domain.User{}, api.NotFound("user.not_found", "用户不存在")
 	}
 	u := &a.State.Users[idx]
 	prevPriv, prevPub, prevPSK := u.WGPrivateKey, u.WGPublicKey, u.WGPreSharedKey
@@ -1022,7 +1023,7 @@ func (a *App) resetUserWG(username string) (domain.User, error) {
 	if err := a.saveLocked(); err != nil {
 		u.WGPrivateKey, u.WGPublicKey, u.WGPreSharedKey = prevPriv, prevPub, prevPSK
 		a.mu.Unlock()
-		return domain.User{}, asInternal("user.save", err)
+		return domain.User{}, api.AsInternal("user.save", err)
 	}
 	st := a.State.Clone()
 	out := u.Clone()
@@ -1037,7 +1038,7 @@ func (a *App) resetUserWG(username string) (domain.User, error) {
 				}
 			}
 		})
-		return domain.User{}, asInternal("user.apply_files", err)
+		return domain.User{}, api.AsInternal("user.apply_files", err)
 	}
 	a.appendEvent("info", "重新生成 WireGuard 密钥："+username)
 	return out, nil

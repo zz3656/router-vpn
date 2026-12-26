@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -176,14 +177,14 @@ func formatBytes(bytes int64) string {
 
 func (a *App) handleProblems(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	items := a.collectProblemsCached()
 	if items == nil {
 		items = []Problem{}
 	}
-	writeData(w, http.StatusOK, map[string]interface{}{"items": items})
+	api.WriteData(w, http.StatusOK, map[string]interface{}{"items": items})
 }
 
 func (a *App) collectProblems() []Problem {

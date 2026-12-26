@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
@@ -210,7 +211,7 @@ func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st
 	if err := a.saveLocked(); err != nil {
 		revert(&a.State)
 		a.mu.Unlock()
-		return asInternal("service.save", err)
+		return api.AsInternal("service.save", err)
 	}
 	st := a.State.Clone()
 	a.mu.Unlock()
@@ -221,22 +222,22 @@ func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st
 	for _, kind := range kinds {
 		if err := a.writeManagedFile(kind, st); err != nil {
 			a.rollbackService(kinds, revert, nil)
-			return asInternal("service.config", err)
+			return api.AsInternal("service.config", err)
 		}
 	}
 	if err := plan.Apply(); err != nil {
 		var se *sysops.StepError
 		if errors.As(err, &se) && (se.Step.Action == sysops.ActionEnable || se.Step.Action == sysops.ActionDisable) {
 			// 开机自启只是 systemd 开关：配置与重启都已生效，不因为它失败而整体回滚。
-			return asInternal("service.autostart", se.Err)
+			return api.AsInternal("service.autostart", se.Err)
 		}
 		a.rollbackService(kinds, revert, plan.RestartedUnits())
-		return asInternal("service.restart", err)
+		return api.AsInternal("service.restart", err)
 	}
 	if units := plan.RestartedUnits(); len(units) > 0 && !sysops.WaitActive(units, 10*time.Second) {
 		a.rollbackService(kinds, revert, units)
 		sysops.WaitActive(units, 3*time.Second)
-		return errConflict("service.rollback", "保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
+		return api.Conflict("service.rollback", "保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
 	}
 	return nil
 }

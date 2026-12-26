@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/store"
 )
@@ -538,11 +539,11 @@ func (a *App) usageView(u domain.User, now time.Time) UserUsageView {
 
 func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	if a.usage == nil {
-		writeData(w, http.StatusOK, map[string]interface{}{
+		api.WriteData(w, http.StatusOK, map[string]interface{}{
 			"timezone": domain.BillingTimezoneName(), "ledger_trusted": true, "items": []UserUsageView{},
 		})
 		return
@@ -566,7 +567,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		// showing zeros as if the accounts had no traffic.
 		resp["ledger_error"] = ledgerErr
 	}
-	writeData(w, http.StatusOK, resp)
+	api.WriteData(w, http.StatusOK, resp)
 }
 
 // enrichSessionUsage adds the account/period cumulative counters to the live
@@ -902,17 +903,17 @@ func (a *App) enforceBilling(now time.Time) {
 
 func (a *App) rechargeUser(username string, amountCents int64, note string) (domain.User, error) {
 	if amountCents == 0 {
-		return domain.User{}, errBadRequest("billing.amount", "充值金额不能为 0")
+		return domain.User{}, api.BadRequest("billing.amount", "充值金额不能为 0")
 	}
 	if amountCents < -domain.MaxRechargeAbsCents || amountCents > domain.MaxRechargeAbsCents {
-		return domain.User{}, errBadRequest("billing.amount", "充值金额超出允许范围")
+		return domain.User{}, api.BadRequest("billing.amount", "充值金额超出允许范围")
 	}
 	note = strings.TrimSpace(note)
 	if len(note) > 200 {
-		return domain.User{}, errBadRequest("billing.note", "备注不能超过 200 字节")
+		return domain.User{}, api.BadRequest("billing.note", "备注不能超过 200 字节")
 	}
 	if amountCents < 0 && note == "" {
-		return domain.User{}, errBadRequest("billing.note", "扣减余额需要填写备注")
+		return domain.User{}, api.BadRequest("billing.note", "扣减余额需要填写备注")
 	}
 
 	a.applyMu.Lock()
@@ -928,12 +929,12 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (dom
 	}
 	if idx < 0 {
 		a.mu.Unlock()
-		return domain.User{}, errNotFound("user.not_found", "用户不存在")
+		return domain.User{}, api.NotFound("user.not_found", "用户不存在")
 	}
 	u := &a.State.Users[idx]
 	if u.BalanceCents+amountCents < 0 {
 		a.mu.Unlock()
-		return domain.User{}, errConflict("billing.insufficient_balance", "余额不足：不能扣减超过当前余额的金额")
+		return domain.User{}, api.Conflict("billing.insufficient_balance", "余额不足：不能扣减超过当前余额的金额")
 	}
 	prevEnabled, prevReason := u.Enabled, u.DisabledReason
 	u.BalanceCents += amountCents
@@ -947,7 +948,7 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (dom
 		u.BalanceCents -= amountCents
 		u.Enabled, u.DisabledReason = prevEnabled, prevReason
 		a.mu.Unlock()
-		return domain.User{}, asInternal("billing.save", err)
+		return domain.User{}, api.AsInternal("billing.save", err)
 	}
 	st := a.State.Clone()
 	out := u.Clone()
@@ -965,7 +966,7 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (dom
 					}
 				}
 			})
-			return domain.User{}, errConflict("user.apply_files", "余额已入账（请勿重复充值），但重新启用用户时配置写入失败；修好配置后会自动重试启用")
+			return domain.User{}, api.Conflict("user.apply_files", "余额已入账（请勿重复充值），但重新启用用户时配置写入失败；修好配置后会自动重试启用")
 		}
 	}
 	msg := fmt.Sprintf("管理员充值用户 %s：%+.2f 元", username, float64(amountCents)/100)

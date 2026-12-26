@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
@@ -170,7 +171,7 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 		cur := map[string]int{"openvpn": domain.OpenVPNPortOf(*st), "l2tp": domain.L2TPPortOf(*st), "wireguard": domain.WireGuardPortOf(*st)}[name]
 		if req.Port != cur {
 			if err := domain.ValidateServicePortFor(*st, name, req.Port); err != nil {
-				return fail(asBadRequest("service.port", err))
+				return fail(api.AsBadRequest("service.port", err))
 			}
 			switch name {
 			case "openvpn":
@@ -186,7 +187,7 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 	if strings.TrimSpace(req.PoolStart) != "" || strings.TrimSpace(req.PoolEnd) != "" {
 		r, err := domain.ParsePoolRange(name, strings.TrimSpace(req.PoolStart), strings.TrimSpace(req.PoolEnd))
 		if err != nil {
-			return fail(asBadRequest("service.pool", err))
+			return fail(api.AsBadRequest("service.pool", err))
 		}
 		curStart, curEnd := domain.PoolForService(*st, name)
 		if curStart != r.Start || curEnd != r.End {
@@ -213,11 +214,11 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 		case "openvpn":
 			var in domain.OpenVPNAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
+				return fail(api.BadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
 			norm, err := domain.NormalizeOpenVPNAdvanced(in)
 			if err != nil {
-				return fail(asBadRequest("service.advanced", err))
+				return fail(api.AsBadRequest("service.advanced", err))
 			}
 			before := st.OpenVPNAdvanced.Effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -227,11 +228,11 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 		case "l2tp":
 			var in domain.L2TPAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
+				return fail(api.BadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
 			norm, err := domain.NormalizeL2TPAdvanced(in)
 			if err != nil {
-				return fail(asBadRequest("service.advanced", err))
+				return fail(api.AsBadRequest("service.advanced", err))
 			}
 			before := st.L2TPAdvanced.Effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -241,11 +242,11 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 		case "wireguard":
 			var in domain.WireGuardAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
+				return fail(api.BadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
 			norm, err := domain.NormalizeWireGuardAdvanced(in)
 			if err != nil {
-				return fail(asBadRequest("service.advanced", err))
+				return fail(api.AsBadRequest("service.advanced", err))
 			}
 			before := st.WireGuardAdvanced.Effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -267,7 +268,7 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 // 「配置已改、服务起不来」的现场。
 func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, sysops.Plan, error) {
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		return nil, sysops.Plan{}, errBadRequest("service.invalid", "未知服务")
+		return nil, sysops.Plan{}, api.BadRequest("service.invalid", "未知服务")
 	}
 	trial := a.snapshot()
 	changed, err := mutateServiceAdvanced(&trial, name, req)
@@ -346,7 +347,7 @@ func isActiveUnitEnabled(name string) bool {
 
 func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name string) {
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		writeErr(w, errNotFound("service.not_found", "未知服务"))
+		api.WriteErr(w, api.NotFound("service.not_found", "未知服务"))
 		return
 	}
 	switch r.Method {
@@ -369,26 +370,26 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 			resp["values"] = nil
 			resp["defaults"] = nil
 		}
-		writeData(w, http.StatusOK, resp)
+		api.WriteData(w, http.StatusOK, resp)
 	case http.MethodPut:
 		var req serviceAdvancedRequest
-		if err := decodeJSONBody(w, r, &req); err != nil {
-			writeErr(w, err)
+		if err := api.DecodeJSONBody(w, r, &req); err != nil {
+			api.WriteErr(w, err)
 			return
 		}
 		changed, plan, err := a.applyServiceAdvanced(name, req)
 		if err != nil {
-			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 高级配置保存失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s remote=%s", name, clientIP(r)))
-			writeErr(w, err)
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 高级配置保存失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s remote=%s", name, api.ClientIP(r)))
+			api.WriteErr(w, err)
 			return
 		}
 		if req.DryRun {
 			// 预览不落盘、不重启，所以也不写「已保存」事件。
-			writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "changed": changed, "plan": plan})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "changed": changed, "plan": plan})
 			return
 		}
 		if len(changed) > 0 {
-			a.appendEventC("info", "service", fmt.Sprintf("服务 %s 高级配置已保存（%s）", serviceLabel(name), strings.Join(changed, ", ")), fmt.Sprintf("service=%s changed=%s remote=%s", name, strings.Join(changed, ","), clientIP(r)))
+			a.appendEventC("info", "service", fmt.Sprintf("服务 %s 高级配置已保存（%s）", serviceLabel(name), strings.Join(changed, ", ")), fmt.Sprintf("service=%s changed=%s remote=%s", name, strings.Join(changed, ","), api.ClientIP(r)))
 		}
 		a.mu.Lock()
 		resp := map[string]interface{}{"ok": true, "changed": changed, "plan": plan}
@@ -401,9 +402,9 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 			resp["values"] = a.State.WireGuardAdvanced.Effective()
 		}
 		a.mu.Unlock()
-		writeData(w, http.StatusOK, resp)
+		api.WriteData(w, http.StatusOK, resp)
 	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
+		api.WriteMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
 }
 
@@ -413,20 +414,20 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 // 密钥生成（exec wg）、写配置、重启与等待都在 a.mu 之外，由 applyMu 串行化。
 func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
+		api.WriteMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	a.applyMu.Lock()
 	priv, err := wgGenKey()
 	if err != nil {
 		a.applyMu.Unlock()
-		writeErr(w, asInternal("service.wg_key", err))
+		api.WriteErr(w, api.AsInternal("service.wg_key", err))
 		return
 	}
 	pub, err := wgPubKey(priv)
 	if err != nil {
 		a.applyMu.Unlock()
-		writeErr(w, asInternal("service.wg_key", err))
+		api.WriteErr(w, api.AsInternal("service.wg_key", err))
 		return
 	}
 	var prevPriv, prevPub string
@@ -446,7 +447,7 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 		revert(&a.State)
 		a.mu.Unlock()
 		a.applyMu.Unlock()
-		writeErr(w, asInternal("service.save", err))
+		api.WriteErr(w, api.AsInternal("service.save", err))
 		return
 	}
 	st := a.State.Clone()
@@ -458,7 +459,7 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 		if err := a.writeManagedFile("wireguard", st); err != nil {
 			a.rollbackService([]string{"wireguard"}, revert, nil)
 			a.applyMu.Unlock()
-			writeErr(w, asInternal("service.config", err))
+			api.WriteErr(w, api.AsInternal("service.config", err))
 			return
 		}
 		if isActive(wgUnit) {
@@ -469,13 +470,13 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 			if restartErr != nil {
 				a.rollbackService([]string{"wireguard"}, revert, []string{wgUnit})
 				a.applyMu.Unlock()
-				a.appendEventC("error", "service", "WireGuard 服务端密钥轮换失败，已回滚到原密钥", fmt.Sprintf("remote=%s", clientIP(r)))
-				writeErr(w, errConflict("service.rollback", "新密钥未能让 WireGuard 正常启动，已回滚到原密钥（客户端配置无需更换）"))
+				a.appendEventC("error", "service", "WireGuard 服务端密钥轮换失败，已回滚到原密钥", fmt.Sprintf("remote=%s", api.ClientIP(r)))
+				api.WriteErr(w, api.Conflict("service.rollback", "新密钥未能让 WireGuard 正常启动，已回滚到原密钥（客户端配置无需更换）"))
 				return
 			}
 		}
 	}
 	a.applyMu.Unlock()
-	a.appendEventC("warn", "service", "WireGuard 服务端密钥已重新生成（所有客户端需重新下载配置）", fmt.Sprintf("remote=%s", clientIP(r)))
-	writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})
+	a.appendEventC("warn", "service", "WireGuard 服务端密钥已重新生成（所有客户端需重新下载配置）", fmt.Sprintf("remote=%s", api.ClientIP(r)))
+	api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})
 }
