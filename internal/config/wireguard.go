@@ -37,3 +37,31 @@ func WireGuardConfigText(st domain.State) string {
 	}
 	return b.String()
 }
+
+// WireGuardClientConfigText 渲染单个用户的 WireGuard 客户端 .conf 文本。
+func WireGuardClientConfigText(publicHost string, port int, serverPub string, user domain.User, dns []string, adv domain.WireGuardAdvanced) string {
+	if port < 1 || port > 65535 {
+		port = domain.DefaultWireGuardPort
+	}
+	adv = adv.Effective()
+	var b strings.Builder
+	b.WriteString("[Interface]\n")
+	fmt.Fprintf(&b, "PrivateKey = %s\n", user.WGPrivateKey)
+	fmt.Fprintf(&b, "Address = %s/24\n", user.WGAddress)
+	fmt.Fprintf(&b, "MTU = %d\n", adv.MTU)
+	if len(dns) == 0 {
+		dns = domain.DefaultDNS
+	}
+	fmt.Fprintf(&b, "DNS = %s\n\n", strings.Join(dns, ", "))
+	b.WriteString("[Peer]\n")
+	fmt.Fprintf(&b, "PublicKey = %s\n", serverPub)
+	if user.WGPreSharedKey != "" && !adv.DisablePSK {
+		fmt.Fprintf(&b, "PresharedKey = %s\n", user.WGPreSharedKey)
+	}
+	fmt.Fprintf(&b, "Endpoint = %s:%d\n", publicHost, port)
+	fmt.Fprintf(&b, "AllowedIPs = %s\n", adv.AllowedIPsText())
+	if adv.Keepalive > 0 {
+		fmt.Fprintf(&b, "PersistentKeepalive = %d\n", adv.Keepalive)
+	}
+	return b.String()
+}

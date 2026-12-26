@@ -11,6 +11,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
 
 type serviceView struct {
@@ -120,13 +121,13 @@ func (a *App) computeServiceViews() map[string]serviceView {
 		"xl2tpd.service",
 		"wg-quick@wg0.service",
 	})
-	openActive, openEnabled, openFailed := serviceHealthFrom(states, "router-vpn-openvpn.service")
-	l2tpActive, l2tpEnabled, l2tpFailed := serviceHealthFrom(states, "strongswan-starter.service", "xl2tpd.service")
-	wgActive, wgEnabled, wgFailed := serviceHealthFrom(states, "wg-quick@wg0.service")
+	openActive, openEnabled, openFailed := service.HealthFrom(states, "router-vpn-openvpn.service")
+	l2tpActive, l2tpEnabled, l2tpFailed := service.HealthFrom(states, "strongswan-starter.service", "xl2tpd.service")
+	wgActive, wgEnabled, wgFailed := service.HealthFrom(states, "wg-quick@wg0.service")
 	return map[string]serviceView{
-		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: serviceState(openActive, openFailed), Port: ovpnPort, Protocol: ovpnProto, Unit: "router-vpn-openvpn.service", PoolStart: ovpnPoolStart, PoolEnd: ovpnPoolEnd, UserEnabled: en["openvpn"]},
-		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: serviceState(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service", PoolStart: l2tpPoolStart, PoolEnd: l2tpPoolEnd, UserEnabled: en["l2tp"]},
-		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service", PoolStart: wgPoolStart, PoolEnd: wgPoolEnd, UserEnabled: en["wireguard"]},
+		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: service.StateLabel(openActive, openFailed), Port: ovpnPort, Protocol: ovpnProto, Unit: "router-vpn-openvpn.service", PoolStart: ovpnPoolStart, PoolEnd: ovpnPoolEnd, UserEnabled: en["openvpn"]},
+		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: service.StateLabel(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service", PoolStart: l2tpPoolStart, PoolEnd: l2tpPoolEnd, UserEnabled: en["l2tp"]},
+		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: service.StateLabel(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service", PoolStart: wgPoolStart, PoolEnd: wgPoolEnd, UserEnabled: en["wireguard"]},
 	}
 }
 

@@ -11,12 +11,9 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 	"router-vpn/internal/sysops"
 )
-
-// natUnit 是面板自己管的 NAT/转发 oneshot 单元：重启它只是重跑 nat.sh（幂等地
-// 补 iptables/ufw 规则），不影响任何现有隧道，所以计划里把它标成尽力而为。
-const natUnit = "router-vpn-nat.service"
 
 // serviceProvisioned reports whether a protocol's server secrets/configs have
 // already been generated. Installation only prepares the panel; each protocol
@@ -91,21 +88,6 @@ func (a *App) ensureServiceSecrets(name string) error {
 	return nil
 }
 
-// managedFiles 返回一次保存里某个协议会被重写的受管配置（含 NAT 脚本）。预览
-// （dry-run）用它告诉运维「会动哪些文件」。
-func managedFiles(name string) []string {
-	files := []string{filepath.Join(baseDir, "nat.sh")}
-	switch name {
-	case "openvpn":
-		files = append(files, filepath.Join(openVPNDir, "ca-bundle.crt"), openVPNServer)
-	case "l2tp":
-		files = append(files, ipsecConf, ipsecSecrets, l2tpSecrets, xl2tpdConf, pppOptions, pppChapSecrets, pppUpHook, pppDownHook)
-	case "wireguard":
-		files = append(files, wireGuardConf)
-	}
-	return files
-}
-
 // writeManagedFile 重写一份受管配置：kind 是 openvpn / l2tp / wireguard / nat。
 // 所有改配置的路径都走这里，单测用 applyFilesHook 注入写入失败来验证回滚。
 func (a *App) writeManagedFile(kind string, st domain.State) error {
@@ -164,31 +146,7 @@ func (a *App) probeAutostart(name string) bool {
 	if a.skipApplyFiles {
 		return false
 	}
-	return isActiveUnitEnabled(name)
-}
-
-// allServiceUnits 返回三个协议的全部 systemd 单元。
-func allServiceUnits() []string {
-	out := []string{}
-	for _, name := range allServiceKeys {
-		out = append(out, serviceUnits(name)...)
-	}
-	return out
-}
-
-// managedFilesAll 返回全局设置保存会重写的全部受管配置（去重）。
-func managedFilesAll() []string {
-	seen := map[string]bool{}
-	out := []string{}
-	for _, name := range allServiceKeys {
-		for _, f := range managedFiles(name) {
-			if !seen[f] {
-				seen[f] = true
-				out = append(out, f)
-			}
-		}
-	}
-	return out
+	return service.IsActiveUnitEnabled(name)
 }
 
 // commitServicePlan 串行化（applyMu）地提交一次变更：先在 a.mu 下把 mutate 落到
@@ -262,7 +220,7 @@ func (a *App) rollbackService(kinds []string, revert func(st *domain.State), res
 			log.Printf("回滚 %s 配置失败: %v", k, err)
 		}
 	}
-	_ = runSystemctl("restart", natUnit)
+	_ = runSystemctl("restart", service.NatUnit)
 	for _, u := range restartUnits {
 		if err := restartUnit(u); err != nil {
 			log.Printf("回滚重启 %s 失败: %v", u, err)
@@ -275,7 +233,7 @@ func (a *App) setOpenVPNLZO(enabled bool) error {
 	if domain.OpenVPNLZOOf(a.snapshot()) == enabled {
 		return nil
 	}
-	plan := planForServiceChange("openvpn", []string{"lzo"}, a.probeActive(serviceUnits("openvpn")))
+	plan := service.PlanForServiceChange("openvpn", []string{"lzo"}, a.probeActive(service.Units("openvpn")))
 	v := enabled
 	var prev *bool
 	mutate := func(st *domain.State) error {
@@ -289,7 +247,7 @@ func (a *App) setOpenVPNLZO(enabled bool) error {
 
 func (a *App) setServiceAutostart(name string, enabled bool) error {
 	defer a.invalidateCaches()
-	units := serviceUnits(name)
+	units := service.Units(name)
 	if len(units) == 0 {
 		return fmt.Errorf("unknown service %q", name)
 	}
@@ -337,7 +295,7 @@ func (a *App) setService(name string, enabled bool) error {
 			return err
 		}
 	}
-	if err := runSystemctl("restart", natUnit); err != nil {
+	if err := runSystemctl("restart", service.NatUnit); err != nil {
 		log.Printf("nat service warning: %v", err)
 	}
 	switch name {
@@ -388,7 +346,7 @@ func (a *App) setUserEnabledFlag(name string, enabled bool) {
 	a.mu.Lock()
 	if a.State.EnabledServices == nil {
 		a.State.EnabledServices = map[string]bool{}
-		for _, k := range allServiceKeys {
+		for _, k := range service.AllServiceKeys {
 			a.State.EnabledServices[k] = true
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 	"router-vpn/internal/sysops"
 )
 
@@ -240,7 +241,7 @@ func repairInstall() error {
 	// 只为「曾启用过或已生成密钥」的服务重建配置；从未启用的协议保持未初始化，
 	// 由首次登录向导按需生成（见 ensureServiceSecrets）。
 	effective := effectiveEnabledServices(a.State.EnabledServices)
-	for _, k := range allServiceKeys {
+	for _, k := range service.AllServiceKeys {
 		if effective[k] && !serviceProvisioned(a.State, k) {
 			if k == "openvpn" {
 				fmt.Println("重建 OpenVPN 服务器证书与服务配置（旧客户端 .ovpn 需要重新下载）")

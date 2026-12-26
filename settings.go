@@ -11,6 +11,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 	"router-vpn/internal/sysops"
 )
 
@@ -175,7 +176,7 @@ func (a *App) setServicePort(name string, port int) error {
 	if port == cur {
 		return nil
 	}
-	plan := planForServiceChange(name, []string{"port"}, a.probeActive(serviceUnits(name)))
+	plan := service.PlanForServiceChange(name, []string{"port"}, a.probeActive(service.Units(name)))
 	var prev int
 	mutate := func(st *domain.State) error {
 		// 等待 applyMu 期间端口可能被别人改过，这里按最新 state 再校验一次。
@@ -217,7 +218,7 @@ func (a *App) setServicePool(name, start, end string) error {
 	if curStart == r.Start && curEnd == r.End {
 		return nil
 	}
-	plan := planForServiceChange(name, []string{"pool"}, a.probeActive(serviceUnits(name)))
+	plan := service.PlanForServiceChange(name, []string{"pool"}, a.probeActive(service.Units(name)))
 	var prevStart, prevEnd string
 	mutate := func(st *domain.State) error {
 		switch name {
@@ -244,49 +245,6 @@ func (a *App) setServicePool(name, start, end string) error {
 		}
 	}
 	return a.commitServicePlan(plan, []string{name, "nat"}, mutate, revert)
-}
-
-// planForSettingsChange 算出全局设置保存会重写哪些文件、重启哪些守护进程。
-// 端口变了才需要重载 NAT（nat.sh 里写着端口）；公网地址/DNS 变化分别只影响
-// L2TP（left=公网地址）与 OpenVPN（推送 DNS）。面板端口变化不在计划里执行
-// （由调用方在响应写完后异步重启面板），只作为影响说明。
-func planForSettingsChange(changed []string, active map[string]bool, panelPort int) sysops.Plan {
-	plan := sysops.NewPlan()
-	plan.Files = managedFilesAll()
-	has := func(label string) bool { return domain.ContainsString(changed, label) }
-	if has("openvpn_port") || has("l2tp_port") || has("wireguard_port") || has("panel_port") {
-		plan.Steps = append(plan.Steps, sysops.Step{
-			Unit:       natUnit,
-			Action:     sysops.ActionRestart,
-			BestEffort: true,
-			Note:       "重载 NAT 与防火墙规则",
-		})
-	}
-	if has("openvpn_port") || has("dns") {
-		for _, u := range serviceUnits("openvpn") {
-			if active[u] {
-				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "OpenVPN 客户端会断开并自动重连"})
-			}
-		}
-	}
-	if has("l2tp_port") || has("public_host") {
-		for _, u := range serviceUnits("l2tp") {
-			if active[u] {
-				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "L2TP 客户端会断开并自动重连"})
-			}
-		}
-	}
-	if has("wireguard_port") {
-		for _, u := range serviceUnits("wireguard") {
-			if active[u] {
-				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "WireGuard 客户端会断开并自动重连"})
-			}
-		}
-	}
-	if has("panel_port") {
-		plan.Notes = append(plan.Notes, fmt.Sprintf("面板将在新端口 %d 上重启，当前页面会断开", panelPort))
-	}
-	return plan
 }
 
 // settingsError 把通用提交错误换成 settings.* 机器码：全局设置接口一直用这套码，
@@ -333,7 +291,7 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 	if panelChanged {
 		changed = append(changed, "panel_port")
 	}
-	plan := planForSettingsChange(changed, a.probeActive(allServiceUnits()), panelPort)
+	plan := service.PlanForSettingsChange(changed, a.probeActive(service.AllUnits()), panelPort)
 	if dryRun {
 		return panelChanged, plan, nil
 	}

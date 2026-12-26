@@ -1,4 +1,4 @@
-package main
+package service
 
 import (
 	"encoding/json"
@@ -18,8 +18,8 @@ func ikuaiTestUser() domain.User {
 	}
 }
 
-func ikuaiTestGuide(adv domain.OpenVPNAdvanced, lzo bool) ikuaiGuide {
-	return ikuaiOpenVPNGuide(ikuaiGuideInput{
+func ikuaiTestGuide(adv domain.OpenVPNAdvanced, lzo bool) IKuaiGuide {
+	return IKuaiOpenVPNGuide(IKuaiGuideInput{
 		Host:     "vpn.example.com",
 		Port:     47941,
 		User:     ikuaiTestUser(),
@@ -107,14 +107,14 @@ func TestIKuaiRowsStaticKeyCertOnly(t *testing.T) {
 	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
 
 	// 认证方式必须与 TLS 模式一致，且标记为最易错项。
-	method, ok := ikuaiGuideRow(g, "method")
+	method, ok := IKuaiGuideRow(g, "method")
 	if !ok || method.Value != "静态密钥(tls-crypt)" || !method.Emphasis || !method.Required {
 		t.Errorf("method row = %+v (ok=%v)", method, ok)
 	}
 
 	// 四项证书/密钥全部必填，私钥为 secret。
 	for _, key := range []string{"ca", "cert", "key", "tls_auth"} {
-		row, ok := ikuaiGuideRow(g, key)
+		row, ok := IKuaiGuideRow(g, key)
 		if !ok {
 			t.Fatalf("missing row %q", key)
 		}
@@ -122,16 +122,16 @@ func TestIKuaiRowsStaticKeyCertOnly(t *testing.T) {
 			t.Errorf("row %q = %+v, want pem/required/copy", key, row)
 		}
 	}
-	if key, _ := ikuaiGuideRow(g, "key"); !key.Secret {
+	if key, _ := IKuaiGuideRow(g, "key"); !key.Secret {
 		t.Error("client private key row must be secret")
 	}
-	if ca, _ := ikuaiGuideRow(g, "ca"); strings.Contains(ca.Value, "USERCA") || !strings.Contains(ca.Value, "GLOBALCA") {
+	if ca, _ := IKuaiGuideRow(g, "ca"); strings.Contains(ca.Value, "USERCA") || !strings.Contains(ca.Value, "GLOBALCA") {
 		t.Error("CA row must carry the global server CA, not the user CA")
 	}
 
 	// 静态密钥模式下用户名/密码必须留空且非必填。
 	for _, key := range []string{"username", "password"} {
-		row, ok := ikuaiGuideRow(g, key)
+		row, ok := IKuaiGuideRow(g, key)
 		if !ok {
 			t.Fatalf("missing row %q", key)
 		}
@@ -141,11 +141,11 @@ func TestIKuaiRowsStaticKeyCertOnly(t *testing.T) {
 	}
 
 	// 必勾项：服务器路由推送 + 隧道网段。
-	push, ok := ikuaiGuideRow(g, "accept_push_route")
+	push, ok := IKuaiGuideRow(g, "accept_push_route")
 	if !ok || !push.Required || push.Value != "勾选" {
 		t.Errorf("accept_push_route row = %+v (ok=%v)", push, ok)
 	}
-	route, _ := ikuaiGuideRow(g, "route")
+	route, _ := IKuaiGuideRow(g, "route")
 	if route.Value != "10.8.0.0/24" {
 		t.Errorf("route row = %q, want tunnel CIDR 10.8.0.0/24", route.Value)
 	}
@@ -157,28 +157,28 @@ func TestIKuaiRowsStaticKeyCertOnly(t *testing.T) {
 func TestIKuaiRowsTLSOff(t *testing.T) {
 	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "none"}, false)
 
-	if _, ok := ikuaiGuideRow(g, "tls_auth"); ok {
+	if _, ok := IKuaiGuideRow(g, "tls_auth"); ok {
 		t.Error("tls_mode=off must hide the static key row (iKuai has no such field)")
 	}
-	method, _ := ikuaiGuideRow(g, "method")
+	method, _ := IKuaiGuideRow(g, "method")
 	if method.Value != "账号认证" {
 		t.Errorf("method = %q, want 账号认证", method.Value)
 	}
 	// 账号认证模式下用户名/密码必填；客户端证书/私钥可选。
 	for _, key := range []string{"username", "password"} {
-		row, ok := ikuaiGuideRow(g, key)
+		row, ok := IKuaiGuideRow(g, key)
 		if !ok || !row.Required || row.Kind == "blank" {
 			t.Errorf("row %q = %+v (ok=%v), want required credential", key, row, ok)
 		}
 	}
-	if cert, _ := ikuaiGuideRow(g, "cert"); cert.Required {
+	if cert, _ := IKuaiGuideRow(g, "cert"); cert.Required {
 		t.Error("verify_client_cert=none must make the client cert optional")
 	}
-	if ca, _ := ikuaiGuideRow(g, "ca"); !ca.Required {
+	if ca, _ := IKuaiGuideRow(g, "ca"); !ca.Required {
 		t.Error("CA must stay required in account-auth mode")
 	}
 	// LZO 关闭要反映到行与告警。
-	lzo, _ := ikuaiGuideRow(g, "lzo")
+	lzo, _ := IKuaiGuideRow(g, "lzo")
 	if lzo.Value != "关闭" {
 		t.Errorf("lzo row = %q, want 关闭", lzo.Value)
 	}
@@ -201,13 +201,13 @@ func TestIKuaiDerivedValuesAndWarnings(t *testing.T) {
 	if g.Server.Cipher != "AES-128-GCM" {
 		t.Errorf("cipher = %q, want first data cipher", g.Server.Cipher)
 	}
-	if extra, _ := ikuaiGuideRow(g, "extra_config"); extra.Value != "cipher AES-128-GCM" {
+	if extra, _ := IKuaiGuideRow(g, "extra_config"); extra.Value != "cipher AES-128-GCM" {
 		t.Errorf("extra_config = %q", extra.Value)
 	}
-	if mtu, _ := ikuaiGuideRow(g, "mtu"); mtu.Value != "1450" {
+	if mtu, _ := IKuaiGuideRow(g, "mtu"); mtu.Value != "1450" {
 		t.Errorf("mtu = %q, want 1450", mtu.Value)
 	}
-	if proto, _ := ikuaiGuideRow(g, "proto"); proto.Value != "TCP" {
+	if proto, _ := IKuaiGuideRow(g, "proto"); proto.Value != "TCP" {
 		t.Errorf("proto = %q, want TCP", proto.Value)
 	}
 	if len(g.Server.PushDNS) != 1 || g.Server.PushDNS[0] != "1.1.1.1" {
@@ -328,7 +328,7 @@ func TestIKuaiMissingMaterialWarns(t *testing.T) {
 	user := ikuaiTestUser()
 	user.OVPNClientCert = ""
 	user.OVPNClientKey = ""
-	g := ikuaiOpenVPNGuide(ikuaiGuideInput{
+	g := IKuaiOpenVPNGuide(IKuaiGuideInput{
 		Host: "h", Port: 1194, User: user,
 		Adv:      domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"},
 		TAKey:    "",
@@ -350,7 +350,7 @@ func TestIKuaiOfficialDocFacts(t *testing.T) {
 	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
 
 	// 认证方式：三种方式 + 选错会让下方字段整套更换。
-	method, ok := ikuaiGuideRow(g, "method")
+	method, ok := IKuaiGuideRow(g, "method")
 	if !ok || !method.Emphasis {
 		t.Fatalf("method row = %+v (ok=%v)", method, ok)
 	}
@@ -362,7 +362,7 @@ func TestIKuaiOfficialDocFacts(t *testing.T) {
 
 	// 静态密钥模式下爱快不显示账号字段（不是「必须留空」而是「不会出现」）。
 	for _, key := range []string{"username", "password"} {
-		row, ok := ikuaiGuideRow(g, key)
+		row, ok := IKuaiGuideRow(g, key)
 		if !ok || row.Kind != "blank" || row.Required || row.Value != "" {
 			t.Fatalf("row %q = %+v (ok=%v), want blank", key, row, ok)
 		}
@@ -372,12 +372,12 @@ func TestIKuaiOfficialDocFacts(t *testing.T) {
 	}
 
 	// CA 证书三种认证方式下都必填。
-	if ca, _ := ikuaiGuideRow(g, "ca"); !ca.Required || !strings.Contains(ca.Note, "必填") {
+	if ca, _ := IKuaiGuideRow(g, "ca"); !ca.Required || !strings.Contains(ca.Note, "必填") {
 		t.Errorf("ca row = %+v", ca)
 	}
 
 	// 加密算法：下拉实测含 AES-256-GCM → 直接选服务端首选；老算法 / none 不能选。
-	cipher, ok := ikuaiGuideRow(g, "cipher")
+	cipher, ok := IKuaiGuideRow(g, "cipher")
 	if !ok || cipher.Value != "AES-256-GCM" || cipher.Emphasis {
 		t.Fatalf("cipher row = %+v (ok=%v)", cipher, ok)
 	}
@@ -387,29 +387,29 @@ func TestIKuaiOfficialDocFacts(t *testing.T) {
 		}
 	}
 	// 下拉能选到时「附加配置」不必填。
-	if extra, _ := ikuaiGuideRow(g, "extra_config"); extra.Required || !strings.Contains(extra.Note, "一般不用填") {
+	if extra, _ := IKuaiGuideRow(g, "extra_config"); extra.Required || !strings.Contains(extra.Note, "一般不用填") {
 		t.Errorf("extra_config row = %+v", extra)
 	}
 
 	// 服务器路由推送官方默认关闭，必须勾。
-	push, _ := ikuaiGuideRow(g, "accept_push_route")
+	push, _ := IKuaiGuideRow(g, "accept_push_route")
 	if !push.Required || !push.Emphasis || !strings.Contains(push.Note, "默认是关闭") {
 		t.Errorf("accept_push_route row = %+v", push)
 	}
 
 	// MTU 官方硬性范围 1400–1500。
-	if mtu, _ := ikuaiGuideRow(g, "mtu"); !strings.Contains(mtu.Note, "1400–1500") {
+	if mtu, _ := IKuaiGuideRow(g, "mtu"); !strings.Contains(mtu.Note, "1400–1500") {
 		t.Errorf("mtu note must mention 1400–1500, got %q", mtu.Note)
 	}
 
 	// 定时重拨 / 线路检测 / 备注 各自单列。
-	if redial, ok := ikuaiGuideRow(g, "redial"); !ok || redial.Value != "不设置" {
+	if redial, ok := IKuaiGuideRow(g, "redial"); !ok || redial.Value != "不设置" {
 		t.Errorf("redial row = %+v (ok=%v)", redial, ok)
 	}
-	if link, ok := ikuaiGuideRow(g, "link_check"); !ok || !strings.Contains(link.Note, "captive.apple.com") {
+	if link, ok := IKuaiGuideRow(g, "link_check"); !ok || !strings.Contains(link.Note, "captive.apple.com") {
 		t.Errorf("link_check row = %+v (ok=%v)", link, ok)
 	}
-	if remark, ok := ikuaiGuideRow(g, "remark"); !ok || !strings.Contains(remark.Note, "64") {
+	if remark, ok := IKuaiGuideRow(g, "remark"); !ok || !strings.Contains(remark.Note, "64") {
 		t.Errorf("remark row = %+v (ok=%v)", remark, ok)
 	}
 }
@@ -419,33 +419,33 @@ func TestIKuaiOfficialDocFacts(t *testing.T) {
 // 回归点：官方帮助文档只列十种老算法，据此曾误判「下拉里没有 AES」。
 func TestIKuaiCipherDropdown(t *testing.T) {
 	for _, c := range []string{"AES-256-GCM", "aes-256-gcm", " AES-128-CBC ", "AES-256-CBC", "AES-192-CFB8", "SEED-CBC", "none"} {
-		if !ikuaiCipherInDropdown(c) {
+		if !IKuaiCipherInDropdown(c) {
 			t.Errorf("cipher %q must be treated as present in the iKuai dropdown", c)
 		}
 	}
 	for _, c := range []string{"AES-128-GCM", "CHACHA20-POLY1305", "", "BOGUS"} {
-		if ikuaiCipherInDropdown(c) {
+		if IKuaiCipherInDropdown(c) {
 			t.Errorf("cipher %q must not be assumed present (not seen in screenshots)", c)
 		}
 	}
 
 	// 下拉里有 → 直接选，不加粗，附加配置不必填。
 	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only", DataCiphers: []string{"AES-256-CBC"}}, true)
-	row, _ := ikuaiGuideRow(g, "cipher")
+	row, _ := IKuaiGuideRow(g, "cipher")
 	if row.Value != "AES-256-CBC" || row.Emphasis || !strings.Contains(row.Note, "下拉里直接选") {
 		t.Errorf("cipher row = %+v", row)
 	}
-	if extra, _ := ikuaiGuideRow(g, "extra_config"); extra.Required || extra.Value != "cipher AES-256-CBC" {
+	if extra, _ := IKuaiGuideRow(g, "extra_config"); extra.Required || extra.Value != "cipher AES-256-CBC" {
 		t.Errorf("extra_config row = %+v", extra)
 	}
 
 	// 下拉里没有 → 加粗告警 + 附加配置必填。
 	g2 := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only", DataCiphers: []string{"AES-128-GCM"}}, true)
-	row2, _ := ikuaiGuideRow(g2, "cipher")
+	row2, _ := IKuaiGuideRow(g2, "cipher")
 	if !row2.Emphasis || !strings.Contains(row2.Note, "附加配置") {
 		t.Errorf("cipher row (missing from dropdown) = %+v", row2)
 	}
-	extra2, _ := ikuaiGuideRow(g2, "extra_config")
+	extra2, _ := IKuaiGuideRow(g2, "extra_config")
 	if !extra2.Required || extra2.Value != "cipher AES-128-GCM" {
 		t.Errorf("extra_config row (missing from dropdown) = %+v", extra2)
 	}
@@ -453,12 +453,12 @@ func TestIKuaiCipherDropdown(t *testing.T) {
 
 func TestIKuaiGuideStripsStaticKeyCommentHeader(t *testing.T) {
 	raw := "#\n# 2048 bit OpenVPN static key\n#\n-----BEGIN OpenVPN Static key V1-----\nabcd\n-----END OpenVPN Static key V1-----\n"
-	g := ikuaiOpenVPNGuide(ikuaiGuideInput{
+	g := IKuaiOpenVPNGuide(IKuaiGuideInput{
 		Host: "vpn.example.com", Port: 47941, User: ikuaiTestUser(),
 		Adv:   domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"},
 		TAKey: raw, GlobalCA: "GLOBALCA",
 	})
-	row, ok := ikuaiGuideRow(g, "tls_auth")
+	row, ok := IKuaiGuideRow(g, "tls_auth")
 	if !ok {
 		t.Fatal("tls_auth row missing")
 	}

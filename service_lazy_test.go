@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
 
 func TestServiceProvisionedState(t *testing.T) {
 	fresh := domain.State{Schema: 11}
-	for _, k := range allServiceKeys {
+	for _, k := range service.AllServiceKeys {
 		if serviceProvisioned(fresh, k) {
 			t.Fatalf("%s should report unprovisioned for a fresh state", k)
 		}

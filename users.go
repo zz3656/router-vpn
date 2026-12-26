@@ -15,6 +15,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
 
 func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +299,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.auditCredentialRead(r, name, "爱快 OpenVPN 填写向导（含客户端私钥）")
-		api.WriteData(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
+		api.WriteData(w, http.StatusOK, service.IKuaiOpenVPNGuide(service.IKuaiGuideInput{
 			Host:     publicHost,
 			Port:     ovpnPort,
 			User:     *user,
@@ -968,7 +969,7 @@ func (a *App) updateUser(username string, patch userUpdate) (domain.User, error)
 		services := u.EffectiveServices()
 		labels := make([]string, 0, len(services))
 		for _, svc := range services {
-			labels = append(labels, serviceLabel(svc))
+			labels = append(labels, service.Label(svc))
 		}
 		a.appendEvent("info", fmt.Sprintf("更新用户 %s 服务权限：开通=%s，最大同时拨号=%d%s",
 			username, strings.Join(labels, "、"), u.MaxSessions, map[bool]string{true: "（不限制）", false: ""}[u.MaxSessions == 0]))

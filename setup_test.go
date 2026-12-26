@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
 
 func TestGenerateEntryPath(t *testing.T) {
@@ -269,10 +270,10 @@ func TestEffectiveEnabledServices(t *testing.T) {
 	// 旧状态没有该字段：所有协议视为启用。
 	for _, legacy := range []map[string]bool{nil, map[string]bool{}} {
 		all := effectiveEnabledServices(legacy)
-		if len(all) != len(allServiceKeys) {
+		if len(all) != len(service.AllServiceKeys) {
 			t.Fatalf("legacy map should enable all: %v", all)
 		}
-		for _, k := range allServiceKeys {
+		for _, k := range service.AllServiceKeys {
 			if !all[k] || !serviceEnabledIn(legacy, k) {
 				t.Errorf("legacy map should treat %s as enabled", k)
 			}

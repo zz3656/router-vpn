@@ -92,31 +92,9 @@ func scheduleWireGuardKickRestore(publicKey string) {
 	})
 }
 
+// wireGuardClientConfig 保留为根包薄包装（配置渲染实现在 internal/config）。
 func wireGuardClientConfig(publicHost string, port int, serverPub string, user domain.User, dns []string, adv domain.WireGuardAdvanced) string {
-	if port < 1 || port > 65535 {
-		port = domain.DefaultWireGuardPort
-	}
-	adv = adv.Effective()
-	var b strings.Builder
-	b.WriteString("[Interface]\n")
-	fmt.Fprintf(&b, "PrivateKey = %s\n", user.WGPrivateKey)
-	fmt.Fprintf(&b, "Address = %s/24\n", user.WGAddress)
-	fmt.Fprintf(&b, "MTU = %d\n", adv.MTU)
-	if len(dns) == 0 {
-		dns = domain.DefaultDNS
-	}
-	fmt.Fprintf(&b, "DNS = %s\n\n", strings.Join(dns, ", "))
-	b.WriteString("[Peer]\n")
-	fmt.Fprintf(&b, "PublicKey = %s\n", serverPub)
-	if user.WGPreSharedKey != "" && !adv.DisablePSK {
-		fmt.Fprintf(&b, "PresharedKey = %s\n", user.WGPreSharedKey)
-	}
-	fmt.Fprintf(&b, "Endpoint = %s:%d\n", publicHost, port)
-	fmt.Fprintf(&b, "AllowedIPs = %s\n", adv.AllowedIPsText())
-	if adv.Keepalive > 0 {
-		fmt.Fprintf(&b, "PersistentKeepalive = %d\n", adv.Keepalive)
-	}
-	return b.String()
+	return config.WireGuardClientConfigText(publicHost, port, serverPub, user, dns, adv)
 }
 
 func wgGenKey() (string, error) {

@@ -8,9 +8,8 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
-
-var allServiceKeys = []string{"openvpn", "l2tp", "wireguard"}
 
 // enabledServicesSnapshot returns the effective user-enabled map: legacy
 // states without the map treat every protocol as enabled.
@@ -21,8 +20,8 @@ func (a *App) enabledServicesSnapshot() map[string]bool {
 }
 
 func effectiveEnabledServices(m map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(allServiceKeys))
-	for _, k := range allServiceKeys {
+	out := make(map[string]bool, len(service.AllServiceKeys))
+	for _, k := range service.AllServiceKeys {
 		if len(m) == 0 {
 			out[k] = true
 			continue
@@ -134,7 +133,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 	}
 	want := map[string]bool{}
 	selected := 0
-	for _, k := range allServiceKeys {
+	for _, k := range service.AllServiceKeys {
 		v := req.Services[k]
 		want[k] = v
 		if v {
@@ -146,7 +145,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var firstErr error
-	for _, k := range allServiceKeys {
+	for _, k := range service.AllServiceKeys {
 		v := want[k]
 		if err := a.setServiceAutostart(k, v); err != nil && firstErr == nil {
 			firstErr = err
@@ -159,7 +158,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 	if a.State.EnabledServices == nil {
 		a.State.EnabledServices = map[string]bool{}
 	}
-	for _, k := range allServiceKeys {
+	for _, k := range service.AllServiceKeys {
 		a.State.EnabledServices[k] = want[k]
 	}
 	if err := a.saveLocked(); err != nil && firstErr == nil {
@@ -173,7 +172,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 	}
 	on := make([]string, 0, 3)
 	off := make([]string, 0, 3)
-	for _, k := range allServiceKeys {
+	for _, k := range service.AllServiceKeys {
 		if want[k] {
 			on = append(on, k)
 		} else {
