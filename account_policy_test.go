@@ -64,9 +64,10 @@ func TestProvisioningRespectsAllowedServices(t *testing.T) {
 
 func TestAuthFileRespectsAllowedServices(t *testing.T) {
 	tmp := t.TempDir()
-	oldState := statePath
+	oldState, oldThrottle := statePath, authThrottlePath
 	statePath = filepath.Join(tmp, "state.json")
-	defer func() { statePath = oldState }()
+	authThrottlePath = filepath.Join(tmp, "throttle.json")
+	defer func() { statePath, authThrottlePath = oldState, oldThrottle }()
 	st := domain.State{Schema: 8, Users: []domain.User{
 		{Username: "ov", Password: "ovpw", Enabled: true, AllowedServices: []string{"openvpn"}},
 		{Username: "l2", Password: "l2pw", Enabled: true, AllowedServices: []string{"l2tp"}},
@@ -168,5 +169,51 @@ func TestPickSessionsOverLimit(t *testing.T) {
 	}
 	if got := pickSessionsOverLimit(sessions, nil); len(got) != 0 {
 		t.Fatalf("no limits should pick nothing, got %+v", got)
+	}
+}
+
+// 数据面认证限速（Phase 4e）：同一用户名连续失败到阈值后锁定，正确密码也先被拒；
+// 成功认证清零计数；限速按用户名隔离。
+func TestAuthFileThrottlesFailedDataPlaneAuth(t *testing.T) {
+	tmp := t.TempDir()
+	oldState, oldThrottle := statePath, authThrottlePath
+	statePath = filepath.Join(tmp, "state.json")
+	authThrottlePath = filepath.Join(tmp, "throttle.json")
+	defer func() { statePath, authThrottlePath = oldState, oldThrottle }()
+
+	st := domain.State{Schema: 11, Users: []domain.User{
+		{Username: "alice", Password: "alicepw", Enabled: true, AllowedServices: []string{"openvpn"}},
+		{Username: "bob", Password: "bobpw1234", Enabled: true, AllowedServices: []string{"openvpn"}},
+	}}
+	data, _ := json.Marshal(st)
+	if err := os.WriteFile(statePath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	auth := func(user, pass string) bool {
+		p := filepath.Join(tmp, "auth-"+user+"-"+pass)
+		if err := os.WriteFile(p, []byte(user+"\n"+pass+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return authFile(p)
+	}
+	if !auth("alice", "alicepw") {
+		t.Fatal("valid data-plane auth should pass")
+	}
+	for i := 0; i < authThrottleLimit-1; i++ {
+		if auth("alice", "wrong") {
+			t.Fatal("wrong password must fail")
+		}
+	}
+	if !auth("alice", "alicepw") {
+		t.Fatal("a success below the limit must clear the failure counter")
+	}
+	for i := 0; i < authThrottleLimit; i++ {
+		auth("alice", "wrong")
+	}
+	if auth("alice", "alicepw") {
+		t.Fatal("throttled username must be refused even with the right password")
+	}
+	if !auth("bob", "bobpw1234") {
+		t.Fatal("throttle must be per username")
 	}
 }
