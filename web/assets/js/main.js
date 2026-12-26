@@ -102,24 +102,87 @@
       area.select();
     }
 
+    // 用户页「复制」弹窗：爱快填写项（整段）为主按钮，另起一行放逐项单值复制按钮
+    // （静态密钥 / CA 证书 / 客户端证书 / 客户端私钥，点一下直接复制）。其它协议的
+    // 复制项（L2TP 连接信息 / WireGuard 配置）如有也列在下面。resolve 选择项或 null。
+    function authCopyDialog(items) {
+      return new Promise((resolve) => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'dialog auth-copy-dialog';
+        const form = document.createElement('form');
+        form.method = 'dialog';
+        const h2 = document.createElement('h2');
+        h2.textContent = '复制哪种接入信息？';
+        form.appendChild(h2);
+        const list = document.createElement('div');
+        list.className = 'auth-copy-list';
+        const addButton = (label, cls, onPick) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = cls || '';
+          btn.textContent = label;
+          btn.addEventListener('click', () => { dialog.close(); resolve(onPick()); });
+          list.appendChild(btn);
+          return btn;
+        };
+        const openvpn = items.find((i) => i.protocol === 'openvpn') || null;
+        if (openvpn) {
+          addButton(openvpn.label, 'auth-copy-item', () => ({ label: openvpn.label, text: openvpn.text, hint: openvpn.hint }));
+          const fields = openvpn.fields || [];
+          if (fields.length) {
+            const caption = document.createElement('div');
+            caption.className = 'subtle auth-copy-caption';
+            caption.textContent = '也可以只复制单项（点一下直接复制）：';
+            list.appendChild(caption);
+            const row = document.createElement('div');
+            row.className = 'auth-copy-fields';
+            fields.forEach((f) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.textContent = f.label;
+              btn.title = '复制' + f.label;
+              btn.addEventListener('click', () => { dialog.close(); resolve({ label: f.label, text: f.value }); });
+              row.appendChild(btn);
+            });
+            list.appendChild(row);
+          }
+        }
+        items.filter((i) => i !== openvpn).forEach((it) => {
+          addButton(it.label, 'auth-copy-item', () => ({ label: it.label, text: it.text, hint: it.hint }));
+        });
+        form.appendChild(list);
+        const actions = document.createElement('div');
+        actions.className = 'dialog-actions';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'choose-cancel';
+        cancel.textContent = '取消';
+        cancel.addEventListener('click', () => { dialog.close(); resolve(null); });
+        actions.appendChild(cancel);
+        form.appendChild(actions);
+        dialog.appendChild(form);
+        dialog.addEventListener('close', () => { dialog.remove(); resolve(null); });
+        document.body.appendChild(dialog);
+        dialog.showModal();
+      });
+    }
+
     async function copyUserAuthInfo(username) {
       if (!username) return;
       try {
         const data = await api('/api/users/' + encodeURIComponent(username) + '/authinfo');
         const items = (data && data.items) || [];
         if (!items.length) { showToast('该用户没有开通可复制的协议', 'error'); return; }
-        let item = items[0];
-        if (items.length > 1) {
-          const choice = await chooseDialog('复制哪种接入信息？', items.map((i) => ({ value: i.label, label: i.label })));
-          if (!choice) return;
-          item = items.find((i) => i.label === choice) || items[0];
-        }
-        const ok = await copyText(item.text);
+        let pick = items.length > 1 || (items[0].fields || []).length
+          ? await authCopyDialog(items)
+          : { label: items[0].label, text: items[0].text, hint: items[0].hint };
+        if (!pick) return;
+        const ok = await copyText(pick.text);
         if (ok) {
-          showToast(item.label + ' 已复制' + (item.hint ? ' · ' + item.hint : ''), 'success');
+          showToast(pick.label + ' 已复制' + (pick.hint ? ' · ' + pick.hint : ''), 'success');
         } else {
           showToast('自动复制失败，已弹出手动复制窗口', 'error');
-          showTextDialog(item.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', item.text);
+          showTextDialog(pick.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', pick.text);
         }
       } catch (err) {
         showToast(err.message, 'error');

@@ -736,7 +736,7 @@ func TestBuildUserAuthInfoL2TP(t *testing.T) {
 	}
 }
 
-func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
+func TestBuildUserAuthInfoOpenVPNIKuaiOnly(t *testing.T) {
 	user := domain.User{
 		Username: "alice", Password: "secret", Enabled: true,
 		AllowedServices: []string{"openvpn"},
@@ -744,37 +744,67 @@ func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
 		OVPNClientCert:  "-----BEGIN CERTIFICATE-----\nCLIENT-DEMO\n-----END CERTIFICATE-----",
 		OVPNClientKey:   "-----BEGIN PRIVATE KEY-----\nKEY-DEMO\n-----END PRIVATE KEY-----",
 	}
-	prev := buildOpenVPNClientConfig
-	buildOpenVPNClientConfig = func(host string, port int, u domain.User, adv domain.OpenVPNAdvanced) (string, error) {
-		return "client\ndev tun\n-----BEGIN CERTIFICATE-----\nSERVER-CA\n-----END CERTIFICATE-----\n", nil
-	}
 	prevCA := buildOpenVPNGlobalCA
 	buildOpenVPNGlobalCA = func() string {
 		return "-----BEGIN CERTIFICATE-----\nGLOBAL-CA-DEMO\n-----END CERTIFICATE-----"
 	}
-	t.Cleanup(func() { buildOpenVPNClientConfig = prev; buildOpenVPNGlobalCA = prevCA })
+	t.Cleanup(func() { buildOpenVPNGlobalCA = prevCA })
 	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", domain.OpenVPNAdvanced{TLSMode: "off"}, domain.WireGuardAdvanced{}, true)
-	if len(items) != 3 {
-		t.Fatalf("items = %d, want 3 openvpn intent items", len(items))
+	// 用户页「复制」弹窗只要爱快填写项（+ 逐项单值按钮）；连接信息 / .ovpn 不再作为复制项。
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1 openvpn item (ikuai guide only)", len(items))
 	}
-	conn, full, ik := items[0], items[1], items[2]
-	if !strings.Contains(conn.Label, "连接信息") || strings.Contains(conn.Text, "BEGIN CERTIFICATE") {
-		t.Errorf("connection item should carry fields only, got %q", conn.Label)
-	}
-	if !strings.Contains(full.Label, "完整配置") || !strings.Contains(full.Text, "保存为 alice.ovpn") || !strings.Contains(full.Text, "BEGIN CERTIFICATE") {
-		t.Errorf("full config item missing save-as instruction or config body")
-	}
-	// The iKuai CA field must carry the GLOBAL server CA (verifies the server
-	// cert), not the user's personal CA — regression guard for the panel bug.
+	ik := items[0]
 	if !strings.Contains(ik.Label, "爱快填写项") || !strings.Contains(ik.Text, "GLOBAL-CA-DEMO") || !strings.Contains(ik.Text, "CLIENT-DEMO") || !strings.Contains(ik.Text, "KEY-DEMO") {
 		t.Errorf("ikuai item missing global CA or per-field values")
 	}
 	if strings.Contains(ik.Text, "USER-CA-DEMO") {
 		t.Errorf("ikuai CA field must not use the user personal CA")
 	}
+	// TLS 关闭 → 没有静态密钥按钮，剩 CA / 客户端证书 / 客户端私钥三项。
+	byKey := map[string]authField{}
+	for _, f := range ik.Fields {
+		byKey[f.Key] = f
+	}
+	if len(byKey) != 3 {
+		t.Fatalf("fields = %+v, want ca/cert/key (no tls_auth when tls off)", ik.Fields)
+	}
+	if _, ok := byKey["tls_auth"]; ok {
+		t.Errorf("tls off must not offer a static key field")
+	}
+	if !strings.Contains(byKey["ca"].Value, "GLOBAL-CA-DEMO") || byKey["ca"].Label == "" {
+		t.Errorf("ca field = %+v, want global CA", byKey["ca"])
+	}
+	if !strings.Contains(byKey["cert"].Value, "CLIENT-DEMO") || !strings.Contains(byKey["key"].Value, "KEY-DEMO") {
+		t.Errorf("cert/key fields missing: %+v", byKey)
+	}
 	for _, it := range items {
 		if it.Hint == "" {
 			t.Errorf("item %q missing usage hint", it.Label)
+		}
+	}
+}
+
+func TestBuildUserAuthInfoIKuaiFieldsIncludeStaticKey(t *testing.T) {
+	prevCA := buildOpenVPNGlobalCA
+	buildOpenVPNGlobalCA = func() string { return "GLOBALCA" }
+	t.Cleanup(func() { buildOpenVPNGlobalCA = prevCA })
+	user := domain.User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
+		OVPNCACert: "CA", OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
+	items := buildUserAuthInfo(user, "h", 1194, 1701, 51820, "", nil, "psk", "TA-KEY-DEMO", domain.OpenVPNAdvanced{}, domain.WireGuardAdvanced{}, true)
+	if len(items) != 1 || len(items[0].Fields) != 4 {
+		t.Fatalf("want ikuai item with 4 fields, got %+v", items)
+	}
+	keys := []string{}
+	for _, f := range items[0].Fields {
+		keys = append(keys, f.Key)
+	}
+	if strings.Join(keys, ",") != "tls_auth,ca,cert,key" {
+		t.Errorf("field order = %v, want tls_auth,ca,cert,key", keys)
+	}
+	for _, f := range items[0].Fields {
+		if f.Label == "" || f.Value == "" {
+			t.Errorf("field %+v missing label or value", f)
 		}
 	}
 }

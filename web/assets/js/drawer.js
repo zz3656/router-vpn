@@ -156,7 +156,7 @@
           <div class="drawer-section">
             <h3>复制接入信息</h3>
             <div class="actions-inline"><button type="button" id="copy-auth-info" class="primary">复制接入信息…</button></div>
-            <div class="subtle">按用途选择：标准 OpenVPN/WireGuard 客户端 → 下方直接下载 .ovpn / .conf 导入（或复制「完整配置」保存为同名文件再导入）；爱快 → 复制「爱快填写项」逐字段粘贴；只核对地址/账号 → 复制「连接信息」。多协议时先弹出选择。</div>
+            <div class="subtle">爱快 → 复制「爱快填写项」逐字段粘贴，或单独复制静态密钥 / CA 证书 / 客户端证书 / 客户端私钥；标准 OpenVPN/WireGuard 客户端 → 下方直接下载 .ovpn / .conf 导入。</div>
           </div>
           ${openAllowed ? `<div class="drawer-section" id="ikuai-guide-section">
             <h3>爱快 OpenVPN 填写向导</h3>
@@ -682,6 +682,10 @@
         const message = payload.billing_rule_id ? '用户已创建并套用计费规则' : '用户已创建';
         closeDrawer();
         showToast(message, 'success');
+        // 新建用户后清掉搜索/筛选，保证列表立刻能看到刚创建的用户
+        // （否则搜索词或「在线」等筛选仍生效，新用户会被过滤掉看起来像没刷新）。
+        S.userQuery = '';
+        S.userFilter = 'all';
         await loadData();
       } catch (err) {
         const e = $('#wizard-error');
