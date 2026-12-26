@@ -370,34 +370,6 @@
       return 28471;
     }
 
-    function releaseNotesHTML(md) {
-      const text = String(md || '').replace(/\r/g, '').trim();
-      if (!text) return '<p class="subtle">该版本没有填写更新说明。</p>';
-      const inline = (s) => esc(s)
-        .replace(/`([^`]+)`/g, '<code>$1</code>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-      let html = '';
-      let inList = false;
-      const closeList = () => { if (inList) { html += '</ul>'; inList = false; } };
-      text.split('\n').forEach((raw) => {
-        const line = raw.trim();
-        if (!line) { closeList(); return; }
-        const heading = line.match(/^#{1,6}\s+(.*)$/);
-        if (heading) { closeList(); html += `<h4>${inline(heading[1])}</h4>`; return; }
-        const item = line.match(/^[-*]\s+(.*)$/);
-        if (item) {
-          if (!inList) { html += '<ul>'; inList = true; }
-          html += `<li>${inline(item[1])}</li>`;
-          return;
-        }
-        closeList();
-        html += `<p>${inline(line)}</p>`;
-      });
-      closeList();
-      return html;
-    }
-
     function renderSettings() {
       const status = S.status || {};
       const host = status.public_host || '';

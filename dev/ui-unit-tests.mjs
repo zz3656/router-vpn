@@ -295,4 +295,81 @@ check('planSummary: 断线判断只信 drops_sessions，notes 也触发确认', 
   }
 });
 
+// ---- 通用格式化（esc / fmtBytes / fmtTime / releaseNotesHTML）----
+check('esc: 特殊字符转义与空值', () => {
+  assert.equal(ctx.esc(null), '');
+  assert.equal(ctx.esc(undefined), '');
+  assert.equal(ctx.esc(0), '0');
+  assert.equal(ctx.esc(false), 'false');
+  assert.equal(ctx.esc('router-vpn 面板'), 'router-vpn 面板');
+  assert.equal(ctx.esc(`& < > " '`), '&amp; &lt; &gt; &quot; &#39;');
+  assert.equal(ctx.esc('<script>alert("x")</script>'), '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+  // 已转义文本再次转义必须保留 & 实体，不能原样输出。
+  assert.equal(ctx.esc('&amp;'), '&amp;amp;');
+});
+
+check('fmtBytes: 各量级与非法输入', () => {
+  assert.equal(ctx.fmtBytes(0), '0 B');
+  assert.equal(ctx.fmtBytes(512), '512 B');
+  assert.equal(ctx.fmtBytes(1023), '1023 B');
+  assert.equal(ctx.fmtBytes(1024), '1.0 KB');
+  assert.equal(ctx.fmtBytes(1536), '1.5 KB');
+  assert.equal(ctx.fmtBytes(1024 * 1024), '1.0 MB');
+  assert.equal(ctx.fmtBytes(1.5 * 1024 * 1024), '1.5 MB');
+  assert.equal(ctx.fmtBytes(1024 * 1024 * 1024), '1.00 GB');
+  assert.equal(ctx.fmtBytes(2.5 * 1024 * 1024 * 1024), '2.50 GB');
+  for (const bad of [null, undefined, '', 'abc', NaN]) {
+    assert.equal(ctx.fmtBytes(bad), '0 B', String(bad));
+  }
+});
+
+check('fmtTime: 空值/无效日期/正常格式', () => {
+  for (const empty of ['', null, undefined, 0]) {
+    assert.equal(ctx.fmtTime(empty), '—', String(empty));
+  }
+  assert.equal(ctx.fmtTime('not-a-date'), 'not-a-date');
+  const text = ctx.fmtTime('2026-01-02T03:04:05Z');
+  assert.match(text, /^\d{2}\/\d{2} \d{2}:\d{2}$/);
+  assert.equal(ctx.fmtTime(new Date('2026-01-02T03:04:05Z')), text);
+  assert.equal(ctx.fmtTime(Date.parse('2026-01-02T03:04:05Z')), text);
+});
+
+check('releaseNotesHTML: 空说明与标题/列表/行内标记', () => {
+  const empty = '<p class="subtle">该版本没有填写更新说明。</p>';
+  for (const v of ['', null, undefined, '   \n\t  ']) {
+    assert.equal(ctx.releaseNotesHTML(v), empty);
+  }
+  assert.equal(
+    ctx.releaseNotesHTML('# v1.2.0\r\n\r\n修复 `超时` 与 **断线**\r\n- 优化 [文档](https://example.com/a?b=1)\r\n- 第二项\r\n* 第三项\r\n尾段'),
+    '<h4>v1.2.0</h4>'
+    + '<p>修复 <code>超时</code> 与 <strong>断线</strong></p>'
+    + '<ul><li>优化 <a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer">文档</a></li><li>第二项</li><li>第三项</li></ul>'
+    + '<p>尾段</p>'
+  );
+  // 空行关闭列表，新列表重新开 <ul>。
+  assert.equal(ctx.releaseNotesHTML('- a\n\n- b'), '<ul><li>a</li></ul><ul><li>b</li></ul>');
+});
+
+check('releaseNotesHTML: HTML 注入与非 http(s) 链接不外泄', () => {
+  assert.equal(
+    ctx.releaseNotesHTML('<script>alert(1)</script>'),
+    '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>'
+  );
+  assert.equal(
+    ctx.releaseNotesHTML('- <img src=x onerror=alert(1)>'),
+    '<ul><li>&lt;img src=x onerror=alert(1)&gt;</li></ul>'
+  );
+  assert.equal(
+    ctx.releaseNotesHTML('**<b>x</b>**'),
+    '<p><strong>&lt;b&gt;x&lt;/b&gt;</strong></p>'
+  );
+  // 只有 http/https 链接才会生成 <a>，javascript: 等保持转义后的纯文本。
+  const jsLink = ctx.releaseNotesHTML('[点我](javascript:alert(1))');
+  assert.doesNotMatch(jsLink, /<a /);
+  assert.match(jsLink, /\[点我\]\(javascript:alert\(1\)\)/);
+  const evil = ctx.releaseNotesHTML('[x](https://example.com/"><img src=x>)');
+  assert.doesNotMatch(evil, /<img/);
+  assert.match(evil, /&lt;img src=x&gt;/);
+});
+
 console.log(`✓ pure.js 纯函数单测通过（${passed} 组）`);
