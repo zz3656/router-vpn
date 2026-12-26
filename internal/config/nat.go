@@ -36,12 +36,15 @@ ip rule show | grep -q '^8001:.*from 10.66.0.0/24 lookup main' || \
 ip rule show | grep -q '^8002:.*from 10.77.0.0/24 lookup main' || \
     ip rule add from 10.77.0.0/24 lookup main pref 8002
 # Hosts with UFW enabled (common on fresh cloud images) default to dropping
-# inbound traffic. Open the panel and protocol ports so a fresh deployment is
-# reachable without manual firewall edits.
+# inbound traffic. Open the VPN protocol ports so a fresh deployment is
+# reachable without manual firewall edits. The panel port is deliberately NOT
+# opened here: the admin UI is the highest-value target, so exposing it stays
+# an explicit operator decision (reverse proxy, SSH tunnel or cloud security
+# group) instead of a side effect of enabling a VPN protocol.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    for rule in %d/tcp %d/%s %d/udp %d/udp 500/udp 4500/udp; do
+    for rule in %d/%s %d/udp %d/udp 500/udp 4500/udp; do
         ufw allow "$rule" >/dev/null 2>&1 || true
     done
 fi
-`, domain.PanelPortOf(st), domain.OpenVPNPortOf(st), domain.OpenVPNProtoOf(st), domain.L2TPPortOf(st), domain.WireGuardPortOf(st))
+`, domain.OpenVPNPortOf(st), domain.OpenVPNProtoOf(st), domain.L2TPPortOf(st), domain.WireGuardPortOf(st))
 }
