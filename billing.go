@@ -666,7 +666,7 @@ func (a *App) usageView(u User, now time.Time) UserUsageView {
 
 func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	if a.usage == nil {
@@ -1023,17 +1023,17 @@ func (a *App) enforceBilling(now time.Time) {
 
 func (a *App) rechargeUser(username string, amountCents int64, note string) (User, error) {
 	if amountCents == 0 {
-		return User{}, errors.New("充值金额不能为 0")
+		return User{}, errBadRequest("billing.amount", "充值金额不能为 0")
 	}
 	if amountCents < -maxRechargeAbsCents || amountCents > maxRechargeAbsCents {
-		return User{}, errors.New("充值金额超出允许范围")
+		return User{}, errBadRequest("billing.amount", "充值金额超出允许范围")
 	}
 	note = strings.TrimSpace(note)
 	if len(note) > 200 {
-		return User{}, errors.New("备注不能超过 200 字节")
+		return User{}, errBadRequest("billing.note", "备注不能超过 200 字节")
 	}
 	if amountCents < 0 && note == "" {
-		return User{}, errors.New("扣减余额需要填写备注")
+		return User{}, errBadRequest("billing.note", "扣减余额需要填写备注")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1045,12 +1045,12 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 		}
 	}
 	if idx < 0 {
-		return User{}, errors.New("用户不存在")
+		return User{}, errNotFound("user.not_found", "用户不存在")
 	}
 	snap := a.snapshotLocked()
 	u := &a.State.Users[idx]
 	if u.BalanceCents+amountCents < 0 {
-		return User{}, errors.New("余额不足：不能扣减超过当前余额的金额")
+		return User{}, errConflict("billing.insufficient_balance", "余额不足：不能扣减超过当前余额的金额")
 	}
 	u.BalanceCents += amountCents
 	reEnabled := false
@@ -1061,13 +1061,13 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 	}
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return User{}, err
+		return User{}, asInternal("billing.save", err)
 	}
 	if reEnabled {
 		if err := a.applyUserFilesLocked(); err != nil {
 			a.State = snap
 			_ = a.saveLocked()
-			return User{}, err
+			return User{}, asInternal("user.apply_files", err)
 		}
 	}
 	msg := fmt.Sprintf("管理员充值用户 %s：%+.2f 元", username, float64(amountCents)/100)

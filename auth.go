@@ -372,17 +372,17 @@ func (a *App) withSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, ok := a.currentSession(r)
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+			writeAPIError(w, http.StatusUnauthorized, "auth.unauthenticated", "未登录")
 			return
 		}
 		if a.setupPending() && !setupAllowedRequest(r.Method, r.URL.Path) {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "请先完成首次设置向导"})
+			writeAPIError(w, http.StatusConflict, "auth.setup_pending", "请先完成首次设置向导")
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			csrf := r.Header.Get("X-CSRF-Token")
 			if subtle.ConstantTimeCompare([]byte(csrf), []byte(s.CSRF)) != 1 {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "CSRF 校验失败"})
+				writeAPIError(w, http.StatusForbidden, "auth.csrf", "CSRF 校验失败")
 				return
 			}
 		}
@@ -392,7 +392,7 @@ func (a *App) withSession(next http.HandlerFunc) http.HandlerFunc {
 
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	var req struct {
@@ -400,7 +400,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		writeAPIError(w, http.StatusBadRequest, "auth.bad_json", "请求格式错误")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -409,7 +409,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if allowed, wait := a.loginLimits().allow(ip, now); !allowed {
 		retryAfter := int(wait/time.Second) + 1
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("登录失败次数过多，请在 %d 秒后重试", retryAfter)})
+		writeAPIError(w, http.StatusTooManyRequests, "auth.locked", fmt.Sprintf("登录失败次数过多，请在 %d 秒后重试", retryAfter))
 		return
 	}
 	a.mu.Lock()
@@ -422,10 +422,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		if locked := a.loginLimits().fail(ip, now); locked {
 			a.appendEventC("warn", "auth", "登录失败次数过多，暂时拒绝客户端 "+ip, "remote="+ip)
 			w.Header().Set("Retry-After", strconv.Itoa(int(loginLockoutPeriod/time.Second)))
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "登录失败次数过多，请 5 分钟后再试"})
+			writeAPIError(w, http.StatusTooManyRequests, "auth.locked", "登录失败次数过多，请 5 分钟后再试")
 			return
 		}
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
+		writeAPIError(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码错误")
 		return
 	}
 	a.loginLimits().succeed(ip)
@@ -437,13 +437,13 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, err := randomToken(32)
 	if err != nil {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建会话"})
+		writeAPIError(w, http.StatusInternalServerError, "auth.session", "无法创建会话")
 		return
 	}
 	csrf, err := randomToken(24)
 	if err != nil {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建会话"})
+		writeAPIError(w, http.StatusInternalServerError, "auth.session", "无法创建会话")
 		return
 	}
 	if a.sessions == nil {
@@ -483,7 +483,7 @@ func isHTTPSRequest(r *http.Request) bool {
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
@@ -506,12 +506,12 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	s, ok := a.currentSession(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+		writeAPIError(w, http.StatusUnauthorized, "auth.unauthenticated", "未登录")
 		return
 	}
 	a.mu.Lock()
@@ -522,7 +522,7 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	var req struct {
@@ -530,11 +530,11 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		NewPassword string `json:"new_password"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		writeAPIError(w, http.StatusBadRequest, "auth.bad_json", "请求格式错误")
 		return
 	}
 	if !validPassword(req.NewPassword) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "新密码长度 4-64，且不能含空白、引号或反斜杠"})
+		writeAPIError(w, http.StatusBadRequest, "auth.password", "新密码长度 4-64，且不能含空白、引号或反斜杠")
 		return
 	}
 	s, _ := a.currentSession(r)
@@ -542,7 +542,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	defer a.mu.Unlock()
 	if !adminPasswordMatches(a.State, req.OldPassword) {
 		a.appendEventLockedC("warn", "auth", "修改管理员密码失败", "user="+a.State.AdminUser+" remote="+clientIP(r))
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "当前密码错误"})
+		writeAPIError(w, http.StatusBadRequest, "auth.wrong_password", "当前密码错误")
 		return
 	}
 	prevHash, prevPlain, prevInitial := a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword
@@ -550,7 +550,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	a.State.InitialPassword = false
 	if err := a.saveLocked(); err != nil {
 		a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword = prevHash, prevPlain, prevInitial
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
+		writeAPIError(w, http.StatusInternalServerError, "auth.save", "保存失败")
 		return
 	}
 	for token, other := range a.sessions {
@@ -566,7 +566,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	limit := 200

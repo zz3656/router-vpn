@@ -252,11 +252,11 @@ func (s *SystemSampler) sample(now time.Time) {
 func (a *App) handleSystem(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	if a.system == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "系统统计尚未就绪"})
+		writeAPIError(w, http.StatusServiceUnavailable, "system.unavailable", "系统统计尚未就绪")
 		return
 	}
 	writeJSON(w, http.StatusOK, a.system.snapshot())

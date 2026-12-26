@@ -288,11 +288,11 @@ func (s *SystemSampler) historyResponse(rangeKey string) historyResponse {
 
 func (a *App) handleSystemHistory(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	if a.system == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "系统统计尚未就绪"})
+		writeAPIError(w, http.StatusServiceUnavailable, "history.unavailable", "系统统计尚未就绪")
 		return
 	}
 	writeJSON(w, http.StatusOK, a.system.historyResponse(r.URL.Query().Get("range")))

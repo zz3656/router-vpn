@@ -174,7 +174,7 @@ func formatBytes(bytes int64) string {
 
 func (a *App) handleProblems(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	items := a.collectProblemsCached()

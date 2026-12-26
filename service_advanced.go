@@ -205,7 +205,7 @@ func waitUnitsActive(units []string, timeout time.Duration) bool {
 // restarts the affected service once.
 func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, error) {
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		return nil, fmt.Errorf("未知服务")
+		return nil, errBadRequest("service.invalid", "未知服务")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -216,7 +216,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		cur := map[string]int{"openvpn": openVPNPortOf(a.State), "l2tp": l2tpPortOf(a.State), "wireguard": wireGuardPortOf(a.State)}[name]
 		if req.Port != cur {
 			if err := validateServicePortFor(a.State, name, req.Port); err != nil {
-				return nil, err
+				return nil, asBadRequest("service.port", err)
 			}
 			switch name {
 			case "openvpn":
@@ -233,7 +233,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		r, err := parsePoolRange(name, strings.TrimSpace(req.PoolStart), strings.TrimSpace(req.PoolEnd))
 		if err != nil {
 			a.State = oldState
-			return nil, err
+			return nil, asBadRequest("service.pool", err)
 		}
 		curStart, curEnd := poolForService(a.State, name)
 		if curStart != r.Start || curEnd != r.End {
@@ -261,12 +261,12 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 			var in OpenVPNAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
 				a.State = oldState
-				return nil, fmt.Errorf("高级参数格式错误：%v", err)
+				return nil, errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err))
 			}
 			norm, err := normalizeOpenVPNAdvanced(in)
 			if err != nil {
 				a.State = oldState
-				return nil, err
+				return nil, asBadRequest("service.advanced", err)
 			}
 			before := a.State.OpenVPNAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -277,12 +277,12 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 			var in L2TPAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
 				a.State = oldState
-				return nil, fmt.Errorf("高级参数格式错误：%v", err)
+				return nil, errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err))
 			}
 			norm, err := normalizeL2TPAdvanced(in)
 			if err != nil {
 				a.State = oldState
-				return nil, err
+				return nil, asBadRequest("service.advanced", err)
 			}
 			before := a.State.L2TPAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -293,12 +293,12 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 			var in WireGuardAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
 				a.State = oldState
-				return nil, fmt.Errorf("高级参数格式错误：%v", err)
+				return nil, errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err))
 			}
 			norm, err := normalizeWireGuardAdvanced(in)
 			if err != nil {
 				a.State = oldState
-				return nil, err
+				return nil, asBadRequest("service.advanced", err)
 			}
 			before := a.State.WireGuardAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
@@ -313,12 +313,12 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 	oldAutostart := isActiveUnitEnabled(name)
 	if err := a.saveLocked(); err != nil {
 		a.State = oldState
-		return nil, err
+		return nil, asInternal("service.save", err)
 	}
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		if req.Autostart != nil && *req.Autostart != oldAutostart {
 			if err := a.setServiceAutostart(name, *req.Autostart); err != nil {
-				return nil, err
+				return nil, asInternal("service.autostart", err)
 			}
 			changed = append(changed, "autostart")
 		}
@@ -336,14 +336,14 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		if err := writeOpenVPNServerConfig(a.State); err != nil {
 			a.State = oldState
 			_ = a.saveLocked()
-			return nil, err
+			return nil, asInternal("service.config", err)
 		}
 		restart = len(changed) > 0
 	case "l2tp":
 		if err := writeL2TPConfigs(a.State); err != nil {
 			a.State = oldState
 			_ = a.saveLocked()
-			return nil, err
+			return nil, asInternal("service.config", err)
 		}
 		restart = containsString(changed, "port") || hasAdvancedChange(changed)
 		if containsString(changed, "pool") {
@@ -353,12 +353,12 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		if err := writeWireGuardConfig(a.State); err != nil {
 			a.State = oldState
 			_ = a.saveLocked()
-			return nil, err
+			return nil, asInternal("service.config", err)
 		}
 		restart = containsString(changed, "port") || hasAdvancedChange(changed)
 	}
 	if err := writeNATScript(a.State); err != nil {
-		return changed, err
+		return changed, asInternal("service.config", err)
 	}
 	_ = runSystemctl("restart", "router-vpn-nat.service")
 	if restart {
@@ -366,24 +366,24 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		case "openvpn":
 			if isActive("router-vpn-openvpn.service") {
 				if err := restartUnit("router-vpn-openvpn.service"); err != nil {
-					return changed, err
+					return changed, asInternal("service.restart", err)
 				}
 			}
 		case "l2tp":
 			if isActive("strongswan-starter.service") {
 				if err := restartUnit("strongswan-starter.service"); err != nil {
-					return changed, err
+					return changed, asInternal("service.restart", err)
 				}
 			}
 			if isActive("xl2tpd.service") {
 				if err := restartUnit("xl2tpd.service"); err != nil {
-					return changed, err
+					return changed, asInternal("service.restart", err)
 				}
 			}
 		case "wireguard":
 			if isActive("wg-quick@wg0.service") {
 				if err := restartUnit("wg-quick@wg0.service"); err != nil {
-					return changed, err
+					return changed, asInternal("service.restart", err)
 				}
 			}
 		}
@@ -410,12 +410,12 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 				_ = restartUnit(u)
 			}
 			waitUnitsActive(wasActive, 3*time.Second)
-			return nil, fmt.Errorf("保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
+			return nil, errConflict("service.rollback", "保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
 		}
 	}
 	if req.Autostart != nil && *req.Autostart != oldAutostart {
 		if err := a.setServiceAutostart(name, *req.Autostart); err != nil {
-			return changed, err
+			return changed, asInternal("service.autostart", err)
 		}
 		changed = append(changed, "autostart")
 	}
@@ -464,7 +464,7 @@ func isActiveUnitEnabled(name string) bool {
 
 func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name string) {
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		http.Error(w, "unknown service", http.StatusNotFound)
+		writeErr(w, errNotFound("service.not_found", "未知服务"))
 		return
 	}
 	switch r.Method {
@@ -490,14 +490,14 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 		writeJSON(w, http.StatusOK, resp)
 	case http.MethodPut:
 		var req serviceAdvancedRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		if err := decodeJSONBody(w, r, &req); err != nil {
+			writeErr(w, err)
 			return
 		}
 		changed, err := a.applyServiceAdvanced(name, req)
 		if err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 高级配置保存失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s remote=%s", name, clientIP(r)))
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeErr(w, err)
 			return
 		}
 		if len(changed) > 0 {
@@ -516,7 +516,7 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 		a.mu.Unlock()
 		writeJSON(w, http.StatusOK, resp)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
 }
 
@@ -524,20 +524,20 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 // clients must re-download their config afterwards) and restarts wg0.
 func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	a.mu.Lock()
 	priv, err := wgGenKey()
 	if err != nil {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeErr(w, asInternal("service.wg_key", err))
 		return
 	}
 	pub, err := wgPubKey(priv)
 	if err != nil {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeErr(w, asInternal("service.wg_key", err))
 		return
 	}
 	oldState := a.State
@@ -546,7 +546,7 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 	if err := a.saveLocked(); err != nil {
 		a.State = oldState
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeErr(w, asInternal("service.save", err))
 		return
 	}
 	if !a.skipApplyFiles && os.Getenv("ROUTER_VPN_PREVIEW") != "1" {
@@ -554,7 +554,7 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 			a.State = oldState
 			_ = a.saveLocked()
 			a.mu.Unlock()
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeErr(w, asInternal("service.config", err))
 			return
 		}
 	}
@@ -565,7 +565,7 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	a.appendEventC("warn", "service", "WireGuard 服务端密钥已重新生成（所有客户端需重新下载配置）", fmt.Sprintf("remote=%s", clientIP(r)))
 	if restartErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": restartErr.Error()})
+		writeErr(w, asInternal("service.restart", restartErr))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})

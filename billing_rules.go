@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -134,20 +133,20 @@ func (a *App) billingRuleNameLocked(id string) string {
 func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
 	in, err := validateBillingRule(in)
 	if err != nil {
-		return BillingRule{}, err
+		return BillingRule{}, asBadRequest("billing_rule.invalid", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, r := range a.State.BillingRules {
 		if strings.EqualFold(r.Name, in.Name) {
-			return BillingRule{}, errors.New("规则名称已存在")
+			return BillingRule{}, errConflict("billing_rule.exists", "规则名称已存在")
 		}
 	}
 	id := ""
 	for i := 0; i < 5; i++ {
 		token, err := randomToken(6)
 		if err != nil {
-			return BillingRule{}, err
+			return BillingRule{}, asInternal("billing_rule.id", err)
 		}
 		id = "r_" + token
 		if findBillingRule(a.State.BillingRules, id) == nil {
@@ -165,7 +164,7 @@ func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
 	a.State.BillingRules = append(a.State.BillingRules, rule)
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return BillingRule{}, err
+		return BillingRule{}, asInternal("billing_rule.save", err)
 	}
 	a.appendEventLocked("info", "创建计费规则："+rule.Name)
 	return rule, nil
@@ -174,7 +173,7 @@ func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
 func (a *App) updateBillingRule(id string, in billingRuleInput) (BillingRule, int, error) {
 	in, err := validateBillingRule(in)
 	if err != nil {
-		return BillingRule{}, 0, err
+		return BillingRule{}, 0, asBadRequest("billing_rule.invalid", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -186,11 +185,11 @@ func (a *App) updateBillingRule(id string, in billingRuleInput) (BillingRule, in
 		}
 	}
 	if idx < 0 {
-		return BillingRule{}, 0, errors.New("计费规则不存在")
+		return BillingRule{}, 0, errNotFound("billing_rule.not_found", "计费规则不存在")
 	}
 	for i, r := range a.State.BillingRules {
 		if i != idx && strings.EqualFold(r.Name, in.Name) {
-			return BillingRule{}, 0, errors.New("规则名称已存在")
+			return BillingRule{}, 0, errConflict("billing_rule.exists", "规则名称已存在")
 		}
 	}
 	snap := a.snapshotLocked()
@@ -214,7 +213,7 @@ func (a *App) updateBillingRule(id string, in billingRuleInput) (BillingRule, in
 	}
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return BillingRule{}, 0, err
+		return BillingRule{}, 0, asInternal("billing_rule.save", err)
 	}
 	msg := fmt.Sprintf("更新计费规则：%s", rule.Name)
 	if updated > 0 {
@@ -235,7 +234,7 @@ func (a *App) deleteBillingRule(id string) error {
 		}
 	}
 	if idx < 0 {
-		return errors.New("计费规则不存在")
+		return errNotFound("billing_rule.not_found", "计费规则不存在")
 	}
 	used := 0
 	for _, u := range a.State.Users {
@@ -244,14 +243,14 @@ func (a *App) deleteBillingRule(id string) error {
 		}
 	}
 	if used > 0 {
-		return fmt.Errorf("仍有 %d 个用户使用该规则，请先改派或取消套用", used)
+		return errConflict("billing_rule.in_use", fmt.Sprintf("仍有 %d 个用户使用该规则，请先改派或取消套用", used))
 	}
 	name := a.State.BillingRules[idx].Name
 	snap := a.snapshotLocked()
 	a.State.BillingRules = append(a.State.BillingRules[:idx], a.State.BillingRules[idx+1:]...)
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return err
+		return asInternal("billing_rule.save", err)
 	}
 	a.appendEventLocked("info", "删除计费规则："+name)
 	return nil
@@ -289,27 +288,23 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"rules": views})
 		case http.MethodPost:
 			var in billingRuleInput
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			if err := decodeJSONBody(w, r, &in); err != nil {
+				writeErr(w, err)
 				return
 			}
 			rule, err := a.addBillingRule(in)
 			if err != nil {
-				status := http.StatusBadRequest
-				if strings.Contains(err.Error(), "已存在") {
-					status = http.StatusConflict
-				}
-				writeJSON(w, status, map[string]string{"error": err.Error()})
+				writeErr(w, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]interface{}{"rule": rule})
 		default:
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 		}
 		return
 	}
 	if strings.Contains(sub, "/") {
-		http.NotFound(w, r)
+		writeNotFound(w, "未知的计费规则子路径")
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -317,7 +312,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 		rule := findBillingRule(a.State.BillingRules, sub)
 		if rule == nil {
 			a.mu.Unlock()
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "计费规则不存在"})
+			writeAPIError(w, http.StatusNotFound, "billing_rule.not_found", "计费规则不存在")
 			return
 		}
 		copied := *rule
@@ -333,19 +328,13 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPatch {
 		var in billingRuleInput
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		if err := decodeJSONBody(w, r, &in); err != nil {
+			writeErr(w, err)
 			return
 		}
 		rule, updated, err := a.updateBillingRule(sub, in)
 		if err != nil {
-			status := http.StatusBadRequest
-			if strings.Contains(err.Error(), "不存在") {
-				status = http.StatusNotFound
-			} else if strings.Contains(err.Error(), "已存在") {
-				status = http.StatusConflict
-			}
-			writeJSON(w, status, map[string]string{"error": err.Error()})
+			writeErr(w, err)
 			return
 		}
 		// Apply quota/balance changes to affected users immediately instead
@@ -357,15 +346,11 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
 		err := a.deleteBillingRule(sub)
 		if err != nil {
-			status := http.StatusConflict
-			if strings.Contains(err.Error(), "不存在") {
-				status = http.StatusNotFound
-			}
-			writeJSON(w, status, map[string]string{"error": err.Error()})
+			writeErr(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	writeMethodNotAllowed(w, http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete)
 }

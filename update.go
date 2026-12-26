@@ -269,7 +269,7 @@ func fetchLatestRelease() (*githubRelease, error) {
 
 func (a *App) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	writeJSON(w, http.StatusOK, a.updateStatus())
@@ -277,7 +277,7 @@ func (a *App) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	writeJSON(w, http.StatusOK, a.checkForUpdates())
@@ -285,17 +285,17 @@ func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if os.Getenv("ROUTER_VPN_PREVIEW") == "1" || os.Geteuid() != 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "仅支持 root 运行的正式部署环境更新"})
+		writeAPIError(w, http.StatusBadRequest, "update.env", "仅支持 root 运行的正式部署环境更新")
 		return
 	}
 	a.updateMu.Lock()
 	if a.update.Applying {
 		a.updateMu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "更新正在进行中"})
+		writeAPIError(w, http.StatusConflict, "update.in_progress", "更新正在进行中")
 		return
 	}
 	st := a.update
@@ -309,7 +309,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		if msg == "" {
 			msg = "尚未检测到最新版本，请先检查更新"
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+		writeAPIError(w, http.StatusBadRequest, "update.no_release", msg)
 		return
 	}
 	if !isNewerVersion(st.LatestVersion, version) {
@@ -322,21 +322,21 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 
 	rel, err := fetchLatestRelease()
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "获取最新 Release 失败：" + err.Error()})
+		writeAPIError(w, http.StatusBadGateway, "update.check_failed", "获取最新 Release 失败："+err.Error())
 		return
 	}
 	if normalizeVersion(rel.TagName) != st.LatestVersion {
 		// A new release appeared between check and apply; refuse to install an
 		// unexpected version and ask the user to refresh the check result.
 		a.checkForUpdates()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "最新版本已变化，请刷新后重试"})
+		writeAPIError(w, http.StatusConflict, "update.version_changed", "最新版本已变化，请刷新后重试")
 		return
 	}
 
 	a.updateMu.Lock()
 	if a.update.Applying {
 		a.updateMu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "更新正在进行中"})
+		writeAPIError(w, http.StatusConflict, "update.in_progress", "更新正在进行中")
 		return
 	}
 	a.update.Applying = true
@@ -352,7 +352,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		a.update.Error = "更新失败：" + err.Error()
 		a.updateMu.Unlock()
 		a.appendEvent("error", "更新到 "+normalizeVersion(rel.TagName)+" 失败："+err.Error())
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "更新失败：" + err.Error()})
+		writeAPIError(w, http.StatusInternalServerError, "update.apply_failed", "更新失败："+err.Error())
 		return
 	}
 	a.appendEvent("info", fmt.Sprintf("已安装新版本 %s，正在重启面板", normalizeVersion(rel.TagName)))
