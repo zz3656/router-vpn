@@ -4,7 +4,7 @@
   S.status = {
     public_host: '203.0.113.10', openvpn_port: 8443, l2tp_port: 28471,
     wireguard_port: 51820, panel_port: 8080, dns: ['223.5.5.5', '119.29.29.29'],
-    openvpn_lzo: true, l2tp_psk: 'demo-legacy-psk', wg_server_public_key: 'Kq8v2mN4xP9cR7tL1wZ6yB3dF5hJ0sA2uE4gI6oM8nQ=',
+    openvpn_lzo: true, wg_server_public_key: 'Kq8v2mN4xP9cR7tL1wZ6yB3dF5hJ0sA2uE4gI6oM8nQ=',
     openvpn_ca: '-----BEGIN CERTIFICATE-----\nMIIB...demo...\n-----END CERTIFICATE-----',
     services: {
       openvpn: { active: true, enabled: true, port: 8443, state: 'running', protocol: 'udp', unit: 'router-vpn-openvpn.service' },
@@ -12,11 +12,13 @@
       wireguard: { active: true, enabled: true, port: 51820, state: 'running', protocol: 'udp', unit: 'wg-quick@wg0.service' }
     }
   };
+  // 与 /api/users 的脱敏 DTO 同形：没有 password / l2tp_psk / 私钥，只有
+  // has_l2tp_psk 这个布尔标记。凭据走 GET /api/users/{name}/credentials。
   S.users = [
-    { username: 'zhangsan', enabled: true, note: '张先生 · 办公室备份线路', allowed_services: ['openvpn', 'l2tp', 'wireguard'], max_sessions: 2, l2tp_address: '10.77.0.2', wg_address: '10.66.0.2', password: 'DemoPass1234', l2tp_psk: 'DemoPSK-abcd1234', quota_bytes: 107374182400, billing_rule_id: 'r1' },
-    { username: 'lisi', enabled: true, note: '李四 · 家庭路由器', allowed_services: ['openvpn', 'l2tp'], max_sessions: 1, l2tp_address: '10.77.0.3', wg_address: '', password: 'DemoPass1234', l2tp_psk: 'DemoPSK-efgh5678', quota_bytes: 53687091200, billing_rule_id: 'r2' },
-    { username: 'wangwu', enabled: false, disabled_reason: 'quota', note: '王五 · 测试账号', allowed_services: ['openvpn'], max_sessions: 1, l2tp_address: '10.77.0.4', wg_address: '', password: 'DemoPass1234', l2tp_psk: 'DemoPSK-ijkl9012', quota_bytes: 10737418240, billing_rule_id: 'r3' },
-    { username: 'devops', enabled: true, note: '运维专用 · 不限量', allowed_services: ['openvpn', 'l2tp', 'wireguard'], max_sessions: 5, l2tp_address: '10.77.0.5', wg_address: '10.66.0.3', password: 'DemoPass1234', l2tp_psk: 'DemoPSK-mnop3456', quota_bytes: 0, billing_rule_id: '' }
+    { username: 'zhangsan', enabled: true, note: '张先生 · 办公室备份线路', allowed_services: ['openvpn', 'l2tp', 'wireguard'], max_sessions: 2, l2tp_address: '10.77.0.2', wg_address: '10.66.0.2', has_l2tp_psk: true, quota_bytes: 107374182400, billing_rule_id: 'r1' },
+    { username: 'lisi', enabled: true, note: '李四 · 家庭路由器', allowed_services: ['openvpn', 'l2tp'], max_sessions: 1, l2tp_address: '10.77.0.3', wg_address: '', has_l2tp_psk: true, quota_bytes: 53687091200, billing_rule_id: 'r2' },
+    { username: 'wangwu', enabled: false, disabled_reason: 'quota', note: '王五 · 测试账号', allowed_services: ['openvpn'], max_sessions: 1, l2tp_address: '10.77.0.4', wg_address: '', has_l2tp_psk: false, quota_bytes: 10737418240, billing_rule_id: 'r3' },
+    { username: 'devops', enabled: true, note: '运维专用 · 不限量', allowed_services: ['openvpn', 'l2tp', 'wireguard'], max_sessions: 5, l2tp_address: '10.77.0.5', wg_address: '10.66.0.3', has_l2tp_psk: true, quota_bytes: 0, billing_rule_id: '' }
   ];
   const now = Math.floor(Date.now() / 1000);
   S.sessions = [

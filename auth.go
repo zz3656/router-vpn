@@ -274,7 +274,7 @@ const maxEventLog = 1000
 
 func normalizeEventCategory(category string) string {
 	switch category {
-	case "system", "auth", "client", "user", "service", "billing", "settings":
+	case "system", "auth", "client", "user", "service", "billing", "settings", "audit":
 		return category
 	default:
 		return "system"

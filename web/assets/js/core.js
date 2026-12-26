@@ -7,6 +7,7 @@
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
       drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, wizard: null, selectedUsers: new Set(), confirmResolve: null,
+      creds: null, // 按需读取的用户凭据缓存（按用户名），抽屉关闭即清空
       problemsOpen: false
     };
     const pageMeta = {

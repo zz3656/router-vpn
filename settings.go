@@ -21,7 +21,6 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"wireguard_port":       wireGuardPortOf(a.State),
 			"panel_port":           panelPortOf(a.State),
 			"dns":                  append([]string(nil), a.State.DNS...),
-			"l2tp_psk":             a.State.L2TPPSK,
 			"wg_server_public_key": a.State.WGServerPublicKey,
 			"openvpn_ca":           openVPNCA(),
 		}

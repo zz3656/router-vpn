@@ -461,6 +461,7 @@ func serve() {
 	mux.HandleFunc("/api/sessions/close", a.withSession(a.handleSessionClose))
 	mux.HandleFunc("/api/events", a.withSession(a.handleEvents))
 	mux.HandleFunc("/api/settings", a.withSession(a.handleSettings))
+	mux.HandleFunc("/api/settings/l2tp-psk", a.withSession(a.handleSettingsPSK))
 	mux.HandleFunc("/api/users", a.withSession(a.handleUsers))
 	mux.HandleFunc("/api/users/", a.withSession(a.handleUserSub))
 	mux.HandleFunc("/api/usage", a.withSession(a.handleUsage))
@@ -647,7 +648,6 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	publicHost := a.State.PublicHost
 	dns := append([]string(nil), a.State.DNS...)
-	psk := a.State.L2TPPSK
 	wgPub := a.State.WGServerPublicKey
 	userCount := len(a.State.Users)
 	ovpnPort := openVPNPortOf(a.State)
@@ -670,7 +670,6 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"wireguard_port":       wgPort,
 		"panel_port":           panelPort,
 		"dns":                  dns,
-		"l2tp_psk":             psk,
 		"wg_server_public_key": wgPub,
 		"openvpn_ca":           openVPNCA(),
 		"user_count":           userCount,

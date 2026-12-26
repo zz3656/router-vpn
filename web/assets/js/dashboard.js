@@ -193,7 +193,7 @@
         }).join('')}</tbody></table></div>`;
     }
 
-    const EVENT_CATEGORY_LABELS = { all: '全部分类', system: '系统', auth: '认证', client: '客户端', user: '用户', service: '服务', billing: '计费', settings: '设置' };
+    const EVENT_CATEGORY_LABELS = { all: '全部分类', system: '系统', auth: '认证', client: '客户端', user: '用户', service: '服务', billing: '计费', settings: '设置', audit: '审计' };
 
     function eventList(events, limit = 8, emptyTitle = '暂无事件', emptyBody = '客户端上下线、登录、配置变更和服务操作会记录在这里。') {
       if (!events.length) return `<div class="empty"><strong>${esc(emptyTitle)}</strong>${esc(emptyBody)}</div>`;
