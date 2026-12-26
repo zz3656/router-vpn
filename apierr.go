@@ -8,11 +8,18 @@ import (
 	"strings"
 )
 
-// API 错误契约
+// API 响应契约
 //
-// 所有 /api/ 响应的错误都走同一个信封：
+// /api/ 的 JSON 响应只有两种形状，互不混用：
 //
-//	{"error": "<给运维看的中文消息>", "code": "<稳定的机器码>"}
+//	成功：{"data": <载荷>}                            —— 一律走 writeData
+//	失败：{"error": "<给运维看的中文消息>", "code": "<稳定的机器码>"} —— 一律走 writeErr
+//
+// 成功信封让前端只需要一个解包点（core.js 的 api()/authRequest()），几十个读取
+// 点不必知道每个接口是裸对象还是 {"users": …} 这类包装；漏包一层或多包一层都能
+// 在契约单测里被发现，而不是等到页面上出现 undefined。不参与信封的响应：204 空
+// 体、text/plain 的 OpenVPN / WireGuard 配置、/api/ca 的 PEM、面板 HTML 与静态
+// 资源。
 //
 // error 保持字符串：前端 core.js 的 api()/authRequest() 直接把它当提示文案，
 // 改造不破坏现有界面。code 是给程序分支用的，新代码只按 code 判断，不要再
@@ -20,6 +27,17 @@ import (
 //
 // code 有两个来源：*apiError 自带（业务函数已经知道失败原因），或者由状态码
 // 推导默认值（临时的、状态码已知的错误）。
+
+// dataPayload 是所有成功 JSON 响应的统一信封。
+type dataPayload struct {
+	Data any `json:"data"`
+}
+
+// writeData 写成功响应：把 payload 包进 {"data": …}。handler 不再直接用
+// writeJSON 写成功响应（envelope_test.go 会守住这一点）。
+func writeData(w http.ResponseWriter, status int, payload any) {
+	writeJSON(w, status, dataPayload{Data: payload})
+}
 
 // apiError 是 API 面向的操作唯一需要返回的错误类型。状态码、机器码和中文
 // 消息在产生错误的函数里就定了，handler 只负责 writeErr，不再靠匹配消息里

@@ -670,7 +670,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.usage == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeData(w, http.StatusOK, map[string]interface{}{
 			"timezone": billingTimezoneName(), "ledger_trusted": true, "items": []UserUsageView{},
 		})
 		return
@@ -694,7 +694,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		// showing zeros as if the accounts had no traffic.
 		resp["ledger_error"] = ledgerErr
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeData(w, http.StatusOK, resp)
 }
 
 // enrichSessionUsage adds the account/period cumulative counters to the live

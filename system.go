@@ -259,7 +259,7 @@ func (a *App) handleSystem(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "system.unavailable", "系统统计尚未就绪")
 		return
 	}
-	writeJSON(w, http.StatusOK, a.system.snapshot())
+	writeData(w, http.StatusOK, a.system.snapshot())
 }
 
 func collectSystemInterfaces(now time.Time, sampler *SystemSampler, counters map[string]interfaceCounters) []SystemInterface {

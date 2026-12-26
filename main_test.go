@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/tls"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -455,7 +454,8 @@ func TestLoginCookieSecureFlag(t *testing.T) {
 		User string `json:"user"`
 		CSRF string `json:"csrf"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload.CSRF == "" {
+	decodeData(t, rec, &payload)
+	if payload.CSRF == "" {
 		t.Fatalf("unexpected login body: %s", rec.Body.String())
 	}
 	cookies := rec.Result().Cookies()
@@ -636,9 +636,7 @@ func TestDefaultVersion(t *testing.T) {
 	var body struct {
 		Version string `json:"version"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	decodeData(t, rec, &body)
 	if body.Version != version {
 		t.Fatalf("version body = %q, want %q", body.Version, version)
 	}

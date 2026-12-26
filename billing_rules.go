@@ -285,7 +285,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			for _, rule := range rules {
 				views = append(views, ruleView{BillingRule: rule, AssignedCount: counts[rule.ID]})
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"rules": views})
+			writeData(w, http.StatusOK, map[string]interface{}{"rules": views})
 		case http.MethodPost:
 			var in billingRuleInput
 			if err := decodeJSONBody(w, r, &in); err != nil {
@@ -297,7 +297,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"rule": rule})
+			writeData(w, http.StatusOK, map[string]interface{}{"rule": rule})
 		default:
 			writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 		}
@@ -323,7 +323,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]interface{}{"rule": copied, "assigned_count": count})
+		writeData(w, http.StatusOK, map[string]interface{}{"rule": copied, "assigned_count": count})
 		return
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPatch {
@@ -340,7 +340,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 		// Apply quota/balance changes to affected users immediately instead
 		// of waiting for the next 2-second session watcher tick.
 		a.enforceBilling(time.Now())
-		writeJSON(w, http.StatusOK, map[string]interface{}{"rule": rule, "updated_users": updated})
+		writeData(w, http.StatusOK, map[string]interface{}{"rule": rule, "updated_users": updated})
 		return
 	}
 	if r.Method == http.MethodDelete {

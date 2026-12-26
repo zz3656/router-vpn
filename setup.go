@@ -65,7 +65,7 @@ func (a *App) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	if entry, _ := resp["entry_path"].(string); entry != "" {
 		resp["entry_url"] = fmt.Sprintf("http://%s:%d/%s", host, port, entry)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeData(w, http.StatusOK, resp)
 }
 
 // handleSetupPassword sets the admin password from the wizard. The new
@@ -107,7 +107,7 @@ func (a *App) handleSetupPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	a.appendEventLockedC("info", "auth", "管理员修改密码（初始设置）", "user="+a.State.AdminUser+" remote="+clientIP(r))
 	a.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+	writeData(w, http.StatusOK, map[string]interface{}{"ok": true})
 }
 
 // handleSetupServices applies the chosen protocols: selected ones are started
@@ -177,7 +177,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.appendEventC("info", "service", fmt.Sprintf("初始设置：启用服务 %s", strings.Join(on, ",")), fmt.Sprintf("enabled=%s disabled=%s remote=%s", strings.Join(on, ","), strings.Join(off, ","), clientIP(r)))
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled_services": want})
+	writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled_services": want})
 }
 
 func (a *App) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
@@ -215,5 +215,5 @@ func (a *App) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	a.appendEventLockedC("info", "auth", "首次设置向导已完成", fmt.Sprintf("user=%s enabled=%v rules=%d users=%d remote=%s", a.State.AdminUser, enabled, len(a.State.BillingRules), len(a.State.Users), clientIP(r)))
 	a.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+	writeData(w, http.StatusOK, map[string]interface{}{"ok": true})
 }

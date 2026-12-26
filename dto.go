@@ -120,5 +120,5 @@ func (a *App) handleSettingsPSK(w http.ResponseWriter, r *http.Request) {
 	psk := a.State.L2TPPSK
 	a.mu.Unlock()
 	a.appendEventC("info", "audit", "导出凭据：全局 L2TP 兼容 PSK", "kind=l2tp_psk ip="+clientIP(r))
-	writeJSON(w, http.StatusOK, map[string]interface{}{"l2tp_psk": psk})
+	writeData(w, http.StatusOK, map[string]interface{}{"l2tp_psk": psk})
 }

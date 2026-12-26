@@ -108,7 +108,7 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 		sessions = []VPNSession{}
 	}
 	a.enrichSessionUsage(sessions, time.Now())
-	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
+	writeData(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
 }
 
 func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +147,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.appendEvent("info", "手动断开 L2TP 会话："+iface)
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeData(w, http.StatusOK, map[string]bool{"ok": true})
 	case "openvpn":
 		clientID := strings.TrimSpace(req.ClientID)
 		username := strings.TrimSpace(req.Username)
@@ -168,7 +168,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 			label = "client " + clientID
 		}
 		a.appendEvent("info", "手动断开 OpenVPN 会话："+label)
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeData(w, http.StatusOK, map[string]bool{"ok": true})
 	case "wireguard":
 		key := strings.TrimSpace(req.WGPublicKey)
 		if key == "" {
@@ -184,7 +184,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 			label = key
 		}
 		a.appendEvent("info", "手动断开 WireGuard 会话："+label+"（15 秒后自动恢复，客户端可重连）")
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeData(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeAPIError(w, http.StatusBadRequest, "session.unsupported_protocol", "不支持的会话协议")
 	}

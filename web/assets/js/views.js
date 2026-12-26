@@ -574,7 +574,7 @@
         try {
           const r = await fetch('/api/version?_=' + Date.now(), { cache: 'no-store' });
           if (r.ok) {
-            const data = await r.json();
+            const data = unwrapData(await r.json()) || {};
             if (String(data.version || '').replace(/^v/i, '') === String(target).replace(/^v/i, '')) {
               location.reload();
               return;

@@ -272,7 +272,7 @@ func (a *App) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.updateStatus())
+	writeData(w, http.StatusOK, a.updateStatus())
 }
 
 func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +280,7 @@ func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.checkForUpdates())
+	writeData(w, http.StatusOK, a.checkForUpdates())
 }
 
 func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
@@ -313,7 +313,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !isNewerVersion(st.LatestVersion, version) {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeData(w, http.StatusOK, map[string]interface{}{
 			"ok": true, "restarting": false, "version": version,
 			"message": "当前已是最新版本",
 		})
@@ -356,7 +356,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.appendEvent("info", fmt.Sprintf("已安装新版本 %s，正在重启面板", normalizeVersion(rel.TagName)))
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeData(w, http.StatusOK, map[string]interface{}{
 		"ok": true, "restarting": true, "version": normalizeVersion(rel.TagName),
 	})
 	schedulePanelRestart()

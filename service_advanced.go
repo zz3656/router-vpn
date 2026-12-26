@@ -487,7 +487,7 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 			resp["values"] = nil
 			resp["defaults"] = nil
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeData(w, http.StatusOK, resp)
 	case http.MethodPut:
 		var req serviceAdvancedRequest
 		if err := decodeJSONBody(w, r, &req); err != nil {
@@ -514,7 +514,7 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 			resp["values"] = a.State.WireGuardAdvanced.effective()
 		}
 		a.mu.Unlock()
-		writeJSON(w, http.StatusOK, resp)
+		writeData(w, http.StatusOK, resp)
 	default:
 		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
@@ -568,5 +568,5 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, asInternal("service.restart", restartErr))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})
+	writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})
 }

@@ -22,7 +22,7 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		users := toUserDTOs(a.State.Users)
 		a.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
+		writeData(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
 		var req struct {
 			Username        string   `json:"username"`
@@ -69,7 +69,7 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+		writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 	default:
 		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
@@ -149,7 +149,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+			writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 			return
 		default:
 			writeMethodNotAllowed(w, http.MethodDelete, http.MethodPatch)
@@ -174,7 +174,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+		writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 		return
 	}
 	if r.Method == http.MethodPost && parts[1] == "reset-wireguard" {
@@ -183,7 +183,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
+		writeData(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -222,7 +222,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	switch parts[1] {
 	case "credentials":
 		a.auditCredentialRead(r, name, "账号凭据（密码 / L2TP PSK）")
-		writeJSON(w, http.StatusOK, userCredentials{
+		writeData(w, http.StatusOK, userCredentials{
 			Username:      name,
 			Password:      user.Password,
 			L2TPPSK:       l2tpPSK,
@@ -254,14 +254,14 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, cfg)
 	case "authinfo":
 		a.auditCredentialRead(r, name, "接入信息（含口令 / PSK / 私钥）")
-		writeJSON(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})
+		writeData(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})
 	case "ikuai-openvpn":
 		if !user.allowsService("openvpn") {
 			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
 			return
 		}
 		a.auditCredentialRead(r, name, "爱快 OpenVPN 填写向导（含客户端私钥）")
-		writeJSON(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
+		writeData(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
 			Host:     publicHost,
 			Port:     ovpnPort,
 			User:     *user,
