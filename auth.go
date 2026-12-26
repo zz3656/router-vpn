@@ -8,11 +8,12 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"router-vpn/internal/store"
 )
 
 const (
@@ -330,19 +331,8 @@ func loadEventsFile(path string) []Event {
 // saveEventsLocked persists the in-memory event ring across panel restarts.
 // Failure is non-fatal: logging must never break a panel operation.
 func (a *App) saveEventsLocked() {
-	data, err := json.Marshal(a.events)
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(eventsPath), 0700); err != nil {
-		return
-	}
-	tmp := eventsPath + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
-		return
-	}
-	if err := os.Rename(tmp, eventsPath); err != nil {
-		_ = os.Remove(tmp)
+	if err := store.WriteJSON(eventsPath, a.events, store.FilePerm); err != nil {
+		log.Printf("events persist warning: %v", err)
 	}
 }
 

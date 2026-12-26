@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"router-vpn/internal/store"
 )
 
 // Update checks query the public GitHub repository. The URLs and paths are
@@ -76,20 +79,8 @@ func loadUpdateCache() updateCacheFile {
 }
 
 func saveUpdateCache(c updateCacheFile) {
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(updateCache), 0700); err != nil {
-		return
-	}
-	tmp := updateCache + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
-		return
-	}
-	_ = os.Chmod(tmp, 0600)
-	if err := os.Rename(tmp, updateCache); err != nil {
-		_ = os.Remove(tmp)
+	if err := store.WriteJSONIndent(updateCache, c, store.FilePerm); err != nil {
+		log.Printf("update cache write warning: %v", err)
 	}
 }
 

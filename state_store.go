@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"router-vpn/internal/store"
 )
 
 func (a *App) saveLocked() error {
@@ -17,30 +19,10 @@ func (a *App) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(statePath), 0700); err != nil {
 		return err
 	}
-	tmp := statePath + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	_ = f.Chmod(0600)
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	// Flush the file and its directory entry before returning so a crash or
-	// power loss cannot leave a truncated state.json with lost credentials.
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
 	// Keep the previous state.json as state.json.bak so a bad write (or a
 	// migration) can always be rolled back, and keep one snapshot per day.
+	// This happens before the new file is published, so .bak always holds the
+	// last state that was actually on disk.
 	if old, err := os.ReadFile(statePath); err == nil && len(old) > 0 {
 		// Sanitize before persisting so a legacy state carrying a plaintext
 		// admin_password never leaks into .bak or the daily snapshot.
@@ -48,41 +30,12 @@ func (a *App) saveLocked() error {
 		writeStateFile(statePath+".bak", safeOld)
 		rotateStateSnapshots(safeOld)
 	}
-	if err := os.Rename(tmp, statePath); err != nil {
-		return err
-	}
-	if dir, err := os.Open(filepath.Dir(statePath)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return store.WriteFileAtomic(statePath, append(data, '\n'), store.FilePerm)
 }
 
 // writeStateFile writes data atomically (tmp + fsync + rename) with 0600.
 func writeStateFile(path string, data []byte) {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return
-	}
-	_ = f.Chmod(0600)
-	if _, err := f.Write(append(append([]byte(nil), data...), '\n')); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-	}
+	_ = store.WriteFileAtomic(path, append(append([]byte(nil), data...), '\n'), store.FilePerm)
 }
 
 // rotateStateSnapshots keeps one copy of state.json per day under
