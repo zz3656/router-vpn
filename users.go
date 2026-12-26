@@ -26,47 +26,12 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		writeData(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
-		var req struct {
-			Username        string   `json:"username"`
-			Password        string   `json:"password"`
-			L2TPPSK         string   `json:"l2tp_psk"`
-			Note            string   `json:"note"`
-			BillingRuleID   string   `json:"billing_rule_id"`
-			AllowedServices []string `json:"allowed_services"`
-			MaxSessions     *int     `json:"max_sessions"`
-		}
-		if err := decodeJSONBody(w, r, &req); err != nil {
-			writeErr(w, err)
-			return
-		}
-		req.Username = strings.TrimSpace(req.Username)
-		if !domain.UsernameRE.MatchString(req.Username) {
-			writeErr(w, errBadRequest("user.invalid_username", "用户名只能是 2-32 位字母、数字、下划线、点或横线"))
-			return
-		}
-		if !domain.ValidPassword(req.Password) {
-			writeErr(w, errBadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号"))
-			return
-		}
-		note, err := normalizeUserNote(req.Note)
+		in, err := parseUserCreateInput(w, r)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		l2tpPSK, err := normalizeL2TPPSK(req.L2TPPSK)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if requestedL2TP(req.AllowedServices) && l2tpPSK == "" {
-			writeErr(w, errBadRequest("user.l2tp_psk_required", "勾选 L2TP 时必须填写预共享密钥"))
-			return
-		}
-		maxSessions := 1
-		if req.MaxSessions != nil {
-			maxSessions = *req.MaxSessions
-		}
-		user, err := a.addUser(req.Username, req.Password, req.BillingRuleID, req.AllowedServices, maxSessions, note, l2tpPSK)
+		user, err := a.addUser(in.Username, in.Password, in.BillingRuleID, in.AllowedServices, in.MaxSessions, in.Note, in.L2TPPSK)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -75,6 +40,120 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
+}
+
+// userCreateRequest 是 POST /api/users 的请求体；校验后由 parseUserCreateInput
+// 归一化成 addUser 需要的字段。handler 只负责调用 service 并写响应。
+type userCreateRequest struct {
+	Username        string   `json:"username"`
+	Password        string   `json:"password"`
+	L2TPPSK         string   `json:"l2tp_psk"`
+	Note            string   `json:"note"`
+	BillingRuleID   string   `json:"billing_rule_id"`
+	AllowedServices []string `json:"allowed_services"`
+	MaxSessions     *int     `json:"max_sessions"`
+}
+
+type userCreateInput struct {
+	Username        string
+	Password        string
+	BillingRuleID   string
+	AllowedServices []string
+	MaxSessions     int
+	Note            string
+	L2TPPSK         string
+}
+
+func parseUserCreateInput(w http.ResponseWriter, r *http.Request) (userCreateInput, error) {
+	var req userCreateRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		return userCreateInput{}, err
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !domain.UsernameRE.MatchString(req.Username) {
+		return userCreateInput{}, errBadRequest("user.invalid_username", "用户名只能是 2-32 位字母、数字、下划线、点或横线")
+	}
+	if !domain.ValidPassword(req.Password) {
+		return userCreateInput{}, errBadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号")
+	}
+	note, err := normalizeUserNote(req.Note)
+	if err != nil {
+		return userCreateInput{}, err
+	}
+	l2tpPSK, err := normalizeL2TPPSK(req.L2TPPSK)
+	if err != nil {
+		return userCreateInput{}, err
+	}
+	if requestedL2TP(req.AllowedServices) && l2tpPSK == "" {
+		return userCreateInput{}, errBadRequest("user.l2tp_psk_required", "勾选 L2TP 时必须填写预共享密钥")
+	}
+	maxSessions := 1
+	if req.MaxSessions != nil {
+		maxSessions = *req.MaxSessions
+	}
+	return userCreateInput{
+		Username: req.Username, Password: req.Password, BillingRuleID: req.BillingRuleID,
+		AllowedServices: req.AllowedServices, MaxSessions: maxSessions, Note: note, L2TPPSK: l2tpPSK,
+	}, nil
+}
+
+// userPatchRequest 是 PATCH /api/users/{name} 的请求体。
+type userPatchRequest struct {
+	Enabled         *bool     `json:"enabled"`
+	Password        *string   `json:"password"`
+	L2TPPSK         *string   `json:"l2tp_psk"`
+	Note            *string   `json:"note"`
+	QuotaBytes      *int64    `json:"quota_bytes"`
+	CycleMode       *string   `json:"cycle_mode"`
+	CycleDays       *int      `json:"cycle_days"`
+	CycleAnchor     *string   `json:"cycle_anchor"`
+	UploadKbps      *int      `json:"upload_kbps"`
+	DownloadKbps    *int      `json:"download_kbps"`
+	PricePerGBCents *int64    `json:"price_per_gb_cents"`
+	BillingRuleID   *string   `json:"billing_rule_id"`
+	AllowedServices *[]string `json:"allowed_services"`
+	MaxSessions     *int      `json:"max_sessions"`
+}
+
+func parseUserPatchRequest(w http.ResponseWriter, r *http.Request) (userUpdate, error) {
+	var req userPatchRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		return userUpdate{}, err
+	}
+	if req.Enabled == nil && req.Password == nil && req.L2TPPSK == nil && req.Note == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
+		req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil &&
+		req.AllowedServices == nil && req.MaxSessions == nil {
+		return userUpdate{}, errBadRequest("user.empty_patch", "至少需要 enabled、password、L2TP PSK、备注、计费或服务权限字段")
+	}
+	if req.Password != nil && !domain.ValidPassword(*req.Password) {
+		return userUpdate{}, errBadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号")
+	}
+	if req.L2TPPSK != nil {
+		psk, err := normalizeL2TPPSK(*req.L2TPPSK)
+		if err != nil {
+			return userUpdate{}, err
+		}
+		req.L2TPPSK = &psk
+	}
+	if req.Note != nil {
+		note, err := normalizeUserNote(*req.Note)
+		if err != nil {
+			return userUpdate{}, err
+		}
+		req.Note = &note
+	}
+	return userUpdate{
+		Enabled: req.Enabled, Password: req.Password, L2TPPSK: req.L2TPPSK, Note: req.Note,
+		QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
+		UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
+		BillingRuleID: req.BillingRuleID, AllowedServices: req.AllowedServices, MaxSessions: req.MaxSessions,
+	}, nil
+}
+
+// rechargeRequest 是 POST /api/users/{name}/recharge 的请求体。
+type rechargeRequest struct {
+	AmountCents int64  `json:"amount_cents"`
+	Note        string `json:"note"`
 }
 
 func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
@@ -95,58 +174,12 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case http.MethodPatch:
-			var req struct {
-				Enabled         *bool     `json:"enabled"`
-				Password        *string   `json:"password"`
-				L2TPPSK         *string   `json:"l2tp_psk"`
-				Note            *string   `json:"note"`
-				QuotaBytes      *int64    `json:"quota_bytes"`
-				CycleMode       *string   `json:"cycle_mode"`
-				CycleDays       *int      `json:"cycle_days"`
-				CycleAnchor     *string   `json:"cycle_anchor"`
-				UploadKbps      *int      `json:"upload_kbps"`
-				DownloadKbps    *int      `json:"download_kbps"`
-				PricePerGBCents *int64    `json:"price_per_gb_cents"`
-				BillingRuleID   *string   `json:"billing_rule_id"`
-				AllowedServices *[]string `json:"allowed_services"`
-				MaxSessions     *int      `json:"max_sessions"`
-			}
-			if err := decodeJSONBody(w, r, &req); err != nil {
+			patch, err := parseUserPatchRequest(w, r)
+			if err != nil {
 				writeErr(w, err)
 				return
 			}
-			if req.Enabled == nil && req.Password == nil && req.L2TPPSK == nil && req.Note == nil && req.QuotaBytes == nil && req.CycleMode == nil &&
-				req.CycleDays == nil && req.CycleAnchor == nil && req.UploadKbps == nil && req.DownloadKbps == nil && req.PricePerGBCents == nil && req.BillingRuleID == nil &&
-				req.AllowedServices == nil && req.MaxSessions == nil {
-				writeErr(w, errBadRequest("user.empty_patch", "至少需要 enabled、password、L2TP PSK、备注、计费或服务权限字段"))
-				return
-			}
-			if req.Password != nil && !domain.ValidPassword(*req.Password) {
-				writeErr(w, errBadRequest("user.invalid_password", "密码需要 4-64 位，且不能包含空白或引号"))
-				return
-			}
-			if req.L2TPPSK != nil {
-				psk, err := normalizeL2TPPSK(*req.L2TPPSK)
-				if err != nil {
-					writeErr(w, err)
-					return
-				}
-				req.L2TPPSK = &psk
-			}
-			if req.Note != nil {
-				note, err := normalizeUserNote(*req.Note)
-				if err != nil {
-					writeErr(w, err)
-					return
-				}
-				req.Note = &note
-			}
-			user, err := a.updateUser(name, userUpdate{
-				Enabled: req.Enabled, Password: req.Password, L2TPPSK: req.L2TPPSK, Note: req.Note,
-				QuotaBytes: req.QuotaBytes, CycleMode: req.CycleMode, CycleDays: req.CycleDays, CycleAnchor: req.CycleAnchor,
-				UploadKbps: req.UploadKbps, DownloadKbps: req.DownloadKbps, PricePerGBCents: req.PricePerGBCents,
-				BillingRuleID: req.BillingRuleID, AllowedServices: req.AllowedServices, MaxSessions: req.MaxSessions,
-			})
+			user, err := a.updateUser(name, patch)
 			if err != nil {
 				writeErr(w, err)
 				return
@@ -163,10 +196,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && parts[1] == "recharge" {
-		var req struct {
-			AmountCents int64  `json:"amount_cents"`
-			Note        string `json:"note"`
-		}
+		var req rechargeRequest
 		if err := decodeJSONBody(w, r, &req); err != nil {
 			writeErr(w, err)
 			return
