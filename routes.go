@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -59,7 +60,7 @@ func (a *App) routes() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/", a.handleIndex)
-	return withAccessLog(a.withEntryGate(withSecurityHeaders(mux)))
+	return api.WithAccessLog(a.withEntryGate(api.WithSecurityHeaders(mux)))
 }
 
 func serve() {
@@ -136,7 +137,7 @@ func serve() {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	tlsCert, tlsKey, useTLS := panelTLSConfig()
+	tlsCert, tlsKey, useTLS := api.PanelTLSConfig()
 	if (strings.TrimSpace(os.Getenv("ROUTER_VPN_TLS_CERT")) == "") != (strings.TrimSpace(os.Getenv("ROUTER_VPN_TLS_KEY")) == "") {
 		log.Fatalf("ROUTER_VPN_TLS_CERT 与 ROUTER_VPN_TLS_KEY 需要同时设置")
 	}
@@ -172,26 +173,6 @@ func serve() {
 	}
 }
 
-// withSecurityHeaders adds defensive response headers shared by the panel
-// and API. API responses contain credentials and keys, so they are never
-// stored by browsers or intermediate caches.
-func withSecurityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-		if isHTTPSRequest(r) {
-			h.Set("Strict-Transport-Security", "max-age=31536000")
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			h.Set("Cache-Control", "no-store")
-		}
-		next.ServeHTTP(w, r)
-	})
-}
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	asset := loadStaticAssets()[r.URL.Path]
 	if asset == nil {

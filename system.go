@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"router-vpn/internal/api"
 )
 
 const (
@@ -252,14 +254,14 @@ func (s *SystemSampler) sample(now time.Time) {
 func (a *App) handleSystem(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	if a.system == nil {
-		writeAPIError(w, http.StatusServiceUnavailable, "system.unavailable", "系统统计尚未就绪")
+		api.WriteAPIError(w, http.StatusServiceUnavailable, "system.unavailable", "系统统计尚未就绪")
 		return
 	}
-	writeData(w, http.StatusOK, a.system.snapshot())
+	api.WriteData(w, http.StatusOK, a.system.snapshot())
 }
 
 func collectSystemInterfaces(now time.Time, sampler *SystemSampler, counters map[string]interfaceCounters) []SystemInterface {

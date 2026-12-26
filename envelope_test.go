@@ -135,9 +135,9 @@ func TestNonJSONResponsesStayUnwrapped(t *testing.T) {
 	}
 }
 
-// TestNoBareSuccessWriteJSON 守住「成功响应一律走 writeData」：handler 里不允许
-// 再出现 writeJSON(w, http.StatusOK, …)，也不允许绕过 writeData/writeErr 直接写
-// JSON。新增接口忘了包信封时，这里会先失败。
+// TestNoBareSuccessWriteJSON 守住「成功响应一律走 api.WriteData」：根包 handler
+// 里不允许直接调用 api.WriteJSON（成功）或绕过 api.WriteData / api.WriteErr
+// 自己拼信封。新增接口忘了包信封时，这里会先失败。
 func TestNoBareSuccessWriteJSON(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -152,11 +152,8 @@ func TestNoBareSuccessWriteJSON(t *testing.T) {
 		if err != nil {
 			t.Fatalf("读取 %s 失败：%v", name, err)
 		}
-		if strings.Contains(string(src), "writeJSON(w, http.StatusOK") {
-			t.Errorf("%s 仍然直接用 writeJSON 写成功响应，应改用 writeData", name)
-		}
-		if name != "apierr.go" && name != "util.go" && strings.Contains(string(src), "writeJSON(") {
-			t.Errorf("%s 直接调用了 writeJSON：成功走 writeData，错误走 writeErr / writeAPIError", name)
+		if strings.Contains(string(src), "api.WriteJSON(") {
+			t.Errorf("%s 直接调用了 api.WriteJSON：成功走 api.WriteData，错误走 api.WriteErr / api.WriteAPIError", name)
 		}
 	}
 }

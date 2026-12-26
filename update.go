@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/store"
 )
 
@@ -265,33 +266,33 @@ func fetchLatestRelease() (*githubRelease, error) {
 
 func (a *App) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	writeData(w, http.StatusOK, a.updateStatus())
+	api.WriteData(w, http.StatusOK, a.updateStatus())
 }
 
 func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
+		api.WriteMethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	writeData(w, http.StatusOK, a.checkForUpdates())
+	api.WriteData(w, http.StatusOK, a.checkForUpdates())
 }
 
 func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
+		api.WriteMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if os.Getenv("ROUTER_VPN_PREVIEW") == "1" || os.Geteuid() != 0 {
-		writeAPIError(w, http.StatusBadRequest, "update.env", "仅支持 root 运行的正式部署环境更新")
+		api.WriteAPIError(w, http.StatusBadRequest, "update.env", "仅支持 root 运行的正式部署环境更新")
 		return
 	}
 	a.updateMu.Lock()
 	if a.update.Applying {
 		a.updateMu.Unlock()
-		writeAPIError(w, http.StatusConflict, "update.in_progress", "更新正在进行中")
+		api.WriteAPIError(w, http.StatusConflict, "update.in_progress", "更新正在进行中")
 		return
 	}
 	st := a.update
@@ -305,11 +306,11 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		if msg == "" {
 			msg = "尚未检测到最新版本，请先检查更新"
 		}
-		writeAPIError(w, http.StatusBadRequest, "update.no_release", msg)
+		api.WriteAPIError(w, http.StatusBadRequest, "update.no_release", msg)
 		return
 	}
 	if !isNewerVersion(st.LatestVersion, version) {
-		writeData(w, http.StatusOK, map[string]interface{}{
+		api.WriteData(w, http.StatusOK, map[string]interface{}{
 			"ok": true, "restarting": false, "version": version,
 			"message": "当前已是最新版本",
 		})
@@ -318,21 +319,21 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 
 	rel, err := fetchLatestRelease()
 	if err != nil {
-		writeAPIError(w, http.StatusBadGateway, "update.check_failed", "获取最新 Release 失败："+err.Error())
+		api.WriteAPIError(w, http.StatusBadGateway, "update.check_failed", "获取最新 Release 失败："+err.Error())
 		return
 	}
 	if normalizeVersion(rel.TagName) != st.LatestVersion {
 		// A new release appeared between check and apply; refuse to install an
 		// unexpected version and ask the user to refresh the check result.
 		a.checkForUpdates()
-		writeAPIError(w, http.StatusConflict, "update.version_changed", "最新版本已变化，请刷新后重试")
+		api.WriteAPIError(w, http.StatusConflict, "update.version_changed", "最新版本已变化，请刷新后重试")
 		return
 	}
 
 	a.updateMu.Lock()
 	if a.update.Applying {
 		a.updateMu.Unlock()
-		writeAPIError(w, http.StatusConflict, "update.in_progress", "更新正在进行中")
+		api.WriteAPIError(w, http.StatusConflict, "update.in_progress", "更新正在进行中")
 		return
 	}
 	a.update.Applying = true
@@ -348,11 +349,11 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		a.update.Error = "更新失败：" + err.Error()
 		a.updateMu.Unlock()
 		a.appendEvent("error", "更新到 "+normalizeVersion(rel.TagName)+" 失败："+err.Error())
-		writeAPIError(w, http.StatusInternalServerError, "update.apply_failed", "更新失败："+err.Error())
+		api.WriteAPIError(w, http.StatusInternalServerError, "update.apply_failed", "更新失败："+err.Error())
 		return
 	}
 	a.appendEvent("info", fmt.Sprintf("已安装新版本 %s，正在重启面板", normalizeVersion(rel.TagName)))
-	writeData(w, http.StatusOK, map[string]interface{}{
+	api.WriteData(w, http.StatusOK, map[string]interface{}{
 		"ok": true, "restarting": true, "version": normalizeVersion(rel.TagName),
 	})
 	schedulePanelRestart()

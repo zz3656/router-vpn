@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/store"
 )
 
@@ -288,12 +289,12 @@ func (s *SystemSampler) historyResponse(rangeKey string) historyResponse {
 
 func (a *App) handleSystemHistory(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	if a.system == nil {
-		writeAPIError(w, http.StatusServiceUnavailable, "history.unavailable", "系统统计尚未就绪")
+		api.WriteAPIError(w, http.StatusServiceUnavailable, "history.unavailable", "系统统计尚未就绪")
 		return
 	}
-	writeData(w, http.StatusOK, a.system.historyResponse(r.URL.Query().Get("range")))
+	api.WriteData(w, http.StatusOK, a.system.historyResponse(r.URL.Query().Get("range")))
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -105,19 +106,19 @@ func TestWriteErrEnvelope(t *testing.T) {
 		code   string
 		msg    string
 	}{
-		{"400", errBadRequest("user.pool", "地址池格式错误"), http.StatusBadRequest, "user.pool", "地址池格式错误"},
-		{"404", errNotFound("user.not_found", "用户不存在"), http.StatusNotFound, "user.not_found", "用户不存在"},
-		{"409", errConflict("user.exists", "用户名已存在"), http.StatusConflict, "user.exists", "用户名已存在"},
-		{"403", errForbidden("user.service_disabled", "未开通"), http.StatusForbidden, "user.service_disabled", "未开通"},
-		{"500 保留原因文案", errInternal("user.save", errors.New("磁盘已满")), http.StatusInternalServerError, "user.save", "磁盘已满"},
+		{"400", api.BadRequest("user.pool", "地址池格式错误"), http.StatusBadRequest, "user.pool", "地址池格式错误"},
+		{"404", api.NotFound("user.not_found", "用户不存在"), http.StatusNotFound, "user.not_found", "用户不存在"},
+		{"409", api.Conflict("user.exists", "用户名已存在"), http.StatusConflict, "user.exists", "用户名已存在"},
+		{"403", api.Forbidden("user.service_disabled", "未开通"), http.StatusForbidden, "user.service_disabled", "未开通"},
+		{"500 保留原因文案", api.Internal("user.save", errors.New("磁盘已满")), http.StatusInternalServerError, "user.save", "磁盘已满"},
 		{"裸错误落到 500", errors.New("boom"), http.StatusInternalServerError, "internal", "boom"},
-		{"被包装的定型错误保持状态码", fmt.Errorf("保存失败：%w", errBadRequest("user.pool", "地址池格式错误")), http.StatusBadRequest, "user.pool", "地址池格式错误"},
-		{"缺 code 时按状态码推导", &apiError{Status: http.StatusTooManyRequests, Message: "太频繁"}, http.StatusTooManyRequests, "rate_limited", "太频繁"},
+		{"被包装的定型错误保持状态码", fmt.Errorf("保存失败：%w", api.BadRequest("user.pool", "地址池格式错误")), http.StatusBadRequest, "user.pool", "地址池格式错误"},
+		{"缺 code 时按状态码推导", &api.Error{Status: http.StatusTooManyRequests, Message: "太频繁"}, http.StatusTooManyRequests, "rate_limited", "太频繁"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			writeErr(rec, c.err)
+			api.WriteErr(rec, c.err)
 			if rec.Code != c.status {
 				t.Fatalf("status = %d，want %d", rec.Code, c.status)
 			}
@@ -138,40 +139,40 @@ func TestWriteErrEnvelope(t *testing.T) {
 // 消息是普通字符串：里面的百分号必须原样回到客户端，不能被当成格式串。
 func TestErrorMessageIsNotAFormatString(t *testing.T) {
 	rec := httptest.NewRecorder()
-	writeErr(rec, errBadRequest("settings.dns", "DNS 服务器格式不正确：100%"))
+	api.WriteErr(rec, api.BadRequest("settings.dns", "DNS 服务器格式不正确：100%"))
 	if msg, _ := decodeEnvelope(t, rec); msg != "DNS 服务器格式不正确：100%" {
 		t.Fatalf("error = %q，百分号被吃掉了", msg)
 	}
 
 	rec = httptest.NewRecorder()
-	writeJSONErr(rec, http.StatusBadRequest, "包含 %s 与 %d 的文案")
+	api.WriteJSONErr(rec, http.StatusBadRequest, "包含 %s 与 %d 的文案")
 	if msg, _ := decodeEnvelope(t, rec); msg != "包含 %s 与 %d 的文案" {
 		t.Fatalf("error = %q，被当成格式串解释了", msg)
 	}
 }
 
 func TestAsWrappers(t *testing.T) {
-	if err := asBadRequest("x", nil); err != nil {
-		t.Fatalf("asBadRequest(nil) = %v，want nil", err)
+	if err := api.AsBadRequest("x", nil); err != nil {
+		t.Fatalf("api.AsBadRequest(nil) = %v，want nil", err)
 	}
-	if err := asInternal("x", nil); err != nil {
-		t.Fatalf("asInternal(nil) = %v，want nil", err)
+	if err := api.AsInternal("x", nil); err != nil {
+		t.Fatalf("api.AsInternal(nil) = %v，want nil", err)
 	}
 
-	typed := errNotFound("user.not_found", "用户不存在")
-	if got := asBadRequest("user.pool", typed); got != error(typed) {
+	typed := api.NotFound("user.not_found", "用户不存在")
+	if got := api.AsBadRequest("user.pool", typed); got != error(typed) {
 		t.Fatalf("asBadRequest 覆盖了已有的定型错误：%v", got)
 	}
-	if got := asInternal("user.save", typed); got != error(typed) {
+	if got := api.AsInternal("user.save", typed); got != error(typed) {
 		t.Fatalf("asInternal 覆盖了已有的定型错误：%v", got)
 	}
 
 	plain := errors.New("地址池格式错误")
-	var ae *apiError
-	if err := asBadRequest("service.pool", plain); !errors.As(err, &ae) || ae.Status != http.StatusBadRequest || ae.Code != "service.pool" {
+	var ae *api.Error
+	if err := api.AsBadRequest("service.pool", plain); !errors.As(err, &ae) || ae.Status != http.StatusBadRequest || ae.Code != "service.pool" {
 		t.Fatalf("asBadRequest = %#v", err)
 	}
-	wrapped := asInternal("service.save", plain)
+	wrapped := api.AsInternal("service.save", plain)
 	if !errors.As(wrapped, &ae) || ae.Status != http.StatusInternalServerError || ae.Code != "service.save" {
 		t.Fatalf("asInternal = %#v", wrapped)
 	}
@@ -195,22 +196,22 @@ func TestDefaultCodeForStatus(t *testing.T) {
 		http.StatusTeapot:              "internal",
 	}
 	for status, want := range cases {
-		if got := defaultCodeForStatus(status); got != want {
-			t.Errorf("defaultCodeForStatus(%d) = %q，want %q", status, got, want)
+		if got := api.DefaultCodeForStatus(status); got != want {
+			t.Errorf("api.DefaultCodeForStatus(%d) = %q，want %q", status, got, want)
 		}
 	}
 }
 
 func TestWriteMethodNotAllowed(t *testing.T) {
 	rec := httptest.NewRecorder()
-	writeMethodNotAllowed(rec, http.MethodGet, http.MethodPost)
+	api.WriteMethodNotAllowed(rec, http.MethodGet, http.MethodPost)
 	assertErr(t, rec, http.StatusMethodNotAllowed, "method_not_allowed")
 	if got := rec.Header().Get("Allow"); got != "GET, POST" {
 		t.Fatalf("Allow = %q，want %q", got, "GET, POST")
 	}
 
 	rec = httptest.NewRecorder()
-	writeMethodNotAllowed(rec)
+	api.WriteMethodNotAllowed(rec)
 	assertErr(t, rec, http.StatusMethodNotAllowed, "method_not_allowed")
 	if got := rec.Header().Get("Allow"); got != "" {
 		t.Fatalf("Allow = %q，没给方法列表时不该设置", got)
@@ -223,8 +224,8 @@ func TestDecodeJSONBody(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	err := decodeJSONBody(rec, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":`)), &dst)
-	var ae *apiError
+	err := api.DecodeJSONBody(rec, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":`)), &dst)
+	var ae *api.Error
 	if !errors.As(err, &ae) || ae.Status != http.StatusBadRequest || ae.Code != "bad_json" {
 		t.Fatalf("坏 JSON 应得 400/bad_json，实际 %#v", err)
 	}
@@ -233,7 +234,7 @@ func TestDecodeJSONBody(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	if err := decodeJSONBody(rec, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"ok"}`)), &dst); err != nil {
+	if err := api.DecodeJSONBody(rec, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"ok"}`)), &dst); err != nil {
 		t.Fatalf("合法 JSON 不该报错：%v", err)
 	}
 	if dst.Name != "ok" {
@@ -243,7 +244,7 @@ func TestDecodeJSONBody(t *testing.T) {
 	// 超过 1 MiB 的请求体必须被拒绝，而不是读完再算。
 	big := `{"name":"` + strings.Repeat("x", (1<<20)+16) + `"}`
 	rec = httptest.NewRecorder()
-	if err := decodeJSONBody(rec, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(big)), &dst); !errors.As(err, &ae) || ae.Code != "bad_json" {
+	if err := api.DecodeJSONBody(rec, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(big)), &dst); !errors.As(err, &ae) || ae.Code != "bad_json" {
 		t.Fatalf("超大请求体应得 bad_json，实际 %#v", err)
 	}
 }

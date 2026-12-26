@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -100,7 +101,7 @@ func splitRemoteIPPort(raw string) (string, string) {
 
 func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	sessions := a.collectSessionsCached()
@@ -108,12 +109,12 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 		sessions = []VPNSession{}
 	}
 	a.enrichSessionUsage(sessions, time.Now())
-	writeData(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
+	api.WriteData(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
 }
 
 func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
+		api.WriteMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	var req struct {
@@ -124,7 +125,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 		Username    string `json:"username"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "session.bad_json", "请求格式错误")
+		api.WriteAPIError(w, http.StatusBadRequest, "session.bad_json", "请求格式错误")
 		return
 	}
 	protocol := strings.ToLower(strings.TrimSpace(req.Protocol))
@@ -139,29 +140,29 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 	case "l2tp":
 		iface := strings.TrimSpace(req.Interface)
 		if !pppInterfaceRE.MatchString(iface) {
-			writeAPIError(w, http.StatusBadRequest, "session.not_ppp", "只能关闭 ppp 接口的 L2TP 会话")
+			api.WriteAPIError(w, http.StatusBadRequest, "session.not_ppp", "只能关闭 ppp 接口的 L2TP 会话")
 			return
 		}
 		if !terminateL2TPSession(iface) {
-			writeAPIError(w, http.StatusConflict, "session.not_found", "无法断开会话：接口不存在或会话已结束")
+			api.WriteAPIError(w, http.StatusConflict, "session.not_found", "无法断开会话：接口不存在或会话已结束")
 			return
 		}
 		a.appendEvent("info", "手动断开 L2TP 会话："+iface)
 		a.invalidateSessionCache()
-		writeData(w, http.StatusOK, map[string]bool{"ok": true})
+		api.WriteData(w, http.StatusOK, map[string]bool{"ok": true})
 	case "openvpn":
 		clientID := strings.TrimSpace(req.ClientID)
 		username := strings.TrimSpace(req.Username)
 		if clientID == "" && username == "" {
-			writeAPIError(w, http.StatusBadRequest, "session.missing_id", "缺少 OpenVPN 会话标识")
+			api.WriteAPIError(w, http.StatusBadRequest, "session.missing_id", "缺少 OpenVPN 会话标识")
 			return
 		}
 		if clientID != "" && !openVPNClientIDRE.MatchString(clientID) {
-			writeAPIError(w, http.StatusBadRequest, "session.invalid_id", "OpenVPN 会话 ID 格式错误")
+			api.WriteAPIError(w, http.StatusBadRequest, "session.invalid_id", "OpenVPN 会话 ID 格式错误")
 			return
 		}
 		if err := terminateOpenVPNSession(clientID, username); err != nil {
-			writeAPIError(w, http.StatusConflict, "session.terminate_failed", "无法断开 OpenVPN 会话："+err.Error())
+			api.WriteAPIError(w, http.StatusConflict, "session.terminate_failed", "无法断开 OpenVPN 会话："+err.Error())
 			return
 		}
 		label := username
@@ -170,15 +171,15 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 		}
 		a.appendEvent("info", "手动断开 OpenVPN 会话："+label)
 		a.invalidateSessionCache()
-		writeData(w, http.StatusOK, map[string]bool{"ok": true})
+		api.WriteData(w, http.StatusOK, map[string]bool{"ok": true})
 	case "wireguard":
 		key := strings.TrimSpace(req.WGPublicKey)
 		if key == "" {
-			writeAPIError(w, http.StatusBadRequest, "session.missing_key", "缺少 WireGuard 公钥")
+			api.WriteAPIError(w, http.StatusBadRequest, "session.missing_key", "缺少 WireGuard 公钥")
 			return
 		}
 		if err := terminateWireGuardSession(key); err != nil {
-			writeAPIError(w, http.StatusConflict, "session.terminate_failed", "无法断开 WireGuard 会话："+err.Error())
+			api.WriteAPIError(w, http.StatusConflict, "session.terminate_failed", "无法断开 WireGuard 会话："+err.Error())
 			return
 		}
 		label := strings.TrimSpace(req.Username)
@@ -187,9 +188,9 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 		}
 		a.appendEvent("info", "手动断开 WireGuard 会话："+label+"（15 秒后自动恢复，客户端可重连）")
 		a.invalidateSessionCache()
-		writeData(w, http.StatusOK, map[string]bool{"ok": true})
+		api.WriteData(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
-		writeAPIError(w, http.StatusBadRequest, "session.unsupported_protocol", "不支持的会话协议")
+		api.WriteAPIError(w, http.StatusBadRequest, "session.unsupported_protocol", "不支持的会话协议")
 	}
 }
 

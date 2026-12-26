@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -27,15 +28,15 @@ type serviceView struct {
 
 func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeData(w, http.StatusOK, map[string]string{"version": version})
+	api.WriteData(w, http.StatusOK, map[string]string{"version": version})
 }
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	a.mu.Lock()
@@ -71,7 +72,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"entry_path":           entryPath,
 		"enabled_services":     enabledSvcs,
 	}
-	writeData(w, http.StatusOK, status)
+	api.WriteData(w, http.StatusOK, status)
 }
 func copyServiceViews(in map[string]serviceView) map[string]serviceView {
 	out := make(map[string]serviceView, len(in))
@@ -134,12 +135,12 @@ var caCertPath = filepath.Join(etcDir, "openvpn", "ca.crt")
 
 func (a *App) handleCA(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		api.WriteMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	data, err := os.ReadFile(caCertPath)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "ca.missing", "CA 证书文件不存在")
+		api.WriteAPIError(w, http.StatusInternalServerError, "ca.missing", "CA 证书文件不存在")
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")

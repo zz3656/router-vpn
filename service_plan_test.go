@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
@@ -337,7 +338,7 @@ func TestCommitServicePlanRollsBackWhenConfigWriteFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("写配置失败应返回错误")
 	}
-	var ae *apiError
+	var ae *api.Error
 	if !errors.As(err, &ae) || ae.Code != "service.config" {
 		t.Fatalf("错误应为 service.config，got %v", err)
 	}
@@ -376,18 +377,18 @@ func TestSettingsErrorMapsServiceCodes(t *testing.T) {
 		"service.restart":  "settings.restart",
 		"service.rollback": "settings.rollback",
 	} {
-		err := settingsError(&apiError{Status: http.StatusInternalServerError, Code: in, Message: "x"})
-		var ae *apiError
+		err := settingsError(&api.Error{Status: http.StatusInternalServerError, Code: in, Message: "x"})
+		var ae *api.Error
 		if !errors.As(err, &ae) || ae.Code != want {
 			t.Errorf("settingsError(%s) = %v, want %s", in, err, want)
 		}
 	}
-	var ae *apiError
-	if err := settingsError(&apiError{Status: http.StatusBadRequest, Code: "service.port", Message: "x"}); !errors.As(err, &ae) || ae.Code != "service.port" {
+	var ae *api.Error
+	if err := settingsError(&api.Error{Status: http.StatusBadRequest, Code: "service.port", Message: "x"}); !errors.As(err, &ae) || ae.Code != "service.port" {
 		t.Errorf("未映射的机器码应原样返回，got %v", err)
 	}
 	plain := errors.New("boom")
 	if got := settingsError(plain); got != plain {
-		t.Errorf("非 apiError 应原样返回，got %v", got)
+		t.Errorf("非 api.Error 应原样返回，got %v", got)
 	}
 }

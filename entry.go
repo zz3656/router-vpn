@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -77,7 +78,7 @@ func setupAllowedRequest(method, path string) bool {
 
 func (a *App) setEntryCookie(w http.ResponseWriter, r *http.Request, value string) {
 	if value == "" {
-		http.SetCookie(w, &http.Cookie{Name: entryCookieName, Value: "", Path: "/", HttpOnly: true, Secure: isHTTPSRequest(r), SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: entryCookieName, Value: "", Path: "/", HttpOnly: true, Secure: api.IsHTTPSRequest(r), SameSite: http.SameSiteLaxMode, MaxAge: -1})
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -85,7 +86,7 @@ func (a *App) setEntryCookie(w http.ResponseWriter, r *http.Request, value strin
 		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   isHTTPSRequest(r),
+		Secure:   api.IsHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   365 * 24 * 60 * 60,
 	})
@@ -110,7 +111,7 @@ func (a *App) withEntryGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ip := clientIP(r)
+		ip := api.ClientIP(r)
 		now := time.Now()
 		entryKey := loginKeyEntryPrefix + ip
 		limits := a.loginLimits()
@@ -153,20 +154,20 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			"panel_port": domain.PanelPortOf(a.State),
 		}
 		a.mu.Unlock()
-		writeData(w, http.StatusOK, resp)
+		api.WriteData(w, http.StatusOK, resp)
 	case http.MethodPut:
 		var req struct {
 			Enabled *bool  `json:"enabled"`
 			Path    string `json:"path"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "entry.bad_json", "请求格式错误")
+			api.WriteAPIError(w, http.StatusBadRequest, "entry.bad_json", "请求格式错误")
 			return
 		}
 		path := strings.ToLower(strings.TrimSpace(req.Path))
 		path = strings.Trim(path, "/")
 		if path != "" && !validEntryPath(path) {
-			writeAPIError(w, http.StatusBadRequest, "entry.invalid_path", "安全入口需为 6-32 位小写字母或数字，且不能是 api / assets / index.html / favicon.ico")
+			api.WriteAPIError(w, http.StatusBadRequest, "entry.invalid_path", "安全入口需为 6-32 位小写字母或数字，且不能是 api / assets / index.html / favicon.ico")
 			return
 		}
 		a.mu.Lock()
@@ -183,7 +184,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			gen, err := generateEntryPath()
 			if err != nil {
 				a.mu.Unlock()
-				writeAPIError(w, http.StatusInternalServerError, "entry.generate", "无法生成安全入口")
+				api.WriteAPIError(w, http.StatusInternalServerError, "entry.generate", "无法生成安全入口")
 				return
 			}
 			newPath = gen
@@ -194,7 +195,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			a.State.EntryEnabled, a.State.EntryPath = oldEnabled, oldPath
 			a.mu.Unlock()
-			writeAPIError(w, http.StatusInternalServerError, "entry.save", err.Error())
+			api.WriteAPIError(w, http.StatusInternalServerError, "entry.save", err.Error())
 			return
 		}
 		host, port := a.State.PublicHost, domain.PanelPortOf(a.State)
@@ -213,7 +214,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(changed) > 0 {
 			stateText := map[bool]string{true: "已开启", false: "已关闭"}[enabled]
-			a.appendEventC("info", "settings", "安全入口"+stateText, fmt.Sprintf("%s remote=%s", strings.Join(changed, " "), clientIP(r)))
+			a.appendEventC("info", "settings", "安全入口"+stateText, fmt.Sprintf("%s remote=%s", strings.Join(changed, " "), api.ClientIP(r)))
 		}
 		resp := map[string]interface{}{
 			"ok": true, "enabled": enabled, "path": newPath, "host": host, "panel_port": port,
@@ -222,8 +223,8 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 		if enabled && newPath != "" {
 			resp["url"] = fmt.Sprintf("http://%s:%d/%s", host, port, newPath)
 		}
-		writeData(w, http.StatusOK, resp)
+		api.WriteData(w, http.StatusOK, resp)
 	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
+		api.WriteMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/api"
 )
 
 func TestHandleCA(t *testing.T) {
@@ -31,7 +33,7 @@ func TestHandleCA(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("missing CA status = %d, want 500", rec.Code)
 	}
-	var payload errorPayload
+	var payload api.ErrorPayload
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode error payload: %v", err)
 	}

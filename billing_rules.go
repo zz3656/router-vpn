@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -48,20 +49,20 @@ func findBillingRule(rules []domain.BillingRule, id string) *domain.BillingRule 
 func (a *App) addBillingRule(in domain.BillingRuleInput) (domain.BillingRule, error) {
 	in, err := domain.ValidateBillingRule(in)
 	if err != nil {
-		return domain.BillingRule{}, asBadRequest("billing_rule.invalid", err)
+		return domain.BillingRule{}, api.AsBadRequest("billing_rule.invalid", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, r := range a.State.BillingRules {
 		if strings.EqualFold(r.Name, in.Name) {
-			return domain.BillingRule{}, errConflict("billing_rule.exists", "规则名称已存在")
+			return domain.BillingRule{}, api.Conflict("billing_rule.exists", "规则名称已存在")
 		}
 	}
 	id := ""
 	for i := 0; i < 5; i++ {
 		token, err := randomToken(6)
 		if err != nil {
-			return domain.BillingRule{}, asInternal("billing_rule.id", err)
+			return domain.BillingRule{}, api.AsInternal("billing_rule.id", err)
 		}
 		id = "r_" + token
 		if findBillingRule(a.State.BillingRules, id) == nil {
@@ -79,7 +80,7 @@ func (a *App) addBillingRule(in domain.BillingRuleInput) (domain.BillingRule, er
 	a.State.BillingRules = append(a.State.BillingRules, rule)
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return domain.BillingRule{}, asInternal("billing_rule.save", err)
+		return domain.BillingRule{}, api.AsInternal("billing_rule.save", err)
 	}
 	a.appendEventLocked("info", "创建计费规则："+rule.Name)
 	return rule, nil
@@ -88,7 +89,7 @@ func (a *App) addBillingRule(in domain.BillingRuleInput) (domain.BillingRule, er
 func (a *App) updateBillingRule(id string, in domain.BillingRuleInput) (domain.BillingRule, int, error) {
 	in, err := domain.ValidateBillingRule(in)
 	if err != nil {
-		return domain.BillingRule{}, 0, asBadRequest("billing_rule.invalid", err)
+		return domain.BillingRule{}, 0, api.AsBadRequest("billing_rule.invalid", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -100,11 +101,11 @@ func (a *App) updateBillingRule(id string, in domain.BillingRuleInput) (domain.B
 		}
 	}
 	if idx < 0 {
-		return domain.BillingRule{}, 0, errNotFound("billing_rule.not_found", "计费规则不存在")
+		return domain.BillingRule{}, 0, api.NotFound("billing_rule.not_found", "计费规则不存在")
 	}
 	for i, r := range a.State.BillingRules {
 		if i != idx && strings.EqualFold(r.Name, in.Name) {
-			return domain.BillingRule{}, 0, errConflict("billing_rule.exists", "规则名称已存在")
+			return domain.BillingRule{}, 0, api.Conflict("billing_rule.exists", "规则名称已存在")
 		}
 	}
 	snap := a.snapshotLocked()
@@ -128,7 +129,7 @@ func (a *App) updateBillingRule(id string, in domain.BillingRuleInput) (domain.B
 	}
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return domain.BillingRule{}, 0, asInternal("billing_rule.save", err)
+		return domain.BillingRule{}, 0, api.AsInternal("billing_rule.save", err)
 	}
 	msg := fmt.Sprintf("更新计费规则：%s", rule.Name)
 	if updated > 0 {
@@ -149,7 +150,7 @@ func (a *App) deleteBillingRule(id string) error {
 		}
 	}
 	if idx < 0 {
-		return errNotFound("billing_rule.not_found", "计费规则不存在")
+		return api.NotFound("billing_rule.not_found", "计费规则不存在")
 	}
 	used := 0
 	for _, u := range a.State.Users {
@@ -158,14 +159,14 @@ func (a *App) deleteBillingRule(id string) error {
 		}
 	}
 	if used > 0 {
-		return errConflict("billing_rule.in_use", fmt.Sprintf("仍有 %d 个用户使用该规则，请先改派或取消套用", used))
+		return api.Conflict("billing_rule.in_use", fmt.Sprintf("仍有 %d 个用户使用该规则，请先改派或取消套用", used))
 	}
 	name := a.State.BillingRules[idx].Name
 	snap := a.snapshotLocked()
 	a.State.BillingRules = append(a.State.BillingRules[:idx], a.State.BillingRules[idx+1:]...)
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return asInternal("billing_rule.save", err)
+		return api.AsInternal("billing_rule.save", err)
 	}
 	a.appendEventLocked("info", "删除计费规则："+name)
 	return nil
@@ -200,26 +201,26 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			for _, rule := range rules {
 				views = append(views, ruleView{BillingRule: rule, AssignedCount: counts[rule.ID]})
 			}
-			writeData(w, http.StatusOK, map[string]interface{}{"rules": views})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"rules": views})
 		case http.MethodPost:
 			var in domain.BillingRuleInput
-			if err := decodeJSONBody(w, r, &in); err != nil {
-				writeErr(w, err)
+			if err := api.DecodeJSONBody(w, r, &in); err != nil {
+				api.WriteErr(w, err)
 				return
 			}
 			rule, err := a.addBillingRule(in)
 			if err != nil {
-				writeErr(w, err)
+				api.WriteErr(w, err)
 				return
 			}
-			writeData(w, http.StatusOK, map[string]interface{}{"rule": rule})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"rule": rule})
 		default:
-			writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
+			api.WriteMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 		}
 		return
 	}
 	if strings.Contains(sub, "/") {
-		writeNotFound(w, "未知的计费规则子路径")
+		api.WriteNotFound(w, "未知的计费规则子路径")
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -227,7 +228,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 		rule := findBillingRule(a.State.BillingRules, sub)
 		if rule == nil {
 			a.mu.Unlock()
-			writeAPIError(w, http.StatusNotFound, "billing_rule.not_found", "计费规则不存在")
+			api.WriteAPIError(w, http.StatusNotFound, "billing_rule.not_found", "计费规则不存在")
 			return
 		}
 		copied := *rule
@@ -238,34 +239,34 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.mu.Unlock()
-		writeData(w, http.StatusOK, map[string]interface{}{"rule": copied, "assigned_count": count})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"rule": copied, "assigned_count": count})
 		return
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPatch {
 		var in domain.BillingRuleInput
-		if err := decodeJSONBody(w, r, &in); err != nil {
-			writeErr(w, err)
+		if err := api.DecodeJSONBody(w, r, &in); err != nil {
+			api.WriteErr(w, err)
 			return
 		}
 		rule, updated, err := a.updateBillingRule(sub, in)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		// Apply quota/balance changes to affected users immediately instead
 		// of waiting for the next 2-second session watcher tick.
 		a.enforceBilling(time.Now())
-		writeData(w, http.StatusOK, map[string]interface{}{"rule": rule, "updated_users": updated})
+		api.WriteData(w, http.StatusOK, map[string]interface{}{"rule": rule, "updated_users": updated})
 		return
 	}
 	if r.Method == http.MethodDelete {
 		err := a.deleteBillingRule(sub)
 		if err != nil {
-			writeErr(w, err)
+			api.WriteErr(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeMethodNotAllowed(w, http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete)
+	api.WriteMethodNotAllowed(w, http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete)
 }

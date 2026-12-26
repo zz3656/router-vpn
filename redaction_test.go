@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -163,7 +164,7 @@ func TestCredentialsEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	var got userCredentials
+	var got api.UserCredentials
 	decodeData(t, rec, &got)
 	if got.Username != "full" || got.Password != "secretpw1" || got.L2TPPSK != "personalpsk1" || got.L2TPPSKSource != "user" {
 		t.Fatalf("个人 PSK 账号凭据不对：%+v", got)
@@ -174,7 +175,7 @@ func TestCredentialsEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	got = userCredentials{}
+	got = api.UserCredentials{}
 	decodeData(t, rec, &got)
 	if got.Password != "secretpw2" || got.L2TPPSK != "globalpsk123" || got.L2TPPSKSource != "global" {
 		t.Fatalf("老账号凭据不对：%+v", got)
@@ -190,7 +191,7 @@ func TestCredentialsEndpoint(t *testing.T) {
 	// 全局 PSK 也没有时，来源是 none。
 	a.State.L2TPPSK = ""
 	rec = call(t, a.handleUserSub, http.MethodGet, "/api/users/legacy/credentials", "")
-	got = userCredentials{}
+	got = api.UserCredentials{}
 	decodeData(t, rec, &got)
 	if got.L2TPPSK != "" || got.L2TPPSKSource != "none" {
 		t.Fatalf("无 PSK 时来源应为 none：%+v", got)

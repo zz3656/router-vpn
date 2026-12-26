@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 )
 
@@ -73,9 +74,9 @@ func TestSubscriptionServeConfigsByToken(t *testing.T) {
 	a := newSubTestApp(t)
 	token := rotateSubToken(t, a, "alice")
 
-	dto, _ := json.Marshal(toUserDTO(a.State.Users[0]))
+	dto, _ := json.Marshal(api.ToUserDTO(a.State.Users[0]))
 	if strings.Contains(string(dto), token) {
-		t.Fatal("userDTO must not leak the subscription token")
+		t.Fatal("api.UserDTO must not leak the subscription token")
 	}
 	if !strings.Contains(string(dto), `"has_subscription":true`) {
 		t.Fatalf("DTO should flag has_subscription: %s", dto)
