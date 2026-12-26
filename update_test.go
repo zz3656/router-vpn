@@ -160,3 +160,66 @@ func TestUpdateApplyRejectsPreview(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestUpdateRequiresDigestAndHTTPS：自更新必须校验摘要，且拒绝明文 http 下载；
+// 缺失/未知算法/格式错误/非 https 都要在替换二进制之前失败（Phase 4a）。
+func TestUpdateRequiresDigestAndHTTPS(t *testing.T) {
+	payload := []byte("\x7fELFfake-binary-content")
+	sum := sha256.Sum256(payload)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	assetURL := srv.URL + "/download"
+
+	mk := func(url, digest string) *githubRelease {
+		rel := &githubRelease{TagName: "v2.0.0"}
+		rel.Assets = append(rel.Assets, struct {
+			Name               string `json:"name"`
+			URL                string `json:"url"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Digest             string `json:"digest"`
+			Size               int64  `json:"size"`
+		}{Name: updateAssetName, BrowserDownloadURL: url, Digest: digest})
+		return rel
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "router-vpn")
+	reset := func() {
+		if err := os.WriteFile(bin, []byte("current"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	untouched := func(name string) {
+		t.Helper()
+		got, _ := os.ReadFile(bin)
+		if string(got) != "current" {
+			t.Fatalf("%s：二进制被改写了：%q", name, got)
+		}
+	}
+	good := "sha256:" + hex.EncodeToString(sum[:])
+
+	for _, tc := range []struct {
+		name, url, digest string
+	}{
+		{"缺失摘要", assetURL, ""},
+		{"未知算法", assetURL, "md5:" + hex.EncodeToString(sum[:])},
+		{"摘要格式不对", assetURL, "sha256:xyz"},
+		{"明文 http 下载", "http://example.com/router-vpn", good},
+	} {
+		reset()
+		if err := downloadAndInstallRelease(mk(tc.url, tc.digest), bin); err == nil {
+			t.Errorf("%s：应当拒绝安装", tc.name)
+		}
+		untouched(tc.name)
+	}
+
+	reset()
+	if err := downloadAndInstallRelease(mk(assetURL, good), bin); err != nil {
+		t.Fatalf("回环 http + 正确摘要应当可以安装：%v", err)
+	}
+	got, _ := os.ReadFile(bin)
+	if string(got) != string(payload) {
+		t.Fatal("合法更新没有写入二进制")
+	}
+}

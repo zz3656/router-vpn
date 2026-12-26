@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -376,12 +378,53 @@ func releaseAsset(rel *githubRelease, name string) (url, digest string, ok bool)
 	return "", "", false
 }
 
+// parseUpdateDigest 解析 GitHub Release 资产的 digest 字段（形如
+// "sha256:<64 位十六进制>"）。缺失、算法未知或格式不对一律拒绝：自更新必须校验
+// 摘要，不能因为上游没提供就跳过校验（Phase 4a）。
+func parseUpdateDigest(digest string) ([]byte, error) {
+	algo, hexPart, ok := strings.Cut(strings.TrimSpace(digest), ":")
+	if !ok || !strings.EqualFold(algo, "sha256") {
+		return nil, fmt.Errorf("Release 未提供可用的 sha256 摘要，拒绝安装更新包")
+	}
+	want, err := hex.DecodeString(strings.ToLower(strings.TrimSpace(hexPart)))
+	if err != nil || len(want) != sha256.Size {
+		return nil, fmt.Errorf("Release 提供的 sha256 摘要格式不正确，拒绝安装更新包")
+	}
+	return want, nil
+}
+
+// updateURLAllowed 拒绝从明文 http 下载更新包（防止 TLS 降级/中间人替换）。
+// 回环地址例外：单测和本机镜像都跑在 127.0.0.1，不涉及网络攻击面。
+func updateURLAllowed(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("更新包下载地址无效")
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		switch u.Hostname() {
+		case "127.0.0.1", "::1", "localhost":
+			return nil
+		}
+	}
+	return fmt.Errorf("更新包下载地址必须使用 https（当前：%s）", u.Scheme)
+}
+
 func downloadAndInstallRelease(rel *githubRelease, binaryPath string) error {
-	url, digest, ok := releaseAsset(rel, updateAssetName)
+	assetURL, digest, ok := releaseAsset(rel, updateAssetName)
 	if !ok {
 		return fmt.Errorf("Release %s 中找不到资产 %s", rel.TagName, updateAssetName)
 	}
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err := updateURLAllowed(assetURL); err != nil {
+		return err
+	}
+	wantDigest, err := parseUpdateDigest(digest)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodGet, assetURL, nil)
 	if err != nil {
 		return err
 	}
@@ -430,12 +473,8 @@ func downloadAndInstallRelease(rel *githubRelease, binaryPath string) error {
 	if err := validateUpdateBinary(data); err != nil {
 		return err
 	}
-	if strings.HasPrefix(digest, "sha256:") {
-		want := strings.ToLower(strings.TrimPrefix(digest, "sha256:"))
-		got := hex.EncodeToString(h.Sum(nil))
-		if got != want {
-			return fmt.Errorf("更新包校验失败（sha256 不匹配）")
-		}
+	if subtle.ConstantTimeCompare(h.Sum(nil), wantDigest) != 1 {
+		return fmt.Errorf("更新包校验失败（sha256 不匹配）")
 	}
 	return replaceBinary(tmp, binaryPath)
 }
