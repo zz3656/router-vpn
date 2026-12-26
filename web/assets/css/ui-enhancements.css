@@ -185,18 +185,31 @@
 /* 内容区：更宽的呼吸 */
 .content { max-width: 1220px; padding: 26px 40px 88px; }
 
-/* 概览首卡：健康状态条做成真正的卡片；刷新控制放这里（Phase 6d/6e） */
+/* 概览首卡：健康状态条做成真正的卡片；刷新控制放这里（Phase 6d/6e）
+   整条压成一行：胶囊/计数/按钮/刷新控件统一缩到 26–28px 高、12px 字号 */
 .health-rail {
   align-items: center;
-  padding: 16px 20px;
+  padding: 10px 16px;
   margin-bottom: var(--section-gap);
+  gap: 8px 14px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-panel);
 }
-.health-meta { gap: 8px 16px; }
-.health-refresh { margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--line); }
+.health-main { gap: 8px 10px; }
+.health-pills { gap: 6px; }
+.protocol-pill { min-height: 26px; padding: 0 8px; gap: 5px; font-size: 12px; }
+.health-meta { gap: 4px 10px; font-size: 12px; }
+#open-history-btn { min-height: 28px; padding: 0 8px; font-size: 12px; }
+.health-refresh { margin-left: 2px; padding-left: 10px; gap: 0; }
+.health-refresh .refresh-switch { min-height: 28px; padding: 0 2px; gap: 5px; font-size: 12px; }
+.health-refresh .refresh-switch .switch-track { width: 30px; height: 16px; flex-basis: 30px; }
+.health-refresh .refresh-switch .switch-track::after { width: 12px; height: 12px; top: 2px; left: 2px; }
+.health-refresh .refresh-switch input:checked + .switch-track::after { transform: translateX(14px); }
+.health-refresh select { min-height: 28px; min-width: 46px; padding-left: 6px; padding-right: 20px; font-size: 12px; background-size: 10px 10px; background-position: right 6px center; }
+.health-refresh #refresh-btn { min-height: 28px; padding: 0 8px; gap: 4px; font-size: 12px; }
+.health-refresh #refresh-btn svg { width: 14px; height: 14px; }
 
 /* 卡片与面板：统一大圆角 + 柔和阴影（体量而不是边框分层） */
 .panel, .event-list-panel, .guide-item, .section-fold, .drawer-user-summary { border-radius: var(--radius-md); }
