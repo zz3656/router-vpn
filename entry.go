@@ -104,8 +104,9 @@ func (a *App) withEntryGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/s/") {
-			// 订阅链接（Phase 5a）自带私密令牌，不依赖安全入口 cookie。
+		if strings.HasPrefix(r.URL.Path, "/s/") || r.URL.Path == "/metrics" {
+			// 订阅链接（Phase 5a）与指标端点（Phase 5b）各自带令牌鉴权，不依赖
+			// 安全入口 cookie。
 			next.ServeHTTP(w, r)
 			return
 		}

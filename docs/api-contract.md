@@ -130,6 +130,7 @@
 | GET / PUT | `/api/security/entry` | 入口门禁 | |
 | GET | `/api/ca` | `application/x-pem-file` | 不走信封 |
 | GET | `/s/{token}` | 订阅内容 JSON（`username, generated_at, openvpn, wireguard, l2tp, errors`） | **公开端点**：不走会话/CSRF 信封、不受安全入口门禁限制；令牌无效/被吊销/用户停用一律 404，无效令牌按 IP 限速 |
+| GET | `/metrics` | Prometheus 文本（v0.0.4） | **公开端点**：需 `Authorization: Bearer <ROUTER_VPN_METRICS_TOKEN>`；未配置令牌时 404、令牌错误 401，不走信封也不受安全入口门禁限制 |
 
 ## 前端约定
 
