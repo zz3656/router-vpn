@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os/exec"
 	"strings"
 )
 
@@ -69,14 +68,15 @@ func systemdUnitStates(units []string) map[string]unitState {
 		return map[string]unitState{}
 	}
 	args := append([]string{"show", "--property=Id,ActiveState,UnitFileState,LoadState"}, units...)
-	data, _ := exec.Command("systemctl", args...).Output()
+	data, _ := outputTimeout(cmdTimeoutProbe, "systemctl", args...)
 	return parseSystemdShow(string(data))
 }
 
-func serviceHealth(units ...string) (active, enabled, failed bool) {
+// serviceHealthFrom derives active/enabled/failed for a unit group from a
+// pre-fetched state map (see systemdUnitStates).
+func serviceHealthFrom(states map[string]unitState, units ...string) (active, enabled, failed bool) {
 	active = true
 	enabled = true
-	states := systemdUnitStates(units)
 	for _, unit := range units {
 		st := states[unit]
 		if !st.active {
@@ -90,6 +90,10 @@ func serviceHealth(units ...string) (active, enabled, failed bool) {
 		}
 	}
 	return
+}
+
+func serviceHealth(units ...string) (active, enabled, failed bool) {
+	return serviceHealthFrom(systemdUnitStates(units), units...)
 }
 
 func serviceState(active, failed bool) string {
@@ -113,12 +117,4 @@ func serviceLabel(name string) string {
 	default:
 		return name
 	}
-}
-
-func isEnabled(unit string) bool {
-	return exec.Command("systemctl", "is-enabled", "--quiet", unit).Run() == nil
-}
-
-func isFailed(unit string) bool {
-	return exec.Command("systemctl", "is-failed", "--quiet", unit).Run() == nil
 }

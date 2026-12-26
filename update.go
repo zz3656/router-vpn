@@ -144,12 +144,6 @@ func (a *App) updateStatus() UpdateStatus {
 	return st
 }
 
-func (a *App) setUpdateStatus(st UpdateStatus) {
-	a.updateMu.Lock()
-	a.update = st
-	a.updateMu.Unlock()
-}
-
 func (a *App) startUpdateScheduler() {
 	a.updateMu.Lock()
 	st := a.update

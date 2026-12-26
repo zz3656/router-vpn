@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -339,5 +341,61 @@ func TestSessionOnlineSeconds(t *testing.T) {
 	s.Since = now.Add(30 * time.Second).Format(time.RFC3339)
 	if got := sessionOnlineSeconds(s, now); got != 0 {
 		t.Fatalf("future since should clamp to 0, got %d", got)
+	}
+}
+
+func TestCollectSessionsCached(t *testing.T) {
+	old := openVPNStatusPath
+	openVPNStatusPath = filepath.Join(t.TempDir(), "openvpn-status.txt")
+	t.Cleanup(func() { openVPNStatusPath = old })
+	write := func(user string) {
+		t.Helper()
+		status := "OpenVPN CLIENT LIST\n" +
+			"Updated,Sun Dec 20 15:00:00 2026\n" +
+			"Common Name,Real Address,Bytes Received,Bytes Sent,Connected Since\n" +
+			user + ",203.0.113.10:51622,1,2,Sun Dec 20 14:40:00 2026\n" +
+			"ROUTING TABLE\n" +
+			"Virtual Address,Common Name,Real Address,Last Ref\n" +
+			"10.8.0.2," + user + ",203.0.113.10:51622,Sun Dec 20 15:00:00 2026\n" +
+			"GLOBAL STATS\n" +
+			"Max bcast/mcast queue length,0\nEND\n"
+		if err := os.WriteFile(openVPNStatusPath, []byte(status), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := func(sessions []VPNSession) string {
+		if len(sessions) != 1 {
+			t.Fatalf("sessions = %+v, want exactly 1", sessions)
+		}
+		return sessions[0].Username
+	}
+	write("alice")
+	a := &App{}
+	if got := name(a.collectSessionsCached()); got != "alice" {
+		t.Fatalf("first collect = %q", got)
+	}
+	// TTL 内换源文件仍命中缓存。
+	write("bob")
+	if got := name(a.collectSessionsCached()); got != "alice" {
+		t.Fatalf("within TTL cache should keep alice, got %q", got)
+	}
+	// 调用方修改自己的副本不影响缓存。
+	first := a.collectSessionsCached()
+	first[0].Username = "mutated"
+	if got := name(a.collectSessionsCached()); got != "alice" {
+		t.Fatalf("cached snapshot was mutated, got %q", got)
+	}
+	// 失效后立即重采。
+	a.invalidateSessionCache()
+	if got := name(a.collectSessionsCached()); got != "bob" {
+		t.Fatalf("after invalidate = %q, want bob", got)
+	}
+	// TTL 过期后重采。
+	write("carol")
+	a.sessionCacheMu.Lock()
+	a.sessionCacheAt = time.Now().Add(-2 * sessionsCacheTTL)
+	a.sessionCacheMu.Unlock()
+	if got := name(a.collectSessionsCached()); got != "carol" {
+		t.Fatalf("after TTL = %q, want carol", got)
 	}
 }

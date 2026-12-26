@@ -85,6 +85,13 @@ type App struct {
 	problemsCacheGen  uint64
 	problemsCacheSeen uint64
 	problemsCache     []Problem
+
+	// collectSessions 的短命快照（1s）：同一轮询 tick 内 /api/sessions、
+	// /api/problems、/metrics 共用一次采集（wg show / ip / journalctl 不再重复起
+	// 子进程）。断开/重启类动作调 invalidateSessionCache 立即失效。
+	sessionCacheMu sync.Mutex
+	sessionCache   []VPNSession
+	sessionCacheAt time.Time
 }
 
 // invalidateCaches bumps the cache generations so the next read recomputes
@@ -92,6 +99,13 @@ type App struct {
 func (a *App) invalidateCaches() {
 	atomic.AddUint64(&a.serviceCacheGen, 1)
 	atomic.AddUint64(&a.problemsCacheGen, 1)
+	a.invalidateSessionCache()
+}
+
+func (a *App) invalidateSessionCache() {
+	a.sessionCacheMu.Lock()
+	a.sessionCache = nil
+	a.sessionCacheMu.Unlock()
 }
 func loadApp() (*App, error) {
 	raw, err := os.ReadFile(statePath)

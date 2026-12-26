@@ -320,3 +320,5 @@ a.summary-item:hover .label, a.summary-item:focus-visible .label { color: var(--
 .link-btn:hover { text-decoration: underline; }
 .link-btn.danger { color: var(--red); }
 .link-btn:disabled { opacity: .5; cursor: default; }
+
+.noscript-note { margin: 24px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: 14px; }

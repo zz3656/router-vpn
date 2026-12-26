@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,7 +59,9 @@ func secureBackupBytes(raw []byte) []byte {
 
 // writeStateFile writes data atomically (tmp + fsync + rename) with 0600.
 func writeStateFile(path string, data []byte) {
-	_ = store.WriteFileAtomic(path, data, store.FilePerm)
+	if err := store.WriteFileAtomic(path, data, store.FilePerm); err != nil {
+		log.Printf("write state file %s warning: %v", path, err)
+	}
 }
 
 // rotateStateSnapshots keeps one copy of state.json per day under

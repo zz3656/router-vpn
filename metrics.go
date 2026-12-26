@@ -74,7 +74,7 @@ func (a *App) metricsText() string {
 		fmt.Sprintf("routervpn_users{state=%q} %d", "disabled", disabled))
 
 	counts := map[string]int{"openvpn": 0, "l2tp": 0, "wireguard": 0}
-	for _, s := range a.collectSessions() {
+	for _, s := range a.collectSessionsCached() {
 		counts[s.Protocol]++
 	}
 	family("routervpn_sessions", "gauge", "Active VPN sessions by protocol.",

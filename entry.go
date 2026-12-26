@@ -140,12 +140,6 @@ func (a *App) withEntryGate(next http.Handler) http.Handler {
 	})
 }
 
-func (a *App) entrySnapshot() (enabled bool, entry string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.State.EntryEnabled, a.State.EntryPath
-}
-
 // handleSecurityEntry is GET/PUT /api/security/entry used by both the setup
 // wizard (step 1) and the settings page.
 func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {

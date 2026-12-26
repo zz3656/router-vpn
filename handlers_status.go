@@ -112,9 +112,16 @@ func (a *App) computeServiceViews() map[string]serviceView {
 	wgPoolStart, wgPoolEnd := domain.PoolForService(a.State, "wireguard")
 	en := effectiveEnabledServices(a.State.EnabledServices)
 	a.mu.Unlock()
-	openActive, openEnabled, openFailed := serviceHealth("router-vpn-openvpn.service")
-	l2tpActive, l2tpEnabled, l2tpFailed := serviceHealth("strongswan-starter.service", "xl2tpd.service")
-	wgActive, wgEnabled, wgFailed := serviceHealth("wg-quick@wg0.service")
+	// 四个 unit 一次 systemctl show 取齐，再按协议分组推导（原先是三次调用）。
+	states := systemdUnitStates([]string{
+		"router-vpn-openvpn.service",
+		"strongswan-starter.service",
+		"xl2tpd.service",
+		"wg-quick@wg0.service",
+	})
+	openActive, openEnabled, openFailed := serviceHealthFrom(states, "router-vpn-openvpn.service")
+	l2tpActive, l2tpEnabled, l2tpFailed := serviceHealthFrom(states, "strongswan-starter.service", "xl2tpd.service")
+	wgActive, wgEnabled, wgFailed := serviceHealthFrom(states, "wg-quick@wg0.service")
 	return map[string]serviceView{
 		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: serviceState(openActive, openFailed), Port: ovpnPort, Protocol: ovpnProto, Unit: "router-vpn-openvpn.service", PoolStart: ovpnPoolStart, PoolEnd: ovpnPoolEnd, UserEnabled: en["openvpn"]},
 		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: serviceState(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service", PoolStart: l2tpPoolStart, PoolEnd: l2tpPoolEnd, UserEnabled: en["l2tp"]},

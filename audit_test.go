@@ -53,6 +53,24 @@ UnitFileState=generated
 	}
 }
 
+func TestServiceHealthFrom(t *testing.T) {
+	states := map[string]unitState{
+		"a.service": {active: true, enabled: true},
+		"b.service": {active: true, enabled: true},
+		"c.service": {active: false, enabled: true, failed: true},
+	}
+	if active, enabled, failed := serviceHealthFrom(states, "a.service", "b.service"); !active || !enabled || failed {
+		t.Errorf("healthy group = active:%v enabled:%v failed:%v", active, enabled, failed)
+	}
+	if active, enabled, failed := serviceHealthFrom(states, "a.service", "c.service"); active || !enabled || !failed {
+		t.Errorf("one-down group = active:%v enabled:%v failed:%v", active, enabled, failed)
+	}
+	// 缺失的 unit 视为未 active/未 enabled（与旧 serviceHealth 的零值语义一致）。
+	if active, enabled, _ := serviceHealthFrom(states, "missing.service"); active || enabled {
+		t.Errorf("missing unit should not be active/enabled: active:%v enabled:%v", active, enabled)
+	}
+}
+
 func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
 	old := statePath
 	dir := t.TempDir()

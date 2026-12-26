@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -23,15 +22,15 @@ func writeWireGuardConfig(st domain.State) error {
 }
 
 func syncWireGuard() error {
-	if err := exec.Command("wg", "show", "wg0").Run(); err != nil {
+	if err := runTimeout(cmdTimeoutProbe, "wg", "show", "wg0"); err != nil {
 		return nil
 	}
-	strip := exec.Command("wg-quick", "strip", "wg0")
-	data, err := strip.Output()
+	data, err := outputTimeout(cmdTimeoutProbe, "wg-quick", "strip", "wg0")
 	if err != nil {
 		return fmt.Errorf("wg-quick strip wg0: %v", err)
 	}
-	cmd := exec.Command("wg", "syncconf", "wg0", "/dev/stdin")
+	cmd, cancel := commandTimeout(cmdTimeoutAction, "wg", "syncconf", "wg0", "/dev/stdin")
+	defer cancel()
 	cmd.Stdin = bytes.NewReader(data)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("wg syncconf wg0: %v: %s", err, strings.TrimSpace(string(out)))
@@ -44,7 +43,7 @@ func terminateWireGuardSession(publicKey string) error {
 	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 32 {
 		return fmt.Errorf("WireGuard 公钥格式错误")
 	}
-	out, err := exec.Command("wg", "show", "wg0", "dump").Output()
+	out, err := outputTimeout(cmdTimeoutProbe, "wg", "show", "wg0", "dump")
 	if err != nil {
 		return fmt.Errorf("无法读取 WireGuard 状态：%v", err)
 	}
@@ -60,7 +59,7 @@ func terminateWireGuardSession(publicKey string) error {
 	if !found {
 		return fmt.Errorf("会话不存在或已断开")
 	}
-	if o, err := exec.Command("wg", "set", "wg0", "peer", key, "remove").CombinedOutput(); err != nil {
+	if o, err := combinedOutputTimeout(cmdTimeoutAction, "wg", "set", "wg0", "peer", key, "remove"); err != nil {
 		return fmt.Errorf("wg set remove: %v: %s", err, strings.TrimSpace(string(o)))
 	}
 	scheduleWireGuardKickRestore(key)
@@ -125,7 +124,8 @@ func wgGenKey() (string, error) {
 }
 
 func wgPubKey(privateKey string) (string, error) {
-	cmd := exec.Command("wg", "pubkey")
+	cmd, cancel := commandTimeout(cmdTimeoutProbe, "wg", "pubkey")
+	defer cancel()
 	cmd.Stdin = strings.NewReader(privateKey + "\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

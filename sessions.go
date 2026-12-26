@@ -2,13 +2,11 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -105,7 +103,7 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	sessions := a.collectSessions()
+	sessions := a.collectSessionsCached()
 	if sessions == nil {
 		sessions = []VPNSession{}
 	}
@@ -149,6 +147,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.appendEvent("info", "手动断开 L2TP 会话："+iface)
+		a.invalidateSessionCache()
 		writeData(w, http.StatusOK, map[string]bool{"ok": true})
 	case "openvpn":
 		clientID := strings.TrimSpace(req.ClientID)
@@ -170,6 +169,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 			label = "client " + clientID
 		}
 		a.appendEvent("info", "手动断开 OpenVPN 会话："+label)
+		a.invalidateSessionCache()
 		writeData(w, http.StatusOK, map[string]bool{"ok": true})
 	case "wireguard":
 		key := strings.TrimSpace(req.WGPublicKey)
@@ -186,6 +186,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 			label = key
 		}
 		a.appendEvent("info", "手动断开 WireGuard 会话："+label+"（15 秒后自动恢复，客户端可重连）")
+		a.invalidateSessionCache()
 		writeData(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeAPIError(w, http.StatusBadRequest, "session.unsupported_protocol", "不支持的会话协议")
@@ -212,6 +213,27 @@ func (a *App) collectSessions() []VPNSession {
 	now2 := time.Now()
 	a.applySessionRates(sessions, now2)
 	applySessionProbes(sessions, now2)
+	return sessions
+}
+
+const sessionsCacheTTL = time.Second
+
+// collectSessionsCached 让同一时间窗内的只读轮询共享一次 collectSessions 的结果。
+// 调用方拿到的是独立副本，可随意附加每请求的数据（例如 enrichSessionUsage）。
+// 会话监视线程用 collectSessions() 保持每次新鲜，不走这里。
+func (a *App) collectSessionsCached() []VPNSession {
+	a.sessionCacheMu.Lock()
+	if a.sessionCache != nil && time.Since(a.sessionCacheAt) < sessionsCacheTTL {
+		out := append([]VPNSession(nil), a.sessionCache...)
+		a.sessionCacheMu.Unlock()
+		return out
+	}
+	a.sessionCacheMu.Unlock()
+	sessions := a.collectSessions()
+	a.sessionCacheMu.Lock()
+	a.sessionCache = append([]VPNSession(nil), sessions...)
+	a.sessionCacheAt = time.Now()
+	a.sessionCacheMu.Unlock()
 	return sessions
 }
 
@@ -487,7 +509,7 @@ func wireGuardSessionsPrune(seen map[string]bool) {
 }
 
 func wireGuardSessions(users []domain.User) []VPNSession {
-	out, err := exec.Command("wg", "show", "wg0", "dump").Output()
+	out, err := outputTimeout(cmdTimeoutProbe, "wg", "show", "wg0", "dump")
 	if err != nil {
 		return nil
 	}
@@ -550,7 +572,7 @@ var (
 )
 
 func l2tpSessions(users []domain.User) []VPNSession {
-	out, err := exec.Command("ip", "-4", "-o", "addr", "show").Output()
+	out, err := outputTimeout(cmdTimeoutProbe, "ip", "-4", "-o", "addr", "show")
 	if err != nil {
 		return nil
 	}
@@ -661,9 +683,9 @@ func l2tpUsersByInterface() map[string]string {
 // source is readable, the session is still reported without a remote address.
 func l2tpRemoteEndpoints() map[string]string {
 	result := make(map[string]string)
-	sessionOut, err := exec.Command("ip", "l2tp", "show", "session").Output()
+	sessionOut, err := outputTimeout(cmdTimeoutProbe, "ip", "l2tp", "show", "session")
 	if err == nil && len(sessionOut) > 0 {
-		tunnelOut, tunnelErr := exec.Command("ip", "l2tp", "show", "tunnel").Output()
+		tunnelOut, tunnelErr := outputTimeout(cmdTimeoutProbe, "ip", "l2tp", "show", "tunnel")
 		if tunnelErr == nil && len(tunnelOut) > 0 {
 			remotes := parseL2TPTunnelRemotes(string(tunnelOut))
 			for iface, tunnelID := range parseL2TPSessionIfaces(string(sessionOut)) {
@@ -761,9 +783,7 @@ func l2tpUserspaceRemotes() map[string]string {
 	}
 	if needQuery && (l2tpCallCache.lastQuery.IsZero() || time.Since(l2tpCallCache.lastQuery) >= 2*time.Second) {
 		l2tpCallCache.lastQuery = time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		out, err := exec.CommandContext(ctx, "journalctl", "-u", "xl2tpd", "-b", "--no-pager", "-o", "cat").Output()
-		cancel()
+		out, err := outputTimeout(cmdTimeoutProbe, "journalctl", "-u", "xl2tpd", "-b", "--no-pager", "-o", "cat")
 		if err == nil && len(out) > 0 {
 			for pid, ip := range parseL2TPCallPIDs(string(out)) {
 				l2tpCallCache.byPID[pid] = ip

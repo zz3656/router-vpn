@@ -17,6 +17,7 @@
   --primary-bg: #1a1e22;
   --primary-bg-hover: #0f1215;
   --primary-ink: #fffefb;
+  --on-accent: #ffffff;
   --green: #1d7a4a;
   --green-soft: #e7f4ec;
   --green-border: #bfe2cd;
@@ -76,6 +77,7 @@
   --primary-bg: #edf0f2;
   --primary-bg-hover: #d9dfe2;
   --primary-ink: #0d1012;
+  --on-accent: #ffffff;
   --green: #66d39a;
   --green-soft: #102a1d;
   --green-border: #1e4a34;
@@ -125,6 +127,7 @@
   --primary-bg: #ffffff;
   --primary-bg-hover: #dde4ea;
   --primary-ink: #000000;
+  --on-accent: #ffffff;
   --green: #66d99a;
   --green-soft: #0c2115;
   --green-border: #1a4028;

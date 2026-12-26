@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -138,7 +137,7 @@ func terminateL2TPSessionsForPeer(peer string) int {
 	if net.ParseIP(strings.TrimSpace(peer)) == nil {
 		return 0
 	}
-	out, err := exec.Command("ip", "-4", "-o", "addr", "show").Output()
+	out, err := outputTimeout(cmdTimeoutProbe, "ip", "-4", "-o", "addr", "show")
 	if err != nil {
 		return 0
 	}
@@ -215,7 +214,7 @@ func (a *App) runL2TPReaper() {
 			misses = make(map[string]int)
 			continue
 		}
-		out, err := exec.Command("ip", "xfrm", "state").Output()
+		out, err := outputTimeout(cmdTimeoutProbe, "ip", "xfrm", "state")
 		if err != nil {
 			continue
 		}
@@ -223,7 +222,7 @@ func (a *App) runL2TPReaper() {
 		if !ok {
 			continue
 		}
-		if ikeOut, ikeErr := exec.Command("ipsec", "statusall").Output(); ikeErr == nil {
+		if ikeOut, ikeErr := outputTimeout(cmdTimeoutProbe, "ipsec", "statusall"); ikeErr == nil {
 			for peer := range ikePeerSet(string(ikeOut)) {
 				peers[peer] = true
 			}
