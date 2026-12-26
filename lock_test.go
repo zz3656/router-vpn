@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -138,5 +140,132 @@ func TestSnapshotIsDeepCopy(t *testing.T) {
 	}
 	if a.State.OpenVPNAdvanced.DataCiphers[0] != "AES-256-GCM" {
 		t.Fatal("快照与真 state 共享了高级参数里的切片")
+	}
+}
+
+// lockTestUsers 造几个只开通 L2TP 的用户：改备注不会触发 openssl / wg / 踢会话，
+// 便于在单测里只观察锁行为。
+func lockTestUsers(n int) []User {
+	users := make([]User, 0, n)
+	for i := 0; i < n; i++ {
+		users = append(users, User{
+			Username: fmt.Sprintf("u%d", i), Password: "pw1234", Enabled: true,
+			AllowedServices: []string{"l2tp"}, L2TPPSK: "psk",
+		})
+	}
+	return users
+}
+
+// TestUserApplyHappensOutsideStateLock 用户配置写入（openssl / /etc / systemctl /
+// wg syncconf）必须发生在 a.mu 之外：钩子里另一个 goroutine 要能立刻拿到锁。
+func TestUserApplyHappensOutsideStateLock(t *testing.T) {
+	a := newLockTestApp(t)
+	a.State.Users = lockTestUsers(1)
+
+	var mu sync.Mutex
+	held, calls := false, 0
+	a.applyUserFilesHook = func(st State) error {
+		got := make(chan struct{})
+		go func() { a.mu.Lock(); a.mu.Unlock(); close(got) }()
+		free := false
+		select {
+		case <-got:
+			free = true
+		case <-time.After(2 * time.Second):
+		}
+		mu.Lock()
+		calls++
+		if !free {
+			held = true
+		}
+		mu.Unlock()
+		return nil
+	}
+
+	note := "改备注"
+	if _, err := a.updateUser("u0", userUpdate{Note: &note}); err != nil {
+		t.Fatalf("updateUser: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls == 0 {
+		t.Fatal("钩子没被调用，测试没测到东西")
+	}
+	if held {
+		t.Fatal("写用户配置时仍持有 a.mu")
+	}
+	if got := a.snapshot().Users[0].Note; got != note {
+		t.Fatalf("备注未生效：%q", got)
+	}
+}
+
+// TestUserApplyFailureRollsBackOnlyTouchedFields 写配置失败时只回滚这次改过的
+// 字段：等待期间别的请求写进 state 的无关改动（结算扣费）不能被整份旧快照覆盖。
+func TestUserApplyFailureRollsBackOnlyTouchedFields(t *testing.T) {
+	a := newLockTestApp(t)
+	a.State.Users = lockTestUsers(2)
+	a.State.Users[0].Note = "旧"
+
+	first := true
+	a.applyUserFilesHook = func(st State) error {
+		if first {
+			first = false
+			// 模拟等待期间结算扣了 u1 的余额。
+			a.mu.Lock()
+			a.State.Users[1].BalanceCents -= 42
+			a.mu.Unlock()
+			return errors.New("模拟写配置失败")
+		}
+		return nil // 回滚后的重写
+	}
+
+	note := "新"
+	if _, err := a.updateUser("u0", userUpdate{Note: &note}); err == nil {
+		t.Fatal("写配置失败时应返回错误")
+	}
+	st := a.snapshot()
+	if st.Users[0].Note != "旧" {
+		t.Fatalf("备注未回滚：%q", st.Users[0].Note)
+	}
+	if st.Users[1].BalanceCents != -42 {
+		t.Fatalf("并发改动被回滚覆盖：balance=%d", st.Users[1].BalanceCents)
+	}
+}
+
+// TestConcurrentUserUpdatesAreSerialized 并发改用户：applyMu 串行化配置写入，
+// a.mu 只保护内存与落盘；配合 -race 验证没有数据竞争，且 state.json 与内存一致。
+func TestConcurrentUserUpdatesAreSerialized(t *testing.T) {
+	a := newLockTestApp(t)
+	a.State.Users = lockTestUsers(6)
+	a.applyUserFilesHook = func(st State) error { return nil }
+
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			note := fmt.Sprintf("n%d", i)
+			_, _ = a.updateUser(fmt.Sprintf("u%d", i%6), userUpdate{Note: &note})
+			_ = a.snapshot()
+		}(i)
+	}
+	wg.Wait()
+
+	mem := a.snapshot()
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("读取 state.json：%v", err)
+	}
+	var onDisk State
+	if err := json.Unmarshal(raw, &onDisk); err != nil {
+		t.Fatalf("state.json 不是合法 JSON：%v", err)
+	}
+	if len(onDisk.Users) != len(mem.Users) {
+		t.Fatalf("落盘用户数与内存不一致：%d / %d", len(onDisk.Users), len(mem.Users))
+	}
+	for i := range mem.Users {
+		if onDisk.Users[i].Username != mem.Users[i].Username || onDisk.Users[i].Note != mem.Users[i].Note {
+			t.Fatalf("落盘与内存不一致：%+v / %+v", onDisk.Users[i], mem.Users[i])
+		}
 	}
 }
