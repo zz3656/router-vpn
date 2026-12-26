@@ -8,6 +8,7 @@
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
       drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, wizard: null, selectedUsers: new Set(), confirmResolve: null,
       creds: null, // 按需读取的用户凭据缓存（按用户名），抽屉关闭即清空
+      drawerSub: null, // 刚生成的订阅链接 { username, url }：只活在抽屉打开期间（Phase 5a/6）
       problemsOpen: false
     };
     const pageMeta = {
@@ -277,7 +278,14 @@
         if (system) S.system = system;
         if (problems) { S.problems = problems.items || []; S.problemsAt = Date.now(); }
         if (hasUnsavedDrafts()) { renderProblems(); return; }
-        if (LIVE_REFRESH_PAGES.includes(S.page)) {
+        if (S.page === 'overview') {
+          // 概览页：分区局部渲染（Phase 6a），不再整页重建。
+          syncOverviewLive();
+        } else if (S.page === 'settings') {
+          // 设置页全是表单与折叠说明：实时刷新只更新问题横幅，不重建表单，
+          // 避免冲掉正在编辑的内容、滚动位置与折叠状态。
+          renderProblems();
+        } else if (LIVE_REFRESH_PAGES.includes(S.page)) {
           const scrollY = window.scrollY;
           render();
           if (scrollY) window.scrollTo(0, scrollY);

@@ -171,6 +171,17 @@
             <div class="subtle">${wgAllowed ? '重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
           </div>
           <div class="drawer-section">
+            <h3>订阅链接</h3>
+            <div class="field"><label for="sub-url">公开订阅地址（客户端凭它拉取配置，不需要登录面板）</label>
+              <div class="password-input-line"><input id="sub-url" type="text" readonly value="${esc(S.drawerSub && S.drawerSub.username === user.username ? S.drawerSub.url : '')}" placeholder="${user.has_subscription ? '已生成订阅令牌（令牌只在生成时显示一次）' : '尚未生成订阅链接'}"><button type="button" id="sub-copy-btn">复制</button></div>
+            </div>
+            <div class="actions-inline">
+              <button type="button" id="sub-rotate-btn" class="primary">${user.has_subscription ? '重新生成' : '生成订阅链接'}</button>
+              ${user.has_subscription ? '<button type="button" id="sub-revoke-btn">吊销</button>' : ''}
+            </div>
+            <div class="subtle">订阅内容是该用户的 OpenVPN / WireGuard 配置与 L2TP 参数；令牌只在生成时显示一次，重新生成或吊销后旧链接立即失效。</div>
+          </div>
+          <div class="drawer-section">
             <h3>路由器配置提示</h3>
             <div class="notice">OpenVPN 默认账号密码 + 客户端证书认证（每个用户独立 CA 与客户端证书）：CA、客户端证书、私钥以及 TLS 静态密钥（默认 tls-auth，可在「高级配置」改为 tls-crypt 或关闭）都已内嵌在 .ovpn 里，直接导入即可；爱快客户端至少添加路由 <code>10.8.0.0/24</code>，手动配置时需填 CA（全局服务端 CA）、客户端证书、客户端私钥和 TLS 静态密钥。爱快用「静态密钥(tls-auth/tls-crypt)」模式时不发送账号密码，须在「高级配置」把客户端认证方式设为「仅客户端证书」；tls-crypt 加密整个控制通道，可规避家宽 DPI 按协议指纹封端口。L2TP 使用 PSK + 账号密码。爱快免费版不支持 WireGuard 客户端。</div>
           </div>
@@ -221,6 +232,15 @@
       $('#delete-user-btn').addEventListener('click', deleteUser);
       const copyAuthBtn = $('#copy-auth-info');
       if (copyAuthBtn) copyAuthBtn.addEventListener('click', () => copyUserAuthInfo(user.username));
+      const subRotate = $('#sub-rotate-btn');
+      if (subRotate) subRotate.addEventListener('click', rotateSubscription);
+      const subRevoke = $('#sub-revoke-btn');
+      if (subRevoke) subRevoke.addEventListener('click', async () => {
+        const ok = await confirmDialog('吊销订阅链接？', '旧链接会立即失效，客户端无法再用它拉取配置。', '吊销');
+        if (ok) revokeSubscription();
+      });
+      const subCopy = $('#sub-copy-btn');
+      if (subCopy) subCopy.addEventListener('click', copySubscriptionUrl);
       if (openAllowed) loadIKuaiGuide(user.username);
       setDrawerTab(S.drawerTab || 'access');
     }
@@ -410,6 +430,7 @@
       S.drawer = mode === 'add' ? { mode: 'add' } : { mode: 'edit', username };
       S.drawerTab = tab || 'access';
       S.drawerDirty = false;
+      S.drawerSub = null; // 订阅令牌只对刚生成它的那次抽屉会话可见
       renderDrawer();
       showModalDialog();
       if (mode === 'edit') setTimeout(() => { const el = document.querySelector('[data-drawer-tab].active'); if (el) el.focus(); }, 20);
@@ -428,6 +449,7 @@
       S.drawerDirty = false;
       S.wizard = null;
       S.creds = null; // 按需读取的凭据只活在抽屉打开期间
+      S.drawerSub = null;
       const drawer = $('#drawer');
       if (drawer && drawer.open) drawer.close();
       document.body.style.overflow = '';
@@ -824,6 +846,47 @@
       } catch (err) {
         drawerError(err.message);
       }
+    }
+
+    // 订阅链接（Phase 5a API / Phase 6 UI）：POST 生成或轮换、DELETE 吊销。令牌只在
+    // 生成响应里出现一次，这里把它拼成完整地址放进 S.drawerSub（抽屉关闭即清空）。
+    async function rotateSubscription() {
+      if (!S.drawer || !S.drawer.username) return;
+      const username = S.drawer.username;
+      const ok = await confirmDialog(S.drawerSub || ($('#sub-url') && $('#sub-url').value) ? '重新生成订阅链接？' : '生成订阅链接？',
+        '旧链接（如果有）会立即失效；新链接里的令牌只显示这一次，请生成后马上复制保存。', '生成');
+      if (!ok) return;
+      drawerError('');
+      try {
+        const data = await api('/api/users/' + encodeURIComponent(username) + '/subscription', { method: 'POST' });
+        S.drawerSub = { username, url: location.origin + (data.sub_path || '') };
+        showToast('订阅链接已生成，请立即复制（令牌不再显示）', 'success');
+        await loadData();
+      } catch (err) {
+        drawerError(err.message);
+      }
+    }
+
+    async function revokeSubscription() {
+      if (!S.drawer || !S.drawer.username) return;
+      const username = S.drawer.username;
+      drawerError('');
+      try {
+        await api('/api/users/' + encodeURIComponent(username) + '/subscription', { method: 'DELETE' });
+        S.drawerSub = null;
+        showToast('订阅链接已吊销', 'success');
+        await loadData();
+      } catch (err) {
+        drawerError(err.message);
+      }
+    }
+
+    async function copySubscriptionUrl() {
+      const input = $('#sub-url');
+      const url = (S.drawerSub && S.drawerSub.url) || (input ? input.value : '');
+      if (!url) { showToast('请先生成订阅链接（令牌只在生成时显示一次）', 'error'); return; }
+      const ok = await copyText(url);
+      showToast(ok ? '订阅链接已复制' : '复制失败，请手动选择地址复制', ok ? 'success' : 'error');
     }
 
     async function resetUserWG() {
