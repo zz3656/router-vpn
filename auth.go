@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -204,15 +203,6 @@ func validLoginUsername(name string) bool {
 		}
 	}
 	return true
-}
-
-// clientIP returns the remote address of the direct TCP peer. Forwarded
-// headers are deliberately ignored because any client can spoof them.
-func clientIP(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
 }
 
 // statusRecorder lets the access log middleware observe API response codes
@@ -598,15 +588,6 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	setupCompleted := a.State.SetupDone || a.State.Schema < 10
 	a.mu.Unlock()
 	writeData(w, http.StatusOK, map[string]interface{}{"user": adminUser, "csrf": csrf, "setup_completed": setupCompleted})
-}
-
-// isHTTPSRequest reports whether the browser reached the panel over HTTPS,
-// either directly or through a TLS-terminating reverse proxy (Caddy/Nginx).
-func isHTTPSRequest(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
-	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
