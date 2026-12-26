@@ -25,7 +25,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"openvpn_ca":           openVPNCA(),
 		}
 		a.mu.Unlock()
-		writeJSON(w, http.StatusOK, result)
+		writeData(w, http.StatusOK, result)
 	case http.MethodPut:
 		var req struct {
 			PublicHost    string   `json:"public_host"`
@@ -92,7 +92,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged})
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "panel_port": panelPort, "restarting": panelChanged})
 		if panelChanged {
 			schedulePanelRestart()
 		}

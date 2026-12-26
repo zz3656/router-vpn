@@ -138,7 +138,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			"panel_port": panelPortOf(a.State),
 		}
 		a.mu.Unlock()
-		writeJSON(w, http.StatusOK, resp)
+		writeData(w, http.StatusOK, resp)
 	case http.MethodPut:
 		var req struct {
 			Enabled *bool  `json:"enabled"`
@@ -207,7 +207,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 		if enabled && newPath != "" {
 			resp["url"] = fmt.Sprintf("http://%s:%d/%s", host, port, newPath)
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeData(w, http.StatusOK, resp)
 	default:
 		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}

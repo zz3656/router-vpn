@@ -637,7 +637,7 @@ func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]string{"version": version})
+	writeData(w, http.StatusOK, map[string]string{"version": version})
 }
 
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -678,7 +678,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"entry_path":           entryPath,
 		"enabled_services":     enabledSvcs,
 	}
-	writeJSON(w, http.StatusOK, status)
+	writeData(w, http.StatusOK, status)
 }
 
 func copyServiceViews(in map[string]serviceView) map[string]serviceView {
@@ -783,7 +783,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		}
 		start, end := poolForService(a.State, name)
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 地址池更新为 %s - %s", serviceLabel(name), start, end), fmt.Sprintf("service=%s pool_start=%s pool_end=%s remote=%s", name, start, end, clientIP(r)))
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "pool_start": start, "pool_end": end})
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "pool_start": start, "pool_end": end})
 		return
 	}
 	if req.Action == "port" {
@@ -793,7 +793,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 端口更新为 %d", serviceLabel(name), req.Port), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "port": req.Port})
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "port": req.Port})
 		return
 	}
 	if req.Action == "lzo" {
@@ -810,7 +810,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("OpenVPN LZO 压缩%s", map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("enabled=%t remote=%s", *req.Enabled, clientIP(r)))
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
 		return
 	}
 	if req.Action == "autostart" {
@@ -824,7 +824,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 开机启动%s", serviceLabel(name), map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, clientIP(r)))
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
+		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
 		return
 	}
 	if req.Action == "" {
@@ -849,5 +849,5 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 	a.setUserEnabledFlag(name, req.Action != "stop")
 	a.appendEventC("info", "service", fmt.Sprintf("服务 %s %s", serviceLabel(name), req.Action), "service="+name+" action="+req.Action+" remote="+clientIP(r))
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+	writeData(w, http.StatusOK, map[string]interface{}{"ok": true})
 }

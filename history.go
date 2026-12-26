@@ -295,5 +295,5 @@ func (a *App) handleSystemHistory(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "history.unavailable", "系统统计尚未就绪")
 		return
 	}
-	writeJSON(w, http.StatusOK, a.system.historyResponse(r.URL.Query().Get("range")))
+	writeData(w, http.StatusOK, a.system.historyResponse(r.URL.Query().Get("range")))
 }

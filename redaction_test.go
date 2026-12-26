@@ -105,9 +105,7 @@ func TestUserListIsRedacted(t *testing.T) {
 	var payload struct {
 		Users []map[string]json.RawMessage `json:"users"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-	}
+	decodeData(t, rec, &payload)
 	if len(payload.Users) != len(a.State.Users) {
 		t.Fatalf("用户数 = %d，want %d", len(payload.Users), len(a.State.Users))
 	}
@@ -150,9 +148,7 @@ func TestUserDetailResponsesAreRedacted(t *testing.T) {
 			var payload struct {
 				User map[string]json.RawMessage `json:"user"`
 			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-				t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-			}
+			decodeData(t, rec, &payload)
 			assertUserShape(t, payload.User, "详情响应")
 		})
 	}
@@ -166,9 +162,7 @@ func TestCredentialsEndpoint(t *testing.T) {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	var got userCredentials
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-	}
+	decodeData(t, rec, &got)
 	if got.Username != "full" || got.Password != "secretpw1" || got.L2TPPSK != "personalpsk1" || got.L2TPPSKSource != "user" {
 		t.Fatalf("个人 PSK 账号凭据不对：%+v", got)
 	}
@@ -179,9 +173,7 @@ func TestCredentialsEndpoint(t *testing.T) {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	got = userCredentials{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-	}
+	decodeData(t, rec, &got)
 	if got.Password != "secretpw2" || got.L2TPPSK != "globalpsk123" || got.L2TPPSKSource != "global" {
 		t.Fatalf("老账号凭据不对：%+v", got)
 	}
@@ -197,9 +189,7 @@ func TestCredentialsEndpoint(t *testing.T) {
 	a.State.L2TPPSK = ""
 	rec = call(t, a.handleUserSub, http.MethodGet, "/api/users/legacy/credentials", "")
 	got = userCredentials{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-	}
+	decodeData(t, rec, &got)
 	if got.L2TPPSK != "" || got.L2TPPSKSource != "none" {
 		t.Fatalf("无 PSK 时来源应为 none：%+v", got)
 	}
@@ -231,9 +221,7 @@ func TestStatusAndSettingsOmitGlobalPSK(t *testing.T) {
 				t.Fatalf("%s 仍然下发全局 PSK：%s", c.name, body)
 			}
 			var raw map[string]json.RawMessage
-			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
-				t.Fatalf("响应不是 JSON：%v body=%s", err, body)
-			}
+			decodeData(t, rec, &raw)
 			if _, ok := raw["l2tp_psk"]; ok {
 				t.Fatalf("%s 仍然带 l2tp_psk 字段", c.name)
 			}
@@ -250,9 +238,7 @@ func TestSettingsPSKEndpoint(t *testing.T) {
 	var payload struct {
 		L2TPPSK string `json:"l2tp_psk"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-	}
+	decodeData(t, rec, &payload)
 	if payload.L2TPPSK != "globalpsk123" {
 		t.Fatalf("l2tp_psk = %q，want globalpsk123", payload.L2TPPSK)
 	}
@@ -302,9 +288,7 @@ func TestAuditCategorySurvivesAndFilters(t *testing.T) {
 	var payload struct {
 		Events []Event `json:"events"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("响应不是 JSON：%v body=%s", err, rec.Body.String())
-	}
+	decodeData(t, rec, &payload)
 	if len(payload.Events) != 1 || payload.Events[0].Category != "audit" {
 		t.Fatalf("按 audit 过滤应只剩一条审计事件：%+v", payload.Events)
 	}

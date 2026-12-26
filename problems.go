@@ -181,7 +181,7 @@ func (a *App) handleProblems(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []Problem{}
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"items": items})
+	writeData(w, http.StatusOK, map[string]interface{}{"items": items})
 }
 
 func (a *App) collectProblems() []Problem {

@@ -52,8 +52,8 @@ Release 说明只写入实际有内容的分类，没有变更的分类不会出
 
 - 登录页面底部
 - 登录后侧栏底部“版本”
-- `GET /api/version`（无需登录）
-- `GET /api/status` 的 `version` 字段
+- `GET /api/version`（无需登录；成功响应统一包在 `{"data": …}` 里，见 `docs/api-contract.md`）
+- `GET /api/status` 的 `version` 字段（同样在 `data` 里）
 
 ## 面板内更新
 

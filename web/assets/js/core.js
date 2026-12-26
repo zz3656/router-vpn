@@ -105,6 +105,11 @@
       return ok;
     }
 
+    // 后端成功响应统一包一层 {"data": …}，错误信封仍是 error + code。这里是唯一的
+    // 解包点：各读取点继续按原来的形状取值（users / sessions / status …）。没有
+    // data 字段的响应（204 空体、dev/ui-fixture.js 造的假数据、旧后端）原样返回。
+    const unwrapData = (body) => (body && typeof body === 'object' && !Array.isArray(body) && Object.prototype.hasOwnProperty.call(body, 'data') ? body.data : body);
+
     async function api(path, opts = {}) {
       const method = opts.method || 'GET';
       const headers = { ...(opts.headers || {}) };
@@ -126,7 +131,7 @@
         throw new Error((data && data.error) || '登录已过期');
       }
       if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
-      return data;
+      return unwrapData(data);
     }
 
     async function authRequest(path, body) {
@@ -145,7 +150,7 @@
       const text = await res.text();
       if (text) { try { data = JSON.parse(text); } catch (_) { data = {}; } }
       if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
-      return data;
+      return unwrapData(data);
     }
 
     function showLogin() {
@@ -181,7 +186,7 @@
       try {
         const res = await fetch('/api/version', { credentials: 'same-origin' });
         if (!res.ok) return;
-        const data = await res.json();
+        const data = unwrapData(await res.json());
         const v = data && data.version ? String(data.version) : '';
         if (!v) return;
         document.querySelectorAll('#login-version, #app-version').forEach((el) => { el.textContent = v; });
@@ -193,7 +198,7 @@
         const res = await fetch('/api/me', { credentials: 'same-origin' });
         if (res.status === 401) { showLogin(); return; }
         if (!res.ok) throw new Error('无法读取登录状态');
-        const data = await res.json();
+        const data = unwrapData(await res.json()) || {};
         S.user = data.user; S.csrf = data.csrf;
         if (data.setup_completed === false) { showSetup(); return; }
         showApp();

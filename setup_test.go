@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -157,9 +156,7 @@ func TestSetupPasswordAndComplete(t *testing.T) {
 	rec = httptest.NewRecorder()
 	app.handleSetupStatus(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	var resp map[string]interface{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
+	decodeData(t, rec, &resp)
 	if resp["setup_completed"] != true || resp["initial_password"] != false {
 		t.Fatalf("setup status unexpected: %+v", resp)
 	}

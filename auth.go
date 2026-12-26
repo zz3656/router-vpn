@@ -469,7 +469,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	setupCompleted := a.State.SetupDone || a.State.Schema < 10
 	a.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"user": adminUser, "csrf": csrf, "setup_completed": setupCompleted})
+	writeData(w, http.StatusOK, map[string]interface{}{"user": adminUser, "csrf": csrf, "setup_completed": setupCompleted})
 }
 
 // isHTTPSRequest reports whether the browser reached the panel over HTTPS,
@@ -501,7 +501,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeData(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -517,7 +517,7 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	setupCompleted := a.State.SetupDone || a.State.Schema < 10
 	a.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"user": s.Username, "csrf": s.CSRF, "setup_completed": setupCompleted})
+	writeData(w, http.StatusOK, map[string]interface{}{"user": s.Username, "csrf": s.CSRF, "setup_completed": setupCompleted})
 }
 
 func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
@@ -561,7 +561,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		_ = other
 	}
 	a.appendEventLockedC("info", "auth", "管理员修改密码", "user="+a.State.AdminUser+" remote="+clientIP(r))
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeData(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -599,5 +599,5 @@ func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
 	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
 		events[i], events[j] = events[j], events[i]
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"events": events})
+	writeData(w, http.StatusOK, map[string]interface{}{"events": events})
 }
