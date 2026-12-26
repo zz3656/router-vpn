@@ -246,6 +246,7 @@ button.primary, .btn.primary {
 .auth-copy-caption { margin: 4px 0 -2px; }
 .auth-copy-fields { display: flex; gap: 8px; }
 .auth-copy-fields button { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 8px; font-size: 12.5px; white-space: nowrap; }
+.auth-copy-list button.is-copied { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
 @media (max-width: 560px) {
   .auth-copy-fields { flex-wrap: wrap; }
   .auth-copy-fields button { flex: 1 1 calc(50% - 4px); }
