@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"router-vpn/internal/config"
@@ -19,7 +18,7 @@ func writeL2TPConfigs(st domain.State) error {
 	if err := sysops.WriteConfig(ipsecSecrets, []byte(secrets), 0600); err != nil {
 		return err
 	}
-	_ = exec.Command("ipsec", "rereadsecrets").Run()
+	_ = runTimeout(cmdTimeoutAction, "ipsec", "rereadsecrets")
 	l2tpAuth := fmt.Sprintf("* * %s\n", st.L2TPPSK)
 	if err := sysops.WriteConfig(l2tpSecrets, []byte(l2tpAuth), 0600); err != nil {
 		return err

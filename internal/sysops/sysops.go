@@ -16,6 +16,7 @@
 package sysops
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,6 +25,22 @@ import (
 
 	"router-vpn/internal/store"
 )
+
+const (
+	// systemctlTimeout 是写操作（restart/stop/start 等）的上限：单元起不来时
+	// 不能永久卡住调用方（systemd 自己可能等 90s）。
+	systemctlTimeout = 20 * time.Second
+	// probeTimeout 用于只读探测（is-active / is-enabled / reset-failed）。
+	probeTimeout = 3 * time.Second
+)
+
+// systemctlCmd 构造带超时的 systemctl 命令；cancel 必须在命令结束后调用。
+func systemctlCmd(timeout time.Duration, args ...string) (*exec.Cmd, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	cmd := exec.CommandContext(ctx, "systemctl", args...)
+	cmd.WaitDelay = time.Second
+	return cmd, cancel
+}
 
 // Logf 记录 BestEffort 步骤的失败。默认丢弃；main 把它接到 log.Printf。
 var Logf = func(format string, args ...any) {}
@@ -40,7 +57,8 @@ func WriteConfig(path string, data []byte, perm os.FileMode) error {
 
 // Run 执行一条 systemctl 命令，失败时把输出一起带进错误。
 func Run(args ...string) error {
-	cmd := exec.Command("systemctl", args...)
+	cmd, cancel := systemctlCmd(systemctlTimeout, args...)
+	defer cancel()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -50,7 +68,9 @@ func Run(args ...string) error {
 
 // UnitActive 报告单元当前是否在跑（只读探测）。
 func UnitActive(unit string) bool {
-	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
+	cmd, cancel := systemctlCmd(probeTimeout, "is-active", "--quiet", unit)
+	defer cancel()
+	return cmd.Run() == nil
 }
 
 // UnitEnabled 报告单元是否设为开机自启（只读探测）。
@@ -60,7 +80,9 @@ func UnitEnabled(unit string) bool {
 
 // RestartUnit 重启单元：先 reset-failed，免得上一次失败留下的状态挡住启动。
 func RestartUnit(unit string) error {
-	_ = exec.Command("systemctl", "reset-failed", unit).Run()
+	reset, cancel := systemctlCmd(probeTimeout, "reset-failed", unit)
+	_ = reset.Run()
+	cancel()
 	return Run("restart", unit)
 }
 

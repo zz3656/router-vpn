@@ -262,6 +262,8 @@
       if (mode === 'light') root.removeAttribute('data-theme');
       else root.dataset.theme = mode;
       root.style.colorScheme = mode === 'light' ? 'light' : 'dark';
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) themeMeta.setAttribute('content', mode === 'ultra' ? '#000000' : mode === 'dark' ? '#0e1012' : '#f4f2ec');
       const button = $('#theme-btn');
       if (button) {
         button.title = `切换主题（当前：${THEME_LABELS[mode]}）`;

@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -192,41 +192,26 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/assets/") {
-		rel := strings.TrimPrefix(r.URL.Path, "/")
-		if strings.Contains(rel, "..") {
-			http.NotFound(w, r)
-			return
-		}
-		data, err := webFS.ReadFile("web/" + rel)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		ctype := "application/octet-stream"
-		switch filepath.Ext(rel) {
-		case ".css":
-			ctype = "text/css; charset=utf-8"
-		case ".js":
-			ctype = "application/javascript; charset=utf-8"
-		case ".svg":
-			ctype = "image/svg+xml"
-		}
-		w.Header().Set("Content-Type", ctype)
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(data)
-		return
-	}
-	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+	asset := loadStaticAssets()[r.URL.Path]
+	if asset == nil {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := webFS.ReadFile("web/index.html")
-	if err != nil {
-		http.Error(w, "ui missing", http.StatusInternalServerError)
+	h := w.Header()
+	h.Set("Content-Type", asset.ctype)
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", asset.etag)
+	h.Set("Vary", "Accept-Encoding")
+	if etagMatches(r.Header.Get("If-None-Match"), asset.etag) {
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(data)
+	body := asset.body
+	if asset.gzBody != nil && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		h.Set("Content-Encoding", "gzip")
+		body = asset.gzBody
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }

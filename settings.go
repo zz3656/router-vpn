@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 
 	"router-vpn/internal/domain"
@@ -149,7 +148,7 @@ func schedulePanelRestart() {
 	// The HTTP response has already been written by the caller. Queue the
 	// restart without blocking so systemd can stop this process once the
 	// response is flushed; the panel comes back on the new port.
-	if err := exec.Command("systemctl", "--no-block", "restart", "router-vpn.service").Run(); err != nil {
+	if err := runTimeout(cmdTimeoutAction, "systemctl", "--no-block", "restart", "router-vpn.service"); err != nil {
 		log.Printf("schedule panel restart warning: %v", err)
 	}
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -46,7 +45,7 @@ var pingRTTRE = regexp.MustCompile(`time[=<]\s*([0-9.]+)\s*ms`)
 // pingTunnelIP sends one ICMP echo through the tunnel and reports success and
 // the round-trip time in milliseconds.
 func pingTunnelIP(ip string) (bool, float64) {
-	out, err := exec.Command("ping", "-n", "-c", "1", "-W", "1", ip).Output()
+	out, err := outputTimeout(cmdTimeoutProbe, "ping", "-n", "-c", "1", "-W", "1", ip)
 	if err != nil {
 		return false, 0
 	}

@@ -227,7 +227,7 @@ func (a *App) collectProblems() []Problem {
 	if missing, checked := checkNATRulesCached(); checked {
 		in.NATMissing = missing
 	}
-	in.Sessions = a.collectSessions()
+	in.Sessions = a.collectSessionsCached()
 	return buildProblems(in)
 }
 
@@ -255,11 +255,4 @@ func (a *App) collectProblemsCached() []Problem {
 	a.problemsCacheSeen = gen
 	a.problemsCacheMu.Unlock()
 	return append([]Problem(nil), items...)
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

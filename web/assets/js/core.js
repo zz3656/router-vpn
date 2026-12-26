@@ -1,7 +1,7 @@
     const S = {
       user: '', csrf: '', page: 'overview', theme: 'light',
       status: null, users: [], sessions: [], events: [], problems: [], problemsAt: 0, usage: {}, billingRules: [], update: null,
-      system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
+      system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false,
       autoRefresh: true, refreshInterval: 2, forceRender: false,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
@@ -159,7 +159,7 @@
 
     function showLogin() {
       S.user = ''; S.csrf = ''; S.loading = false; S.drawer = null;
-      S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false; S.sessionBusy = false;
+      S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false;
       S.problems = []; S.problemsAt = 0; S.history.points = []; S.history.error = ''; S.history.loading = false;
       const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
       const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
@@ -442,24 +442,6 @@
       if (summary) summary.textContent = `${online.length} 个`;
       const count = $('#session-count');
       if (count) count.textContent = `${filteredSessions().length} 个在线会话`;
-    }
-
-    async function refreshSessions() {
-      if (!S.user || (S.page !== 'overview' && S.page !== 'connections')) return;
-      if (document.visibilityState === 'hidden' || S.sessionBusy) return;
-      if (document.querySelector('dialog[open]')) return;
-      const active = document.activeElement;
-      if (active && ['INPUT', 'TEXTAREA'].includes(active.tagName) && active.getClientRects().length) return;
-      S.sessionBusy = true;
-      try {
-        const res = await api('/api/sessions');
-        S.sessions = res.sessions || [];
-        syncSessionsUI();
-      } catch (_) {
-        // 登录过期由 api() 统一处理；其它瞬时失败等待下一轮刷新。
-      } finally {
-        S.sessionBusy = false;
-      }
     }
 
     function goPage(page) {
