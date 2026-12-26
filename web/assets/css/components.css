@@ -152,7 +152,7 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .usage-bar.over > span { background: var(--red); }
 .billing-form .field { margin-bottom: 10px; }
 .service-checks { display: flex; flex-wrap: wrap; gap: 8px; }
-.service-check { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-weight: 500; font-size: 13px; }
+.service-check { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 5px 10px; border: 1px solid var(--field-border); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-weight: 500; font-size: 13px; }
 .service-check input { width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; flex: 0 0 auto; }
 .service-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .service-badge { display: inline-block; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; line-height: 1.5; font-weight: 500; }
@@ -209,7 +209,7 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .history-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .history-ranges { display: flex; gap: 4px; flex-wrap: wrap; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
 .history-ranges button { padding: 0 12px; min-height: 44px; border-color: transparent; background: transparent; font-size: 12px; color: var(--muted); }
-.history-ranges button:hover { background: var(--surface); border-color: var(--line); color: var(--ink); }
+.history-ranges button:hover { background: var(--surface); border-color: var(--field-border); color: var(--ink); }
 .history-ranges button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
 .history-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .history-chart { min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }

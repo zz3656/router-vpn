@@ -8,6 +8,7 @@
   --muted: #64696e;
   --line: #e6e2d8;
   --line-strong: #cbc6b8;
+  --field-border: #8b867a;
   --accent: #1e6b57;
   --accent-soft: #e6f1ec;
   --accent-hover: #175243;
@@ -35,10 +36,10 @@
   --avatar-ink: #175243;
   --row-hover: #f8f6f0;
   --skeleton: #eae6dc;
-  --placeholder: #8a8d8a;
+  --placeholder: #6b6f69;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%2364696e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --dot-neutral: #a5a39a;
-  --switch-off: #cdc8ba;
+  --switch-off: #8b867a;
   --switch-knob: #ffffff;
   --overlay-backdrop: rgba(24, 21, 14, .26);
   --overlay-dialog: rgba(24, 21, 14, .34);
@@ -68,6 +69,7 @@
   --muted: #98a0a6;
   --line: #262b30;
   --line-strong: #3a4047;
+  --field-border: #646c74;
   --accent: #79c9b1;
   --accent-soft: #122a24;
   --accent-hover: #9ad9c4;
@@ -98,7 +100,7 @@
   --placeholder: #8d979d;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%2398a0a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --dot-neutral: #5e6a72;
-  --switch-off: #3a444b;
+  --switch-off: #646c74;
   --switch-knob: #f6f8f8;
   --overlay-backdrop: rgba(0, 0, 0, .55);
   --overlay-dialog: rgba(0, 0, 0, .62);
@@ -118,6 +120,7 @@
   --muted: #a3aaaf;
   --line: #1f2226;
   --line-strong: #343a40;
+  --field-border: #60676f;
   --accent: #8edcc4;
   --accent-soft: #0c221d;
   --accent-hover: #aee7d6;
@@ -148,7 +151,7 @@
   --placeholder: #8f979c;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23a3aaaf' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --dot-neutral: #69757c;
-  --switch-off: #353d45;
+  --switch-off: #60676f;
   --switch-knob: #f8fafc;
   --overlay-backdrop: rgba(0, 0, 0, .68);
   --overlay-dialog: rgba(0, 0, 0, .72);
