@@ -42,7 +42,7 @@ func serviceEnabledIn(m map[string]bool, name string) bool {
 
 func (a *App) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	a.mu.Lock()
@@ -72,28 +72,28 @@ func (a *App) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 // password must differ from the generated initial password.
 func (a *App) handleSetupPassword(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if !a.setupPending() {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "初始设置已完成，请使用「修改密码」功能"})
+		writeAPIError(w, http.StatusConflict, "setup.done", "初始设置已完成，请使用「修改密码」功能")
 		return
 	}
 	var req struct {
 		NewPassword string `json:"new_password"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		writeAPIError(w, http.StatusBadRequest, "setup.bad_json", "请求格式错误")
 		return
 	}
 	if !validPassword(req.NewPassword) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "新密码长度 4-64，且不能含空白、引号或反斜杠"})
+		writeAPIError(w, http.StatusBadRequest, "setup.password", "新密码长度 4-64，且不能含空白、引号或反斜杠")
 		return
 	}
 	a.mu.Lock()
 	if adminPasswordMatches(a.State, req.NewPassword) {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "新密码不能与初始随机密码相同"})
+		writeAPIError(w, http.StatusBadRequest, "setup.password", "新密码不能与初始随机密码相同")
 		return
 	}
 	prevHash, prevPlain, prevInitial := a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword
@@ -102,7 +102,7 @@ func (a *App) handleSetupPassword(w http.ResponseWriter, r *http.Request) {
 	if err := a.saveLocked(); err != nil {
 		a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword = prevHash, prevPlain, prevInitial
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
+		writeAPIError(w, http.StatusInternalServerError, "setup.save", "保存失败")
 		return
 	}
 	a.appendEventLockedC("info", "auth", "管理员修改密码（初始设置）", "user="+a.State.AdminUser+" remote="+clientIP(r))
@@ -114,18 +114,18 @@ func (a *App) handleSetupPassword(w http.ResponseWriter, r *http.Request) {
 // and enabled at boot, unselected ones are stopped and disabled.
 func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if !a.setupPending() {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "初始设置已完成，请在「服务」页管理服务"})
+		writeAPIError(w, http.StatusConflict, "setup.done", "初始设置已完成，请在「服务」页管理服务")
 		return
 	}
 	var req struct {
 		Services map[string]bool `json:"services"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		writeAPIError(w, http.StatusBadRequest, "setup.bad_json", "请求格式错误")
 		return
 	}
 	want := map[string]bool{}
@@ -138,7 +138,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if selected == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "至少启用一个服务"})
+		writeAPIError(w, http.StatusBadRequest, "setup.services", "至少启用一个服务")
 		return
 	}
 	var firstErr error
@@ -164,7 +164,7 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	if firstErr != nil {
 		a.appendEventC("error", "service", fmt.Sprintf("初始设置启用服务失败: %v", firstErr), "remote="+clientIP(r))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": firstErr.Error()})
+		writeAPIError(w, http.StatusInternalServerError, "setup.apply", firstErr.Error())
 		return
 	}
 	on := make([]string, 0, 3)
@@ -182,17 +182,17 @@ func (a *App) handleSetupServices(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if !a.setupPending() {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "初始设置已完成"})
+		writeAPIError(w, http.StatusConflict, "setup.done", "初始设置已完成")
 		return
 	}
 	a.mu.Lock()
 	if a.State.InitialPassword {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请先完成第 1 步：修改管理员密码"})
+		writeAPIError(w, http.StatusBadRequest, "setup.step_password", "请先完成第 1 步：修改管理员密码")
 		return
 	}
 	enabled := effectiveEnabledServices(a.State.EnabledServices)
@@ -204,13 +204,13 @@ func (a *App) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	if count == 0 {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请先完成第 2 步：至少启用一个服务"})
+		writeAPIError(w, http.StatusBadRequest, "setup.step_services", "请先完成第 2 步：至少启用一个服务")
 		return
 	}
 	a.State.SetupDone = true
 	if err := a.saveLocked(); err != nil {
 		a.mu.Unlock()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
+		writeAPIError(w, http.StatusInternalServerError, "setup.save", "保存失败")
 		return
 	}
 	a.appendEventLockedC("info", "auth", "首次设置向导已完成", fmt.Sprintf("user=%s enabled=%v rules=%d users=%d remote=%s", a.State.AdminUser, enabled, len(a.State.BillingRules), len(a.State.Users), clientIP(r)))

@@ -145,13 +145,13 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			Path    string `json:"path"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			writeAPIError(w, http.StatusBadRequest, "entry.bad_json", "请求格式错误")
 			return
 		}
 		path := strings.ToLower(strings.TrimSpace(req.Path))
 		path = strings.Trim(path, "/")
 		if path != "" && !validEntryPath(path) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "安全入口需为 6-32 位小写字母或数字，且不能是 api / assets / index.html / favicon.ico"})
+			writeAPIError(w, http.StatusBadRequest, "entry.invalid_path", "安全入口需为 6-32 位小写字母或数字，且不能是 api / assets / index.html / favicon.ico")
 			return
 		}
 		a.mu.Lock()
@@ -168,7 +168,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			gen, err := generateEntryPath()
 			if err != nil {
 				a.mu.Unlock()
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法生成安全入口"})
+				writeAPIError(w, http.StatusInternalServerError, "entry.generate", "无法生成安全入口")
 				return
 			}
 			newPath = gen
@@ -179,7 +179,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			a.State.EntryEnabled, a.State.EntryPath = oldEnabled, oldPath
 			a.mu.Unlock()
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeAPIError(w, http.StatusInternalServerError, "entry.save", err.Error())
 			return
 		}
 		host, port := a.State.PublicHost, panelPortOf(a.State)
@@ -209,6 +209,6 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
 }

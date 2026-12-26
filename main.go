@@ -632,7 +632,7 @@ type serviceView struct {
 
 func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -641,7 +641,7 @@ func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	a.mu.Lock()
@@ -734,12 +734,12 @@ func (a *App) computeServiceViews() map[string]serviceView {
 
 func (a *App) handleCA(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	data, err := os.ReadFile(filepath.Join(etcDir, "openvpn", "ca.crt"))
 	if err != nil {
-		http.Error(w, "ca missing", http.StatusInternalServerError)
+		writeAPIError(w, http.StatusInternalServerError, "ca.missing", "CA 证书文件不存在")
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
@@ -758,11 +758,11 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
-		http.Error(w, "unknown service", http.StatusNotFound)
+		writeErr(w, errNotFound("service.not_found", "未知服务"))
 		return
 	}
 	var req struct {
@@ -772,14 +772,14 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		PoolStart string `json:"pool_start"`
 		PoolEnd   string `json:"pool_end"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeErr(w, err)
 		return
 	}
 	if req.Action == "pool" {
 		if err := a.setServicePool(name, req.PoolStart, req.PoolEnd); err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 地址池更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s start=%s end=%s remote=%s", name, req.PoolStart, req.PoolEnd, clientIP(r)))
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeErr(w, err)
 			return
 		}
 		start, end := poolForService(a.State, name)
@@ -790,7 +790,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "port" {
 		if err := a.setServicePort(name, req.Port); err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 端口更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeErr(w, err)
 			return
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 端口更新为 %d", serviceLabel(name), req.Port), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, clientIP(r)))
@@ -799,15 +799,15 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Action == "lzo" {
 		if req.Enabled == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 enabled"})
+			writeErr(w, errBadRequest("service.missing_enabled", "缺少 enabled"))
 			return
 		}
 		if name != "openvpn" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "只有 OpenVPN 支持 LZO 压缩开关"})
+			writeErr(w, errBadRequest("service.lzo_unsupported", "只有 OpenVPN 支持 LZO 压缩开关"))
 			return
 		}
 		if err := a.setOpenVPNLZO(*req.Enabled); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeErr(w, asInternal("service.apply", err))
 			return
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("OpenVPN LZO 压缩%s", map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("enabled=%t remote=%s", *req.Enabled, clientIP(r)))
@@ -816,12 +816,12 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Action == "autostart" {
 		if req.Enabled == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 enabled"})
+			writeErr(w, errBadRequest("service.missing_enabled", "缺少 enabled"))
 			return
 		}
 		if err := a.setServiceAutostart(name, *req.Enabled); err != nil {
 			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 开机启动设置失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, clientIP(r)))
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeErr(w, asInternal("service.autostart", err))
 			return
 		}
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 开机启动%s", serviceLabel(name), map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, clientIP(r)))
@@ -830,7 +830,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Action == "" {
 		if req.Enabled == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 action 或 enabled"})
+			writeErr(w, errBadRequest("service.missing_action", "缺少 action 或 enabled"))
 			return
 		}
 		if *req.Enabled {
@@ -840,12 +840,12 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Action != "start" && req.Action != "stop" && req.Action != "restart" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action 只能是 start/stop/restart"})
+		writeErr(w, errBadRequest("service.invalid_action", "action 只能是 start/stop/restart"))
 		return
 	}
 	if err := a.setService(name, req.Action != "stop"); err != nil {
 		a.appendEventC("error", "service", fmt.Sprintf("服务 %s %s 失败: %v", serviceLabel(name), req.Action, err), "service="+name+" action="+req.Action+" remote="+clientIP(r))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeErr(w, asInternal("service.apply", err))
 		return
 	}
 	a.setUserEnabledFlag(name, req.Action != "stop")
