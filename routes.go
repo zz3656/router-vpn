@@ -132,8 +132,17 @@ func serve() {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
+	tlsCert, tlsKey, useTLS := panelTLSConfig()
+	if (strings.TrimSpace(os.Getenv("ROUTER_VPN_TLS_CERT")) == "") != (strings.TrimSpace(os.Getenv("ROUTER_VPN_TLS_KEY")) == "") {
+		log.Fatalf("ROUTER_VPN_TLS_CERT 与 ROUTER_VPN_TLS_KEY 需要同时设置")
+	}
 	errCh := make(chan error, 1)
 	go func() {
+		if useTLS {
+			log.Printf("RouterVPN panel listening on https://%s", listenAddr)
+			errCh <- srv.ListenAndServeTLS(tlsCert, tlsKey)
+			return
+		}
 		log.Printf("RouterVPN panel listening on %s", listenAddr)
 		errCh <- srv.ListenAndServe()
 	}()
