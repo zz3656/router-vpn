@@ -259,7 +259,9 @@
     // 用量、规则、更新）在首屏、切页和操作后由 loadData 全量获取。
     const LIVE_REFRESH_PAGES = ['overview', 'connections', 'services', 'settings'];
     async function refreshOverviewData() {
-      if (!S.user || !S.autoRefresh || S.autoBusy || document.visibilityState === 'hidden') return;
+      // 自动轮询只针对概览页的实时监控数据；其它页面只在操作/切页时由 loadData 刷新，
+      // 避免在用户/计费/日志等编辑页面后台重复拉取、重建界面（Phase 6d）。
+      if (!S.user || !S.autoRefresh || S.autoBusy || S.page !== 'overview' || document.visibilityState === 'hidden') return;
       if (document.querySelector('dialog[open]')) return;
       if (S.drawer && S.drawerDirty) return;
       const active = document.activeElement;
@@ -367,15 +369,17 @@
         clearInterval(autoRefreshTimer);
         autoRefreshTimer = null;
       }
-      if (!S.autoRefresh) return;
+      // 自动刷新只在概览页运行：其它页面没有实时监控数据，后台轮询只会让列表操作
+      // （加/删用户、改计费）看起来卡顿。
+      if (!S.autoRefresh || !S.user || S.page !== 'overview') return;
       autoRefreshTimer = setInterval(() => {
-        if (S.user) refreshOverviewData();
+        if (S.user && S.page === 'overview') refreshOverviewData();
       }, S.refreshInterval * 1000);
     }
 
-    function initRefreshControls() {
-      S.autoRefresh = readAutoRefresh();
-      S.refreshInterval = readRefreshInterval();
+    // 刷新控制区在概览页「实时监控」卡片头里，随整页渲染重建，所以每次渲染后重新
+    // 绑定（老节点随 innerHTML 一起丢弃，不会叠加监听）。
+    function bindRefreshControls() {
       const toggle = $('#auto-refresh-toggle');
       if (toggle) {
         toggle.addEventListener('change', () => {
@@ -398,6 +402,14 @@
           if (S.user) refreshOverviewData();
         });
       }
+      const refreshBtn = $('#refresh-btn');
+      if (refreshBtn) refreshBtn.addEventListener('click', () => loadData(true));
+    }
+
+    function initRefreshControls() {
+      S.autoRefresh = readAutoRefresh();
+      S.refreshInterval = readRefreshInterval();
+      bindRefreshControls();
       syncRefreshControls();
       scheduleAutoRefresh();
     }
@@ -487,6 +499,9 @@
       else if (S.page === 'logs') { renderView(renderLogs()); syncEventRows(); }
       else if (S.page === 'settings') { renderView(renderSettings()); bindSettingsPage(); }
       else { renderView(renderOverview()); syncDashboardUI(); }
+      bindRefreshControls();
+      syncRefreshControls();
+      scheduleAutoRefresh();
     }
 
     const DISMISSED_PROBLEMS_KEY = 'rv_dismissed_problems_v1';
