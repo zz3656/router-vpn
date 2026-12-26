@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEventLogPersistsAndTrims(t *testing.T) {
@@ -15,8 +16,9 @@ func TestEventLogPersistsAndTrims(t *testing.T) {
 
 	app := &App{}
 	for i := 0; i < maxEventLog+5; i++ {
-		app.appendEventLockedC("info", "auth", fmt.Sprintf("msg-%d", i), "remote=192.0.2.10")
+		app.appendEventC("info", "auth", fmt.Sprintf("msg-%d", i), "remote=192.0.2.10")
 	}
+	app.flushEventsNow()
 	info, err := os.Stat(eventsPath)
 	if err != nil {
 		t.Fatalf("events file missing: %v", err)
@@ -68,5 +70,32 @@ func TestLoadEventsInvalidFileIsEmpty(t *testing.T) {
 	}
 	if events := loadEventsFile(filepath.Join(t.TempDir(), "missing.json")); len(events) != 0 {
 		t.Fatalf("missing event log should load empty, got %+v", events)
+	}
+}
+
+func TestEventLogCoalescedFlush(t *testing.T) {
+	oldPath, oldDelay := eventsPath, eventsFlushDelay
+	eventsPath = filepath.Join(t.TempDir(), "events.json")
+	eventsFlushDelay = 20 * time.Millisecond
+	defer func() { eventsPath, eventsFlushDelay = oldPath, oldDelay }()
+
+	app := &App{}
+	for i := 0; i < 50; i++ {
+		app.appendEventC("info", "client", fmt.Sprintf("burst-%d", i), "")
+	}
+	// 突发事件只在内存累积，随后由合并写盘一次落盘，顺序与数量不能丢。
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		loaded := loadEventsFile(eventsPath)
+		if len(loaded) == 50 {
+			if loaded[0].Message != "burst-0" || loaded[49].Message != "burst-49" {
+				t.Fatalf("unexpected persisted range: first=%q last=%q", loaded[0].Message, loaded[49].Message)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("debounced flush did not persist events, got %d", len(loaded))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

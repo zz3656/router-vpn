@@ -92,6 +92,14 @@ type App struct {
 	sessionCacheMu sync.Mutex
 	sessionCache   []VPNSession
 	sessionCacheAt time.Time
+
+	// events.json 合并写盘（1s）：连接/断开会短时间触发大量事件，逐条持 a.mu
+	// 整写最多 1000 条并 fsync 会拖住所有请求。eventsFileMu 串行化文件写，
+	// 锁顺序固定 eventsFileMu → a.mu；下面三个字段由 a.mu 保护。
+	eventsFileMu    sync.Mutex
+	eventsDirty     bool
+	eventsTimer     *time.Timer
+	eventsFlushPath string
 }
 
 // invalidateCaches bumps the cache generations so the next read recomputes

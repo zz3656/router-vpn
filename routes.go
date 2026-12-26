@@ -168,6 +168,7 @@ func serve() {
 			a.system.flushHistory()
 		}
 		a.appendEvent("info", "面板停止")
+		a.flushEventsNow()
 	}
 }
 
