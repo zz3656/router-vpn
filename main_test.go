@@ -577,11 +577,15 @@ func TestNATScriptOpensUFWPorts(t *testing.T) {
 		"ip rule add from 10.8.0.0/24 lookup main pref 8000",
 		"ip rule add from 10.66.0.0/24 lookup main pref 8001",
 		"ip rule add from 10.77.0.0/24 lookup main pref 8002",
-		"ufw status", "8080/tcp", "1194/udp", "1701/udp", "500/udp", "4500/udp", "51820/udp",
+		"ufw status", "1194/udp", "1701/udp", "500/udp", "4500/udp", "51820/udp",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("nat.sh missing %q", want)
 		}
+	}
+	// 面板端口绝不自动放行：暴露管理面必须是运维的显式决定（Phase 4b）。
+	if strings.Contains(script, "8080/tcp") || strings.Contains(script, "for rule in 8080") {
+		t.Errorf("nat.sh must not open the panel port:\n%s", script)
 	}
 	custom := config.NATScriptText(domain.State{OpenVPNPort: 8443})
 	if !strings.Contains(custom, "8443/udp") || strings.Contains(custom, "1194/udp") {
@@ -597,11 +601,8 @@ func TestPanelPortSetting(t *testing.T) {
 		t.Fatalf("custom panel port = %d, want 28472", got)
 	}
 	nat := config.NATScriptText(domain.State{PanelPort: 28472})
-	if !strings.Contains(nat, "for rule in 28472/tcp ") {
-		t.Fatalf("NAT script should open custom panel port:\n%s", nat)
-	}
-	if strings.Contains(nat, "for rule in 8080/tcp ") {
-		t.Fatalf("NAT script should not hardcode 8080 when panel port is custom")
+	if strings.Contains(nat, "28472") || strings.Contains(nat, "8080") {
+		t.Fatalf("NAT script must not reference the panel port at all:\n%s", nat)
 	}
 }
 
