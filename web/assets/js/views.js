@@ -340,7 +340,6 @@
       const wgPort = servicePort('wireguard', status);
       const panelPort = Number(status.panel_port || 8080);
       const dns = (status.dns || []).join(', ');
-      const psk = status.l2tp_psk || '';
       const wgPublic = status.wg_server_public_key || '';
       const ca = status.openvpn_ca || '';
       const upd = S.update || {};
@@ -427,7 +426,7 @@
         <section class="section">
           <div class="section-head"><h2>访问信息与凭据</h2><span class="subtle">凭据只显示在当前页面</span></div>
           <div class="panel info-list">
-            <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK</span><div class="password-line"><code id="settings-compat-psk" data-psk="${esc(psk)}">••••••••</code><button type="button" id="toggle-settings-psk">显示</button><button type="button" data-copy="${esc(psk)}">复制</button></div></div>
+            <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK。点“显示”或“复制”时才向服务端索取，并记入审计日志</span><div class="password-line"><code id="settings-compat-psk">••••••••</code><button type="button" id="toggle-settings-psk">显示</button><button type="button" id="copy-settings-psk">复制</button></div></div>
             <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
             <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
             <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
@@ -600,12 +599,44 @@
         const input = $('#settings-panel-port');
         if (input) input.value = generateRandomPort('panel', input.value);
       });
+      // 全局兼容 PSK 不再随 /api/status、/api/settings 下发（那两个端点每 2 秒
+      // 轮询一次）：点「显示」「复制」时才读 GET /api/settings/l2tp-psk，服务端
+      // 每次读取都写审计事件。
       const compatPSK = $('#settings-compat-psk');
       const togglePSKBtn = $('#toggle-settings-psk');
-      if (compatPSK && togglePSKBtn) togglePSKBtn.addEventListener('click', () => {
-        const hidden = compatPSK.textContent === '••••••••';
-        compatPSK.textContent = hidden ? (compatPSK.dataset.psk || '—') : '••••••••';
-        togglePSKBtn.textContent = hidden ? '隐藏' : '显示';
+      const copyPSKBtn = $('#copy-settings-psk');
+      const fetchCompatPSK = async () => {
+        const data = await api('/api/settings/l2tp-psk');
+        return String((data && data.l2tp_psk) || '');
+      };
+      if (compatPSK && togglePSKBtn) togglePSKBtn.addEventListener('click', async () => {
+        if (compatPSK.textContent !== '••••••••') {
+          compatPSK.textContent = '••••••••';
+          togglePSKBtn.textContent = '显示';
+          return;
+        }
+        togglePSKBtn.disabled = true;
+        try {
+          compatPSK.textContent = (await fetchCompatPSK()) || '—';
+          togglePSKBtn.textContent = '隐藏';
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          togglePSKBtn.disabled = false;
+        }
+      });
+      if (copyPSKBtn) copyPSKBtn.addEventListener('click', async () => {
+        copyPSKBtn.disabled = true;
+        try {
+          const value = await fetchCompatPSK();
+          if (!value) { showToast('当前没有全局兼容 PSK', 'error'); return; }
+          const ok = await copyText(value);
+          showToast(ok ? '兼容 PSK 已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          copyPSKBtn.disabled = false;
+        }
       });
       const passwordBtn = $('#settings-password-btn');
       if (passwordBtn) passwordBtn.addEventListener('click', openPasswordDialog);

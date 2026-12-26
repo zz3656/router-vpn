@@ -17,14 +17,10 @@ import (
 func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		// 列表只回脱敏 DTO：口令、PSK、私钥都不出服务端，凭据走
+		// GET /api/users/{name}/credentials（带审计）。
 		a.mu.Lock()
-		users := make([]User, len(a.State.Users))
-		copy(users, a.State.Users)
-		for i := range users {
-			if users[i].L2TPPSK == "" {
-				users[i].L2TPPSK = a.State.L2TPPSK
-			}
-		}
+		users := toUserDTOs(a.State.Users)
 		a.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"users": users})
 	case http.MethodPost:
@@ -73,7 +69,7 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 	default:
 		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
@@ -153,7 +149,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+			writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 			return
 		default:
 			writeMethodNotAllowed(w, http.MethodDelete, http.MethodPatch)
@@ -178,7 +174,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 		return
 	}
 	if r.Method == http.MethodPost && parts[1] == "reset-wireguard" {
@@ -187,7 +183,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"user": user})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"user": toUserDTO(user)})
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -213,8 +209,10 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	serverWGPublic := a.State.WGServerPublicKey
 	dns := append([]string(nil), a.State.DNS...)
 	l2tpPSK := ""
+	pskSource := "none"
 	if user != nil {
 		l2tpPSK = userL2TPPSK(*user, a.State)
+		pskSource = l2tpPSKSource(*user, a.State)
 	}
 	a.mu.Unlock()
 	if user == nil {
@@ -222,6 +220,14 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch parts[1] {
+	case "credentials":
+		a.auditCredentialRead(r, name, "账号凭据（密码 / L2TP PSK）")
+		writeJSON(w, http.StatusOK, userCredentials{
+			Username:      name,
+			Password:      user.Password,
+			L2TPPSK:       l2tpPSK,
+			L2TPPSKSource: pskSource,
+		})
 	case "openvpn":
 		if !user.allowsService("openvpn") {
 			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
@@ -232,6 +238,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, asInternal("user.openvpn_config", err))
 			return
 		}
+		a.auditCredentialRead(r, name, "OpenVPN 配置文件")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.ovpn"`, name))
 		_, _ = io.WriteString(w, cfg)
@@ -240,17 +247,20 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 WireGuard 服务"))
 			return
 		}
+		a.auditCredentialRead(r, name, "WireGuard 配置文件")
 		cfg := wireGuardClientConfig(publicHost, wgPort, serverWGPublic, *user, dns, wgAdv)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, name))
 		_, _ = io.WriteString(w, cfg)
 	case "authinfo":
+		a.auditCredentialRead(r, name, "接入信息（含口令 / PSK / 私钥）")
 		writeJSON(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})
 	case "ikuai-openvpn":
 		if !user.allowsService("openvpn") {
 			writeErr(w, errForbidden("user.service_disabled", "该账号未开通 OpenVPN 服务"))
 			return
 		}
+		a.auditCredentialRead(r, name, "爱快 OpenVPN 填写向导（含客户端私钥）")
 		writeJSON(w, http.StatusOK, ikuaiOpenVPNGuide(ikuaiGuideInput{
 			Host:     publicHost,
 			Port:     ovpnPort,
@@ -309,6 +319,14 @@ func userL2TPPSK(u User, st State) string {
 		return psk
 	}
 	return strings.TrimSpace(st.L2TPPSK)
+}
+
+// auditCredentialRead 记录一次凭据导出：谁、从哪个 IP、导出了哪个账号的哪类
+// 凭据。凭据端点是只读 GET，而 withAccessLog 只记非 GET 与 5xx，所以留痕必须
+// 在 handler 里显式做。调用方必须已经释放 a.mu（appendEventC 自己会加锁）。
+func (a *App) auditCredentialRead(r *http.Request, username, what string) {
+	a.appendEventC("info", "audit", fmt.Sprintf("导出凭据：%s（%s）", what, username),
+		"user="+username+" kind="+what+" ip="+clientIP(r))
 }
 
 func (a *App) addUser(username, password, billingRuleID string, allowedServices []string, maxSessions int, note, l2tpPSK string) (User, error) {

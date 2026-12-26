@@ -35,7 +35,6 @@
       const openAllowed = allowed.includes('openvpn');
       const l2tpAllowed = allowed.includes('l2tp');
       const wgAllowed = allowed.includes('wireguard');
-      const l2tpPSK = user.l2tp_psk || (S.status && S.status.l2tp_psk) || '';
       S.drawerDirty = false;
       const activeUserSessions = (S.sessions || []).filter((sess) => sess.online && sess.username === user.username);
       const activeL2TPSession = activeUserSessions.find((sess) => sess.protocol === 'l2tp');
@@ -124,19 +123,19 @@
           <div class="drawer-section">
             <h3>账号凭据</h3>
             <div class="field"><label>当前密码</label><div class="password-line">
-              <code class="password-value" id="user-password" data-password="${esc(user.password)}">••••••••</code>
+              <code class="password-value" id="user-password">••••••••</code>
               <button type="button" id="toggle-password">显示</button>
-              <button type="button" data-copy="${esc(user.password)}">复制</button>
-            </div></div>
+              <button type="button" id="copy-password">复制</button>
+            </div><div class="subtle">凭据按需读取：点“显示”或“复制”时才向服务端索取，并记入审计日志。</div></div>
             <div class="field-row">
               <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password" title="随机生成密码">随机</button></div></div>
               <button type="button" id="reset-password-submit" class="primary">重置密码</button>
             </div>
-            <div class="field"><label>L2TP 预共享密钥（个人）</label><div class="password-line">
-              <code class="password-value" id="user-l2tp-psk" data-psk="${esc(l2tpPSK)}">••••••••</code>
+            <div class="field"><label>L2TP 预共享密钥</label><div class="password-line">
+              <code class="password-value" id="user-l2tp-psk">••••••••</code>
               <button type="button" id="toggle-l2tp-psk">显示</button>
-              <button type="button" data-copy="${esc(l2tpPSK)}">复制</button>
-            </div><div class="subtle">${l2tpAllowed ? '该用户独立的 L2TP/IPsec 预共享密钥。' : '未开通 L2TP，此密钥暂不生效。'}</div></div>
+              <button type="button" id="copy-l2tp-psk">复制</button>
+            </div><div class="subtle" id="user-l2tp-psk-note">${l2tpAllowed ? (user.has_l2tp_psk ? '该用户独立的 L2TP/IPsec 预共享密钥。' : '该账号没有个人 PSK，拨号时使用全局兼容 PSK。') : '未开通 L2TP，此密钥暂不生效。'}</div></div>
             <div class="field-row">
               <div class="field"><label for="reset-l2tp-psk-input">设置新 L2TP PSK</label><div class="password-input-line"><input id="reset-l2tp-psk-input" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" required><button type="button" id="reset-random-l2tp-psk" title="随机生成 L2TP 预共享密钥">随机</button></div></div>
               <button type="button" id="reset-l2tp-psk-submit" class="primary">重置 PSK</button>
@@ -194,6 +193,7 @@
       $('#drawer-discard').addEventListener('click', () => { S.drawerDirty = false; renderDrawer(); });
       document.querySelectorAll('[data-drawer-tab]').forEach((btn) => btn.addEventListener('click', () => setDrawerTab(btn.dataset.drawerTab)));
       $('#toggle-password').addEventListener('click', toggleUserPassword);
+      $('#copy-password').addEventListener('click', () => copyUserCredential('password', '密码'));
       $('#reset-password-submit').addEventListener('click', (ev) => { ev.preventDefault(); resetUserPassword(ev); });
       const resetRandomBtn = $('#reset-random-password');
       if (resetRandomBtn) resetRandomBtn.addEventListener('click', () => {
@@ -201,6 +201,7 @@
         $('#reset-password-input').type = 'text';
       });
       $('#toggle-l2tp-psk').addEventListener('click', toggleUserL2TPPSK);
+      $('#copy-l2tp-psk').addEventListener('click', () => copyUserCredential('l2tp_psk', 'L2TP 预共享密钥'));
       $('#reset-l2tp-psk-submit').addEventListener('click', (ev) => { ev.preventDefault(); resetUserL2TPPSK(ev); });
       const resetRandomPSKBtn = $('#reset-random-l2tp-psk');
       if (resetRandomPSKBtn) resetRandomPSKBtn.addEventListener('click', () => {
@@ -426,6 +427,7 @@
       S.drawer = null;
       S.drawerDirty = false;
       S.wizard = null;
+      S.creds = null; // 按需读取的凭据只活在抽屉打开期间
       const drawer = $('#drawer');
       if (drawer && drawer.open) drawer.close();
       document.body.style.overflow = '';
@@ -687,20 +689,89 @@
       }
     }
 
-    function toggleUserPassword() {
-      const el = $('#user-password');
-      if (!el) return;
-      const hidden = el.textContent === '••••••••' || el.textContent === '********';
-      el.textContent = hidden ? el.dataset.password : '••••••••';
-      $('#toggle-password').textContent = hidden ? '隐藏' : '显示';
+    // 凭据按需读取：列表与详情响应都不再带口令/PSK，只有这里会向
+    // GET /api/users/{name}/credentials 索取（服务端每次读取都写审计事件）。
+    // 结果只放在内存里，抽屉关闭即丢弃，不会再进 DOM 属性。
+    async function fetchUserCredentials(username, force) {
+      if (!username) throw new Error('缺少用户名');
+      if (!S.creds) S.creds = {};
+      if (!force && S.creds[username]) return S.creds[username];
+      const data = await api('/api/users/' + encodeURIComponent(username) + '/credentials');
+      S.creds[username] = data || {};
+      return S.creds[username];
     }
 
-    function toggleUserL2TPPSK() {
+    function credentialValue(creds, field) {
+      return field === 'password' ? String(creds.password || '') : String(creds.l2tp_psk || '');
+    }
+
+    function l2tpPSKSourceText(source) {
+      if (source === 'user') return '当前生效：该用户的个人 L2TP/IPsec 预共享密钥。';
+      if (source === 'global') return '当前生效：全局兼容 PSK（该账号没有个人 PSK）。建议在下方重置为个人 PSK。';
+      return '未设置 L2TP 预共享密钥。';
+    }
+
+    function isMasked(el) {
+      return el.textContent === '••••••••' || el.textContent === '********';
+    }
+
+    async function toggleUserPassword() {
+      const el = $('#user-password');
+      const btn = $('#toggle-password');
+      if (!el || !btn) return;
+      if (!isMasked(el)) {
+        el.textContent = '••••••••';
+        btn.textContent = '显示';
+        return;
+      }
+      if (!S.drawer || !S.drawer.username) return;
+      btn.disabled = true;
+      try {
+        const creds = await fetchUserCredentials(S.drawer.username, false);
+        el.textContent = credentialValue(creds, 'password') || '—';
+        btn.textContent = '隐藏';
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function toggleUserL2TPPSK() {
       const el = $('#user-l2tp-psk');
-      if (!el) return;
-      const hidden = el.textContent === '••••••••' || el.textContent === '********';
-      el.textContent = hidden ? (el.dataset.psk || '—') : '••••••••';
-      $('#toggle-l2tp-psk').textContent = hidden ? '隐藏' : '显示';
+      const btn = $('#toggle-l2tp-psk');
+      if (!el || !btn) return;
+      if (!isMasked(el)) {
+        el.textContent = '••••••••';
+        btn.textContent = '显示';
+        return;
+      }
+      if (!S.drawer || !S.drawer.username) return;
+      btn.disabled = true;
+      try {
+        const creds = await fetchUserCredentials(S.drawer.username, false);
+        el.textContent = credentialValue(creds, 'l2tp_psk') || '—';
+        btn.textContent = '隐藏';
+        const note = $('#user-l2tp-psk-note');
+        if (note) note.textContent = l2tpPSKSourceText(creds.l2tp_psk_source);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function copyUserCredential(field, label) {
+      if (!S.drawer || !S.drawer.username) return;
+      try {
+        const creds = await fetchUserCredentials(S.drawer.username, false);
+        const value = credentialValue(creds, field);
+        if (!value) { showToast('该账号没有可复制的' + label, 'error'); return; }
+        const ok = await copyText(value);
+        showToast(ok ? label + ' 已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
     }
 
     async function resetUserL2TPPSK(ev) {
@@ -720,6 +791,7 @@
         await api('/api/users/' + encodeURIComponent(username), { method: 'PATCH', body: JSON.stringify({ l2tp_psk: psk }) });
         showToast('L2TP 预共享密钥已更新', 'success');
         await loadData();
+        if (S.creds) delete S.creds[username]; // 旧值已失效，下次显示重新读取
         if (S.drawer && S.drawer.username === username) renderDrawer();
       } catch (e) {
         if (err) err.textContent = e.message;
@@ -743,6 +815,12 @@
         $('#reset-password-input').value = '';
         showToast('密码已更新', 'success');
         await loadData();
+        if (S.creds) delete S.creds[username]; // 旧值已失效，下次显示重新读取
+        // 不整页重绘：其它分区可能有未保存的修改，这里只把已显示的旧密码遮回去。
+        const shownPassword = $('#user-password');
+        if (shownPassword) shownPassword.textContent = '••••••••';
+        const togglePasswordBtn = $('#toggle-password');
+        if (togglePasswordBtn) togglePasswordBtn.textContent = '显示';
       } catch (err) {
         drawerError(err.message);
       }
