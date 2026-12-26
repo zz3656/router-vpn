@@ -25,6 +25,8 @@ var (
 	historyPath = envOrDefault("ROUTER_VPN_HISTORY", filepath.Join(filepath.Dir(statePath), "history.json"))
 	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "")
 	eventsPath  = envOrDefault("ROUTER_VPN_EVENTS", filepath.Dir(statePath)+"/events.json")
+	// loginLockPath 持久化登录限速与账号锁定状态（Phase 4d）：面板重启不会清空锁定。
+	loginLockPath = envOrDefault("ROUTER_VPN_LOGIN_LOCK", filepath.Join(filepath.Dir(statePath), "login-lock.json"))
 )
 
 func envOrDefault(key, fallback string) string {
