@@ -63,7 +63,7 @@ func TestLoginLimiterWindowExpires(t *testing.T) {
 
 func TestHandleLoginRateLimitsByRemoteIP(t *testing.T) {
 	app := &App{
-		State:    domain.State{Schema: 3, AdminUser: "admin", AdminPassword: "correct-password"},
+		State:    domain.State{Schema: 3, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("correct-password")},
 		sessions: make(map[string]*adminSession),
 	}
 	badBody := `{"username":"admin","password":"wrong"}`

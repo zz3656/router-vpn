@@ -248,6 +248,11 @@ func normalizeState(st *domain.State) bool {
 		st.Schema = 11
 		changed = true
 	}
+	// 任何版本都不允许残留明文 admin_password（手工改过的 state 也在启动时迁移）。
+	if st.AdminPassword != "" {
+		setAdminPassword(st, st.AdminPassword)
+		changed = true
+	}
 	return changed
 }
 
@@ -420,6 +425,13 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.loginLimits().succeed(ip)
+	if adminPasswordNeedsUpgrade(a.State.AdminPasswordHash) {
+		// 旧哈希（加盐单次 SHA-256 或迭代次数偏低）在登录成功后顺手升级。
+		setAdminPassword(&a.State, req.Password)
+		if err := a.saveLocked(); err != nil {
+			log.Printf("admin password hash upgrade warning: %v", err)
+		}
+	}
 	for token, old := range a.sessions {
 		if now.After(old.Expires) {
 			delete(a.sessions, token)

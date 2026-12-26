@@ -441,7 +441,7 @@ func TestIsHTTPSRequest(t *testing.T) {
 func TestLoginCookieSecureFlag(t *testing.T) {
 	newApp := func() *App {
 		return &App{
-			State:    domain.State{Schema: 3, AdminUser: "admin", AdminPassword: "pass"},
+			State:    domain.State{Schema: 3, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("pass")},
 			sessions: make(map[string]*adminSession),
 		}
 	}
@@ -514,7 +514,7 @@ func TestHandleSessionCloseValidation(t *testing.T) {
 
 func TestWithSessionRejectsMissingCSRF(t *testing.T) {
 	app := &App{
-		State:    domain.State{AdminUser: "admin", AdminPassword: "pass"},
+		State:    domain.State{AdminUser: "admin", AdminPasswordHash: hashAdminPassword("pass")},
 		sessions: map[string]*adminSession{},
 	}
 	called := false
