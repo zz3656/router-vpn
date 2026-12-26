@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"router-vpn/internal/store"
 )
 
 // HistorySeriesPoint is one sampled (or averaged) point of host history used
@@ -226,18 +228,8 @@ func (s *SystemSampler) persistHistoryLocked() {
 		return
 	}
 	file := persistedHistory{Version: 1, SavedAt: time.Now().Unix(), Points: s.minuteHistory, RawPoints: s.rawHistory}
-	data, err := json.Marshal(file)
-	if err != nil {
-		log.Printf("history encode warning: %v", err)
-		return
-	}
-	tmp := s.historyPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	if err := store.WriteJSON(s.historyPath, file, store.FilePerm); err != nil {
 		log.Printf("history write warning: %v", err)
-		return
-	}
-	if err := os.Rename(tmp, s.historyPath); err != nil {
-		log.Printf("history rename warning: %v", err)
 	}
 }
 

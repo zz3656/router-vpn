@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"router-vpn/internal/store"
 )
 
 const (
@@ -221,34 +223,7 @@ func (m *UsageManager) saveLocked() error {
 	if m.path == "" {
 		return nil
 	}
-	data, err := json.Marshal(m.store)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(m.path), 0700); err != nil {
-		return err
-	}
-	tmp := m.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	_ = f.Sync()
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	_ = os.Chmod(tmp, 0600)
-	if err := os.Rename(tmp, m.path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return store.WriteJSON(m.path, m.store, store.FilePerm)
 }
 
 func usageCursorKey(s VPNSession) string {
