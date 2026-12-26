@@ -191,7 +191,7 @@
         dropdown: inDropdown ? `下拉直接选 ${cipher}` : `下拉里没看到 ${cipher}`,
         note: inDropdown
           ? '不要选 BF/DES/RC2/CAST5/SEED 等老算法或 none（服务端 data-ciphers 不含它们，握手会失败）'
-          : `用「附加配置」写 cipher ${cipher} 兜底，或把服务端 data-ciphers 首选改成 AES-256-GCM`,
+          : `用「附加配置」写 cipher ${cipher} 兜底，或把服务端加密算法改成 AES-256-GCM`,
         extra_config: inDropdown ? '一般不用填' : `必填：cipher ${cipher}`,
       };
     }

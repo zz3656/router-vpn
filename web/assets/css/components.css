@@ -138,6 +138,7 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 .field { display: flex; flex-direction: column; gap: 5px; }
+.field-hint { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .unit-input { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .unit-input input { flex: 1 1 0; min-width: 0; }
 .unit-input select { flex: 0 0 auto; width: auto; min-width: 108px; }
@@ -242,7 +243,6 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 
 .service-config-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); }
 .service-config-bar .btn-sm { height: 29px; width: auto; align-self: center; line-height: 1; padding: 0 12px; }
-.adv-ciphers { display: flex; flex-wrap: wrap; gap: 10px 16px; }
 
 /* 爱快 OpenVPN 填写向导（用户详情抽屉 + 服务页预览卡） */
 .ikuai-compat { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }

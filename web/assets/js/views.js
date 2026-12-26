@@ -434,9 +434,9 @@
                 <span class="subtle">IPv4，逗号或空格分隔，最多 4 个。</span>
               </div>
               <div class="field">
-                <label for="settings-panel-port">面板监听端口（1024-65535）</label>
+                <label for="settings-panel-port">面板监听端口</label>
                 <div class="password-input-line"><input id="settings-panel-port" type="number" min="1024" max="65535" step="1" value="${panelPort}" inputmode="numeric"><button type="button" id="settings-panel-port-random" title="随机生成非常用端口">随机</button></div>
-                <span class="subtle">保存后自动放行防火墙并重启面板；当前页面会跳转到新端口。请勿与 VPN 服务端口或 500/4500 冲突。</span>
+                <span class="field-hint">范围 1024–65535。保存后自动放行防火墙并重启面板；当前页面会跳转到新端口。请勿与 VPN 服务端口或 500/4500 冲突。</span>
               </div>
             </div>
             <p class="subtle">保存后，DNS 变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。各协议监听端口请在“服务”页面分别修改。</p>
@@ -452,7 +452,7 @@
           <form class="panel settings-form" id="entry-form" autocomplete="off">
             <label class="service-check"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span>启用安全入口</span></label>
             <div class="field-row">
-              <div class="field"><label for="entry-path">安全入口（6-32 位小写字母或数字）</label><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="至少 6 位"></div>
+              <div class="field"><label for="entry-path">安全入口</label><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="至少 6 位"><span class="field-hint">6-32 位小写字母或数字</span></div>
               <div class="field"><label>&nbsp;</label><button type="button" id="entry-gen">随机生成</button></div>
             </div>
             <div class="subtle">安全访问地址：<code id="entry-url">${esc(entryUrl || '（未启用）')}</code> ${entryUrl ? `<button type="button" class="btn-sm" data-copy="${esc(entryUrl)}">复制</button>` : ''}</div>

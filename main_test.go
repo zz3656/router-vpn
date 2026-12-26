@@ -1016,6 +1016,11 @@ func TestNormalizeOpenVPNAdvanced(t *testing.T) {
 	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{DataCiphers: []string{"BF-CBC"}}); err == nil {
 		t.Error("legacy BF-CBC cipher should be rejected")
 	}
+	for _, c := range []string{"AES-192-GCM", "AES-192-CBC", "CHACHA20-POLY1305", "CAMELLIA-256-CBC", "CAMELLIA-192-CBC", "CAMELLIA-128-CBC"} {
+		if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{DataCiphers: []string{c}}); err != nil {
+			t.Errorf("cipher %s should be allowed: %v", c, err)
+		}
+	}
 	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{PushRoutes: []string{"bad-route"}}); err == nil {
 		t.Error("invalid push route should be rejected")
 	}
