@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -150,5 +151,109 @@ func TestHostOctet(t *testing.T) {
 		if got := domain.HostOctet(c.address, "10.66.0"); got != c.host {
 			t.Errorf("HostOctet(%q) = %d, want %d", c.address, got, c.host)
 		}
+	}
+}
+
+// TestLoginAccountLockAcrossIPs：账号维度锁定——多个 IP 各试一次永远不触发 IP
+// 锁定，但累计到账号阈值后该账号被锁；锁定状态落盘，重启面板后仍然生效（Phase 4d）。
+func TestLoginAccountLockAcrossIPs(t *testing.T) {
+	oldPath := loginLockPath
+	loginLockPath = filepath.Join(t.TempDir(), "login-lock.json")
+	defer func() { loginLockPath = oldPath }()
+
+	mkApp := func() *App {
+		return &App{
+			State:    domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("correct-password")},
+			sessions: make(map[string]*adminSession),
+		}
+	}
+	app := mkApp()
+	post := func(a *App, remote, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+		req.RemoteAddr = remote
+		a.handleLogin(rec, req)
+		return rec
+	}
+	bad := `{"username":"admin","password":"wrong"}`
+	for i := 0; i < loginAccountFailureLimit-1; i++ {
+		if rec := post(app, fmt.Sprintf("198.51.100.%d:40000", i+1), bad); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	// 触发账号锁定的那一次直接回 429（每个 IP 只失败一次，所以不是 IP 锁定）。
+	if rec := post(app, fmt.Sprintf("198.51.100.%d:40000", loginAccountFailureLimit), bad); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("lock-triggering attempt: status = %d, want 429", rec.Code)
+	}
+	// 全新 IP + 正确密码也要被账号锁定拒绝。
+	if rec := post(app, "203.0.113.50:40000", `{"username":"admin","password":"correct-password"}`); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("account-locked login: status = %d, want 429", rec.Code)
+	}
+	// 模拟面板重启：新 App 实例从 loginLockPath 读回锁定。
+	restarted := mkApp()
+	if allowed, _ := restarted.loginLimits().allowKey(loginKeyUserPrefix+"admin", time.Now()); allowed {
+		t.Fatal("account lockout should survive a panel restart")
+	}
+}
+
+// TestLoginRejectsMalformedUsername：形状不对的用户名直接 401，不写事件（防日志注入
+// 与事件膨胀），也不消耗限速额度以外的资源。
+func TestLoginRejectsMalformedUsername(t *testing.T) {
+	app := &App{State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("x-pass-1234")},
+		sessions: map[string]*adminSession{}}
+	for _, name := range []string{"", "a\nb", "a b", strings.Repeat("x", 65), `ad"min`, "adm\tin"} {
+		body := fmt.Sprintf(`{"username":%q,"password":"x-pass-1234"}`, name)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+		app.handleLogin(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("username %q: status = %d, want 401", name, rec.Code)
+		}
+	}
+	app.mu.Lock()
+	events := len(app.events)
+	app.mu.Unlock()
+	if events != 0 {
+		t.Fatalf("malformed usernames must not append events, got %d", events)
+	}
+}
+
+// TestEntryGateRateLimitsProbing：安全入口被连续试探后，连正确的入口地址也先回
+// 404（不泄露入口是否存在），窗口过后才恢复（Phase 4d）。
+func TestEntryGateRateLimitsProbing(t *testing.T) {
+	oldPath := loginLockPath
+	loginLockPath = filepath.Join(t.TempDir(), "login-lock.json")
+	defer func() { loginLockPath = oldPath }()
+
+	app := &App{State: domain.State{Schema: 11, EntryEnabled: true, EntryPath: "abc12345"},
+		sessions: map[string]*adminSession{}}
+	gate := app.withEntryGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	hit := func(path string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "203.0.113.77:5555"
+		gate.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := hit("/abc12345"); code != http.StatusFound {
+		t.Fatalf("entry path status = %d, want 302", code)
+	}
+	for i := 0; i < entryMissLimit; i++ {
+		if code := hit("/"); code != http.StatusNotFound {
+			t.Fatalf("probe %d status = %d, want 404", i, code)
+		}
+	}
+	if code := hit("/abc12345"); code != http.StatusNotFound {
+		t.Fatalf("after probe limit, entry path status = %d, want 404", code)
+	}
+	// 另一个 IP 不受影响。
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/abc12345", nil)
+	req.RemoteAddr = "203.0.113.78:5555"
+	gate.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("other IP entry status = %d, want 302", rec.Code)
 	}
 }

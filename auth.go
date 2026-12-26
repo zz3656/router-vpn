@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"router-vpn/internal/domain"
 	"router-vpn/internal/store"
@@ -36,36 +37,110 @@ type adminSession struct {
 }
 
 type loginAttempt struct {
-	failures     int
-	windowStart  time.Time
-	blockedUntil time.Time
+	Failures     int       `json:"failures"`
+	WindowStart  time.Time `json:"window_start"`
+	BlockedUntil time.Time `json:"blocked_until"`
 }
 
-// loginLimiter throttles password guessing per client IP. It lives in panel
-// memory only, matching the in-memory admin session model.
+// 限速键前缀：同一张表里同时累计「按 IP」「按账号」「安全入口探测」三类计数。
+const (
+	loginKeyIPPrefix    = "ip:"
+	loginKeyUserPrefix  = "user:"
+	loginKeyEntryPrefix = "entry:"
+
+	// 账号维度阈值比 IP 维度宽：只有多台机器同时对同一个账号试错才会触发。
+	loginAccountFailureLimit  = 20
+	loginAccountFailureWindow = 15 * time.Minute
+	loginAccountLockoutPeriod = 15 * time.Minute
+
+	// 安全入口探测限速：同一 IP 在窗口内连续踩到 404 太多次就暂停处理入口请求。
+	entryMissLimit   = 30
+	entryMissWindow  = 10 * time.Minute
+	entryMissLockout = 10 * time.Minute
+)
+
+// loginLimiter throttles password guessing per client IP and per account, and
+// also rate-limits security-entry probing. Its state is persisted to
+// loginLockPath (0600) so a panel restart does not clear an active lockout
+// (Phase 4d).
 type loginLimiter struct {
 	mu       sync.Mutex
 	attempts map[string]*loginAttempt
 }
 
 func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{attempts: make(map[string]*loginAttempt)}
+	l := &loginLimiter{attempts: make(map[string]*loginAttempt)}
+	l.loadFromDisk()
+	return l
+}
+
+type loginLockFile struct {
+	Version  int                      `json:"version"`
+	Attempts map[string]*loginAttempt `json:"attempts"`
+}
+
+func (l *loginLimiter) loadFromDisk() {
+	if loginLockPath == "" {
+		return
+	}
+	data, err := os.ReadFile(loginLockPath)
+	if err != nil {
+		return
+	}
+	var f loginLockFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return
+	}
+	now := time.Now()
+	for key, a := range f.Attempts {
+		if a == nil {
+			continue
+		}
+		// 丢弃早已过期的记录，避免重启后被陈旧数据锁住。
+		if now.After(a.BlockedUntil) && now.Sub(a.WindowStart) > loginAccountFailureWindow {
+			continue
+		}
+		l.attempts[key] = a
+	}
+}
+
+// saveLocked 把未过期记录落盘（0600 + 原子写）。失败只记日志：限速不能因为
+// 磁盘问题把登录整个弄挂。
+func (l *loginLimiter) saveLocked(now time.Time) {
+	if loginLockPath == "" {
+		return
+	}
+	f := loginLockFile{Version: 1, Attempts: make(map[string]*loginAttempt)}
+	for key, a := range l.attempts {
+		if !now.Before(a.BlockedUntil) && now.Sub(a.WindowStart) > loginAccountFailureWindow {
+			continue
+		}
+		f.Attempts[key] = a
+	}
+	data, err := json.Marshal(f)
+	if err != nil {
+		return
+	}
+	if err := store.WriteFileAtomic(loginLockPath, data, 0600); err != nil {
+		log.Printf("login lock persist warning: %v", err)
+	}
 }
 
 // allow reports whether ip may try to log in at now; when denied it also
 // returns how long the caller should wait.
 func (l *loginLimiter) allow(ip string, now time.Time) (bool, time.Duration) {
+	return l.allowKey(loginKeyIPPrefix+ip, now)
+}
+
+func (l *loginLimiter) allowKey(key string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	a, ok := l.attempts[ip]
+	a, ok := l.attempts[key]
 	if !ok {
 		return true, 0
 	}
-	if now.Before(a.blockedUntil) {
-		return false, a.blockedUntil.Sub(now)
-	}
-	if now.Sub(a.windowStart) > loginFailureWindow {
-		delete(l.attempts, ip)
+	if now.Before(a.BlockedUntil) {
+		return false, a.BlockedUntil.Sub(now)
 	}
 	return true, 0
 }
@@ -73,35 +148,62 @@ func (l *loginLimiter) allow(ip string, now time.Time) (bool, time.Duration) {
 // fail records one failed attempt and reports whether this attempt triggered
 // a lockout.
 func (l *loginLimiter) fail(ip string, now time.Time) (locked bool) {
+	return l.failKey(loginKeyIPPrefix+ip, now, loginFailureLimit, loginFailureWindow, loginLockoutPeriod)
+}
+
+func (l *loginLimiter) failKey(key string, now time.Time, limit int, window, lockout time.Duration) (locked bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.attempts) > 512 {
-		for key, old := range l.attempts {
-			if now.After(old.blockedUntil) && now.Sub(old.windowStart) > 2*loginFailureWindow {
-				delete(l.attempts, key)
+		for k, old := range l.attempts {
+			if now.After(old.BlockedUntil) && now.Sub(old.WindowStart) > 2*loginAccountFailureWindow {
+				delete(l.attempts, k)
 			}
 		}
 	}
-	a := l.attempts[ip]
-	if a == nil || (!a.blockedUntil.IsZero() && !now.Before(a.blockedUntil)) ||
-		(a.blockedUntil.IsZero() && now.Sub(a.windowStart) > loginFailureWindow) {
-		a = &loginAttempt{windowStart: now}
-		l.attempts[ip] = a
+	a := l.attempts[key]
+	if a == nil || (!a.BlockedUntil.IsZero() && !now.Before(a.BlockedUntil)) ||
+		(a.BlockedUntil.IsZero() && now.Sub(a.WindowStart) > window) {
+		a = &loginAttempt{WindowStart: now}
+		l.attempts[key] = a
 	}
-	a.failures++
-	if a.failures >= loginFailureLimit {
-		a.failures = 0
-		a.windowStart = now
-		a.blockedUntil = now.Add(loginLockoutPeriod)
+	a.Failures++
+	if a.Failures >= limit {
+		a.Failures = 0
+		a.WindowStart = now
+		a.BlockedUntil = now.Add(lockout)
+		l.saveLocked(now)
 		return true
 	}
+	l.saveLocked(now)
 	return false
 }
 
 func (l *loginLimiter) succeed(ip string) {
+	l.clearKey(loginKeyIPPrefix + ip)
+}
+
+func (l *loginLimiter) clearKey(key string) {
 	l.mu.Lock()
-	delete(l.attempts, ip)
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	if _, ok := l.attempts[key]; ok {
+		delete(l.attempts, key)
+		l.saveLocked(time.Now())
+	}
+}
+
+// validLoginUsername 约束登录用户名的形状：用户名会写进日志与事件，放任任意字符
+// 会导致日志注入和事件膨胀（Phase 4d）。
+func validLoginUsername(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '"' || r == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 // clientIP returns the remote address of the direct TCP peer. Forwarded
@@ -400,12 +502,26 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
+	if !validLoginUsername(req.Username) {
+		// 用户名会写进日志和事件：形状不对直接拒绝，不落事件（防日志注入与事件膨胀）。
+		writeAPIError(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码错误")
+		return
+	}
 	ip := clientIP(r)
 	now := time.Now()
-	if allowed, wait := a.loginLimits().allow(ip, now); !allowed {
+	limits := a.loginLimits()
+	userKey := loginKeyUserPrefix + req.Username
+	if allowed, wait := limits.allow(ip, now); !allowed {
 		retryAfter := int(wait/time.Second) + 1
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeAPIError(w, http.StatusTooManyRequests, "auth.locked", fmt.Sprintf("登录失败次数过多，请在 %d 秒后重试", retryAfter))
+		return
+	}
+	if allowed, wait := limits.allowKey(userKey, now); !allowed {
+		// 账号维度锁定：换 IP 也救不了，必须等锁定过期。
+		retryAfter := int(wait/time.Second) + 1
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeAPIError(w, http.StatusTooManyRequests, "auth.locked", fmt.Sprintf("该账号登录失败次数过多，请在 %d 秒后重试", retryAfter))
 		return
 	}
 	a.mu.Lock()
@@ -415,16 +531,25 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		a.appendEventLockedC("warn", "auth", "管理员登录失败："+req.Username, "remote="+ip)
 		a.mu.Unlock()
-		if locked := a.loginLimits().fail(ip, now); locked {
+		lockedIP := limits.fail(ip, now)
+		lockedUser := limits.failKey(userKey, now, loginAccountFailureLimit, loginAccountFailureWindow, loginAccountLockoutPeriod)
+		if lockedIP {
 			a.appendEventC("warn", "auth", "登录失败次数过多，暂时拒绝客户端 "+ip, "remote="+ip)
 			w.Header().Set("Retry-After", strconv.Itoa(int(loginLockoutPeriod/time.Second)))
 			writeAPIError(w, http.StatusTooManyRequests, "auth.locked", "登录失败次数过多，请 5 分钟后再试")
 			return
 		}
+		if lockedUser {
+			a.appendEventC("warn", "auth", "账号 "+req.Username+" 登录失败次数过多，暂时锁定该账号", "user="+req.Username)
+			w.Header().Set("Retry-After", strconv.Itoa(int(loginAccountLockoutPeriod/time.Second)))
+			writeAPIError(w, http.StatusTooManyRequests, "auth.locked", "该账号登录失败次数过多，请 15 分钟后再试")
+			return
+		}
 		writeAPIError(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码错误")
 		return
 	}
-	a.loginLimits().succeed(ip)
+	limits.succeed(ip)
+	limits.clearKey(userKey)
 	if adminPasswordNeedsUpgrade(a.State.AdminPasswordHash) {
 		// 旧哈希（加盐单次 SHA-256 或迭代次数偏低）在登录成功后顺手升级。
 		setAdminPassword(&a.State, req.Password)

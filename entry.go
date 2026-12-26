@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"router-vpn/internal/domain"
 )
@@ -103,8 +104,19 @@ func (a *App) withEntryGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		ip := clientIP(r)
+		now := time.Now()
+		entryKey := loginKeyEntryPrefix + ip
+		limits := a.loginLimits()
+		// 入口探测限速（Phase 4d）：同一 IP 在窗口内踩了太多次 404，就先暂停处理
+		// 入口请求（照样回 404，不泄露入口是否存在）。
+		if allowed, _ := limits.allowKey(entryKey, now); !allowed {
+			http.NotFound(w, r)
+			return
+		}
 		p := r.URL.Path
 		if p == "/"+entry || p == "/"+entry+"/" {
+			limits.clearKey(entryKey)
 			a.setEntryCookie(w, r, entry)
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
@@ -117,6 +129,7 @@ func (a *App) withEntryGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		limits.failKey(entryKey, now, entryMissLimit, entryMissWindow, entryMissLockout)
 		http.NotFound(w, r)
 	})
 }
