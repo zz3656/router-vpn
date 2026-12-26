@@ -911,8 +911,10 @@ func (a *App) applyUsageCharges(charges map[string]usageCharge, livePeriods map[
 // setBillingEnabled toggles a user for quota/balance accounting. It uses the
 // same config rewrite/session teardown path as a manual user change.
 func (a *App) setBillingEnabled(username string, enable bool, reason, message string) {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	idx := -1
 	for i := range a.State.Users {
 		if a.State.Users[i].Username == username {
@@ -921,51 +923,56 @@ func (a *App) setBillingEnabled(username string, enable bool, reason, message st
 		}
 	}
 	if idx < 0 {
+		a.mu.Unlock()
 		return
 	}
 	u := &a.State.Users[idx]
+	prevEnabled, prevReason := u.Enabled, u.DisabledReason
 	if enable {
-		if !u.Enabled && (u.DisabledReason == "quota" || u.DisabledReason == "balance") {
-			snap := a.snapshotLocked()
-			u.Enabled = true
-			u.DisabledReason = ""
-			if err := a.saveLocked(); err != nil {
-				a.State = snap
-				return
-			}
-			if err := a.applyUserFilesLocked(); err != nil {
-				a.State = snap
-				_ = a.saveLocked()
-				return
-			}
-			a.appendEventLocked("info", message)
+		if u.Enabled || (u.DisabledReason != "quota" && u.DisabledReason != "balance") {
+			a.mu.Unlock()
+			return
 		}
-		return
+		u.Enabled, u.DisabledReason = true, ""
+	} else {
+		if !u.Enabled {
+			a.mu.Unlock()
+			return
+		}
+		u.Enabled, u.DisabledReason = false, reason
 	}
-	if !u.Enabled {
-		return
-	}
-	snap := a.snapshotLocked()
-	u.Enabled = false
-	u.DisabledReason = reason
 	if err := a.saveLocked(); err != nil {
-		a.State = snap
+		u.Enabled, u.DisabledReason = prevEnabled, prevReason
+		a.mu.Unlock()
 		return
 	}
-	if err := a.applyUserFilesLocked(); err != nil {
-		a.State = snap
-		_ = a.saveLocked()
+	st := a.State.clone()
+	l2tpAddr := u.L2TPAddress
+	a.mu.Unlock()
+
+	if err := a.applyUserFiles(st); err != nil {
+		a.revertUserChange(func(s *State) {
+			for i := range s.Users {
+				if s.Users[i].Username == username {
+					s.Users[i].Enabled, s.Users[i].DisabledReason = prevEnabled, prevReason
+					break
+				}
+			}
+		})
+		return
+	}
+	if enable {
+		a.appendEvent("info", message)
 		return
 	}
 	if err := terminateOpenVPNSessionsForUser(username); err == nil {
-		a.appendEventLocked("info", "断开用户 "+username+" 的 OpenVPN 会话")
+		a.appendEvent("info", "断开用户 "+username+" 的 OpenVPN 会话")
 	}
-	if n := terminateL2TPSessionsForAccount(username, u.L2TPAddress); n > 0 {
-		a.appendEventLocked("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
+	if n := terminateL2TPSessionsForAccount(username, l2tpAddr); n > 0 {
+		a.appendEvent("info", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n))
 	}
-	a.appendEventLocked("warn", message)
+	a.appendEvent("warn", message)
 }
-
 func (a *App) enforceBilling(now time.Time) {
 	if a.usage == nil {
 		return
@@ -1035,8 +1042,11 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 	if amountCents < 0 && note == "" {
 		return User{}, errBadRequest("billing.note", "扣减余额需要填写备注")
 	}
+
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	idx := -1
 	for i := range a.State.Users {
 		if a.State.Users[i].Username == username {
@@ -1045,13 +1055,15 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 		}
 	}
 	if idx < 0 {
+		a.mu.Unlock()
 		return User{}, errNotFound("user.not_found", "用户不存在")
 	}
-	snap := a.snapshotLocked()
 	u := &a.State.Users[idx]
 	if u.BalanceCents+amountCents < 0 {
+		a.mu.Unlock()
 		return User{}, errConflict("billing.insufficient_balance", "余额不足：不能扣减超过当前余额的金额")
 	}
+	prevEnabled, prevReason := u.Enabled, u.DisabledReason
 	u.BalanceCents += amountCents
 	reEnabled := false
 	if amountCents > 0 && !u.Enabled && u.DisabledReason == "balance" {
@@ -1060,14 +1072,28 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 		reEnabled = true
 	}
 	if err := a.saveLocked(); err != nil {
-		a.State = snap
+		u.BalanceCents -= amountCents
+		u.Enabled, u.DisabledReason = prevEnabled, prevReason
+		a.mu.Unlock()
 		return User{}, asInternal("billing.save", err)
 	}
+	st := a.State.clone()
+	out := u.clone()
+	a.mu.Unlock()
+
 	if reEnabled {
-		if err := a.applyUserFilesLocked(); err != nil {
-			a.State = snap
-			_ = a.saveLocked()
-			return User{}, asInternal("user.apply_files", err)
+		if err := a.applyUserFiles(st); err != nil {
+			// 余额已经入账并落盘：只回滚「重新启用」，不退回充值金额——否则会和并发
+			// 结算的扣费互相覆盖。下一次 enforceBilling 会再试着启用。
+			a.revertUserChange(func(s *State) {
+				for i := range s.Users {
+					if s.Users[i].Username == username {
+						s.Users[i].Enabled, s.Users[i].DisabledReason = prevEnabled, prevReason
+						break
+					}
+				}
+			})
+			return User{}, errConflict("user.apply_files", "余额已入账（请勿重复充值），但重新启用用户时配置写入失败；修好配置后会自动重试启用")
 		}
 	}
 	msg := fmt.Sprintf("管理员充值用户 %s：%+.2f 元", username, float64(amountCents)/100)
@@ -1080,6 +1106,6 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 	if reEnabled {
 		msg += "，用户已重新启用"
 	}
-	a.appendEventLockedC("info", "billing", msg, fmt.Sprintf("user=%s amount_cents=%d balance_cents=%d", username, amountCents, u.BalanceCents))
-	return *u, nil
+	a.appendEventC("info", "billing", msg, fmt.Sprintf("user=%s amount_cents=%d balance_cents=%d", username, amountCents, out.BalanceCents))
+	return out, nil
 }

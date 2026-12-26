@@ -295,6 +295,8 @@ type App struct {
 	// applyFilesHook 仅测试用：替换受管配置写入器（openvpn / l2tp / wireguard /
 	// nat），用来注入「写配置失败」并验证 state 与配置一起回滚。
 	applyFilesHook func(kind string, st State) error
+	// applyUserFilesHook 供单测注入用户配置写入（跳过真正的 /etc 写入与重启）。
+	applyUserFilesHook func(st State) error
 
 	updateMu sync.Mutex
 	update   UpdateStatus
@@ -541,9 +543,10 @@ func loadApp() (*App, error) {
 	a := &App{State: st, sessions: make(map[string]*adminSession), events: loadEventsFile(eventsPath)}
 	// OpenVPN 密钥/证书只在启用 OpenVPN（或曾启用）后才存在；未启用前不在启动时生成
 	if serviceProvisioned(st, "openvpn") {
-		if err := a.refreshOpenVPNUserCertsLocked(); err != nil {
+		if err := a.applyOpenVPNUserFiles(st); err != nil {
 			log.Printf("openvpn user cert bootstrap warning: %v", err)
 		}
+		st = a.State // 补齐的个人证书要带进后面的迁移写盘
 	}
 	if changed {
 		if err := a.saveLocked(); err != nil {
