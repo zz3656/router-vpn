@@ -477,6 +477,28 @@ func (a *App) withSession(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// rejectLoginLocked 统一处理登录失败（含两步验证码错误）：记录事件、累计 IP 与
+// 账号失败次数，并按锁定状态响应 401 或 429。调用前必须持有 a.mu；函数返回前已释放。
+func (a *App) rejectLoginLocked(w http.ResponseWriter, ip, username, userKey string, limits *loginLimiter, now time.Time, eventMsg, code, message string) {
+	a.appendEventLockedC("warn", "auth", eventMsg, "remote="+ip)
+	a.mu.Unlock()
+	lockedIP := limits.fail(ip, now)
+	lockedUser := limits.failKey(userKey, now, loginAccountFailureLimit, loginAccountFailureWindow, loginAccountLockoutPeriod)
+	if lockedIP {
+		a.appendEventC("warn", "auth", "登录失败次数过多，暂时拒绝客户端 "+ip, "remote="+ip)
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginLockoutPeriod/time.Second)))
+		api.WriteAPIError(w, http.StatusTooManyRequests, "auth.locked", "登录失败次数过多，请 5 分钟后再试")
+		return
+	}
+	if lockedUser {
+		a.appendEventC("warn", "auth", "账号 "+username+" 登录失败次数过多，暂时锁定该账号", "user="+username)
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginAccountLockoutPeriod/time.Second)))
+		api.WriteAPIError(w, http.StatusTooManyRequests, "auth.locked", "该账号登录失败次数过多，请 15 分钟后再试")
+		return
+	}
+	api.WriteAPIError(w, http.StatusUnauthorized, code, message)
+}
+
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		api.WriteMethodNotAllowed(w, http.MethodPost)
@@ -485,6 +507,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		api.WriteAPIError(w, http.StatusBadRequest, "auth.bad_json", "请求格式错误")
@@ -518,32 +541,43 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ok := subtle.ConstantTimeCompare([]byte(req.Username), []byte(adminUser)) == 1 &&
 		adminPasswordMatches(a.State, req.Password)
 	if !ok {
-		a.appendEventLockedC("warn", "auth", "管理员登录失败："+req.Username, "remote="+ip)
-		a.mu.Unlock()
-		lockedIP := limits.fail(ip, now)
-		lockedUser := limits.failKey(userKey, now, loginAccountFailureLimit, loginAccountFailureWindow, loginAccountLockoutPeriod)
-		if lockedIP {
-			a.appendEventC("warn", "auth", "登录失败次数过多，暂时拒绝客户端 "+ip, "remote="+ip)
-			w.Header().Set("Retry-After", strconv.Itoa(int(loginLockoutPeriod/time.Second)))
-			api.WriteAPIError(w, http.StatusTooManyRequests, "auth.locked", "登录失败次数过多，请 5 分钟后再试")
-			return
-		}
-		if lockedUser {
-			a.appendEventC("warn", "auth", "账号 "+req.Username+" 登录失败次数过多，暂时锁定该账号", "user="+req.Username)
-			w.Header().Set("Retry-After", strconv.Itoa(int(loginAccountLockoutPeriod/time.Second)))
-			api.WriteAPIError(w, http.StatusTooManyRequests, "auth.locked", "该账号登录失败次数过多，请 15 分钟后再试")
-			return
-		}
-		api.WriteAPIError(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码错误")
+		a.rejectLoginLocked(w, ip, req.Username, userKey, limits, now,
+			"管理员登录失败："+req.Username, "auth.invalid_credentials", "用户名或密码错误")
 		return
+	}
+	totpEnabled := a.State.AdminTOTPSecret != ""
+	totpStep := int64(0)
+	if totpEnabled {
+		if totpLoginCodeRequired(req.TOTPCode) {
+			// 密码正确但尚未提交验证码：提示前端展开验证码输入框，不计失败次数。
+			a.mu.Unlock()
+			api.WriteAPIError(w, http.StatusUnauthorized, "auth.totp_required", "请输入两步验证码")
+			return
+		}
+		step, valid := verifyTOTP(a.State.AdminTOTPSecret, req.TOTPCode, now, a.State.AdminTOTPLastStep)
+		if !valid {
+			a.rejectLoginLocked(w, ip, req.Username, userKey, limits, now,
+				"管理员登录两步验证失败", "auth.invalid_totp", "两步验证码错误或已过期")
+			return
+		}
+		totpStep = step
 	}
 	limits.succeed(ip)
 	limits.clearKey(userKey)
+	stateDirty := false
+	if totpEnabled {
+		// 记录已使用的时间步，同一验证码不能再次登录（防重放）。
+		a.State.AdminTOTPLastStep = totpStep
+		stateDirty = true
+	}
 	if adminPasswordNeedsUpgrade(a.State.AdminPasswordHash) {
 		// 旧哈希（加盐单次 SHA-256 或迭代次数偏低）在登录成功后顺手升级。
 		setAdminPassword(&a.State, req.Password)
+		stateDirty = true
+	}
+	if stateDirty {
 		if err := a.saveLocked(); err != nil {
-			log.Printf("admin password hash upgrade warning: %v", err)
+			log.Printf("admin login state save warning: %v", err)
 		}
 	}
 	for token, old := range a.sessions {
@@ -663,13 +697,11 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		api.WriteAPIError(w, http.StatusInternalServerError, "auth.save", "保存失败")
 		return
 	}
-	for token, other := range a.sessions {
-		if s != nil && token == s.Token {
-			continue
-		}
-		delete(a.sessions, token)
-		_ = other
+	keepToken := ""
+	if s != nil {
+		keepToken = s.Token
 	}
+	a.revokeOtherSessionsLocked(keepToken)
 	a.appendEventLockedC("info", "auth", "管理员修改密码", "user="+a.State.AdminUser+" remote="+api.ClientIP(r))
 	a.mu.Unlock()
 	api.WriteData(w, http.StatusOK, map[string]bool{"ok": true})

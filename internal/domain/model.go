@@ -197,10 +197,14 @@ type BillingRule struct {
 }
 
 type State struct {
-	Schema             int               `json:"schema"`
-	AdminUser          string            `json:"admin_user"`
-	AdminPassword      string            `json:"admin_password,omitempty"` // legacy plaintext; migrated to hash on load
-	AdminPasswordHash  string            `json:"admin_password_hash,omitempty"`
+	Schema            int    `json:"schema"`
+	AdminUser         string `json:"admin_user"`
+	AdminPassword     string `json:"admin_password,omitempty"` // legacy plaintext; migrated to hash on load
+	AdminPasswordHash string `json:"admin_password_hash,omitempty"`
+	// 管理员 TOTP 两步验证（RFC 6238）：Base32 secret 与最近一次已使用的时间步，
+	// 后者用于拒绝同一验证码重放。为空表示未开启。
+	AdminTOTPSecret    string            `json:"admin_totp_secret,omitempty"`
+	AdminTOTPLastStep  int64             `json:"admin_totp_last_step,omitempty"`
 	PublicHost         string            `json:"public_host"`
 	OpenVPNPort        int               `json:"openvpn_port,omitempty"`
 	L2TPPort           int               `json:"l2tp_port,omitempty"`

@@ -181,6 +181,8 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .dialog form { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
 .dialog h2 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
 .dialog p { margin: 0; color: var(--muted); font-size: 13px; }
+.dialog .totp-step { display: flex; flex-direction: column; gap: 14px; }
+.dialog .totp-step > p { line-height: 1.6; font-size: 12.5px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .choose-actions { flex-direction: column; align-items: stretch; }
 .choose-actions button { width: 100%; justify-content: flex-start; text-align: left; white-space: normal; line-height: 1.4; padding: 10px 14px; }

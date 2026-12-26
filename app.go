@@ -52,6 +52,12 @@ type App struct {
 	events   []domain.Event
 	system   *SystemSampler
 
+	// 管理员 TOTP 绑定中的临时密钥（仅内存，重启或 10 分钟超时作废）；由 a.mu 保护。
+	totpPendingSecret string
+	totpPendingToken  string
+	totpPendingAt     time.Time
+	totpPendingFails  int
+
 	limiter     *loginLimiter
 	limiterOnce sync.Once
 

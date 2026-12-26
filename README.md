@@ -32,6 +32,7 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
   - L2TP：MTU/MRU、首选/备选 DNS（可覆盖全局）、本地/对方标识、CHAP/MSCHAPv2 开关、LCP echo 间隔与失败上限、IKE/ESP 提案、pppd 附加选项白名单；
   - WireGuard：接口与客户端 MTU、客户端心跳 PersistentKeepalive、客户端允许目标网段（全部 / 仅隧道 / 自定义 CIDR）、预共享密钥开关、重新生成服务端密钥、`[Interface]` 附加键值白名单。
 - **安全入口**：开启后只有访问 `http://IP:端口/<安全入口>` 才能打开面板（写入访问 cookie，之后同浏览器可直接访问根地址），不带入口一律 404；入口可自定义/随机生成，可在首次向导和「设置 → 安全入口」里开关。
+- **管理员两步验证（2FA）**：设置 →「管理员两步验证」可绑定兼容 TOTP 的身份验证器 App（RFC 6238，SHA1 / 6 位 / 30 秒，允许 ±1 个时间步）；开启与关闭都要再次校验当前管理员密码，开启后登录需「密码 + 动态验证码」，同一时间步的验证码不能重放；开启或关闭后其它已登录会话会失效。忘记验证器时可用 `router-vpn reset-2fa` 离线关闭（需先停面板）。
 - **网络设置**：公网地址、DNS、面板端口和各服务端口；保存后自动重写配置、放行防火墙并重启相关服务。
 - **日志与审计**：记录上下线、认证、服务操作、设置变更和系统事件，支持分类筛选与搜索。
 - **显示与刷新**：顶栏提供自动刷新开关和间隔下拉（2 / 5 / 10 / 30 / 60 秒，默认开启 2 秒），保存设置到浏览器本地；自动刷新不会重置服务页展开状态、表单编辑态和滚动位置。
@@ -56,7 +57,7 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
 - 不提供在线支付；余额由管理员在面板中手工充值。
 - 不提供“首次登录绑定 MAC 地址”或“绑定公网 IP”功能：VPN 隧道是三层隧道，无法可靠获取客户端以太网 MAC；客户端使用 PPPoE 时公网 IP 也会变化。
 - 流量会话最后不足 2 秒的部分可能未计入；`usage.json` 损坏或删除会丢失历史累计。
-- 登录失败锁定（10 次 / 5 分钟 / 按直连 IP）保存在面板内存中，面板重启后清空；面板位于反向代理后时按代理 IP 计数。
+- 登录失败锁定（按 IP 10 次 / 5 分钟、按账号 20 次 / 15 分钟，以及安全入口试探限速）持久化在 `login-lock.json`，面板重启后仍生效；面板位于反向代理后时按代理 IP 计数。
 - 爱快客户端可能周期性重拨 L2TP 产生多个 `ppp` 会话；服务端已提高 `xl2tpd` 重试上限，但该兼容性问题仍可能发生。
 - 会话探测丢包率/RTT 是服务端到隧道 IP 的内网 ICMP 统计，跨境或本身丢包的链路上数值会偏高，仅用于断链归因与及时告警，不代表真实端到端加速质量。
 - 新增/删除用户会重启 `router-vpn-openvpn.service` 以重写用户证书与认证配置，现有 OpenVPN 连接会短暂中断（L2TP / WireGuard 不受影响）。
@@ -100,7 +101,8 @@ RouterVPN 安装管理
 ## 数据与运维
 
 - 面板以 root 运行，运行文件位于 `/opt/router-vpn/`，持久化数据位于 `/var/lib/router-vpn/`：
-  - `state.json`（schema 11）：管理员与用户账号、密钥、服务权限、地址池、高级配置、计费规则、安全入口与启用服务等，权限 `0600`，**内容以 AES-256-GCM 加密**（密钥为同目录 `state.key`，权限 `0600`，随数据一起备份/恢复）；管理员密码存 PBKDF2-HMAC-SHA256 哈希（`admin_password_hash`），不再保留明文（老版本 state 与明文备份在面板启动时自动迁移成加密存储）；`state.json.bak` 为上一版、`backup/state-YYYYMMDD.json` 按天快照（保留 7 天），两者同样是密文；忘记管理员口令时用 `router-vpn reset-password <新口令>` 离线重设（需先停面板）；
+  - `state.json`（schema 11）：管理员与用户账号、密钥、服务权限、地址池、高级配置、计费规则、安全入口与启用服务等，权限 `0600`，**内容以 AES-256-GCM 加密**（密钥为同目录 `state.key`，权限 `0600`，随数据一起备份/恢复）；管理员密码存 PBKDF2-HMAC-SHA256 哈希（`admin_password_hash`），不再保留明文（老版本 state 与明文备份在面板启动时自动迁移成加密存储）；管理员两步验证密钥与上次使用的时间步（`admin_totp_secret` / `admin_totp_last_step`，用于防重放）同样只在加密 state 中；`state.json.bak` 为上一版、`backup/state-YYYYMMDD.json` 按天快照（保留 7 天），两者同样是密文；忘记管理员口令时用 `router-vpn reset-password <新口令>` 离线重设，忘记验证器时用 `router-vpn reset-2fa` 离线关闭两步验证（均需先停面板）；
+  - `login-lock.json`：登录限速与账号锁定状态（权限 `0600`），重启面板不清空；
   - `usage.json`：流量/计费账本，权限 `0600`，部署或重启时不要删除；
   - `events.json`：事件记录，权限 `0600`；
   - `update.json`：版本检查缓存。
@@ -137,7 +139,7 @@ node dev/ui-regression.mjs        # 基线保存在本地 docs/ui-baseline/，�
 
 ## 项目结构
 
-- 后端（纯 Go 标准库；根包 `main` + `internal/{api,config,domain,service,store,sysops}`，`internal/api` 负责 HTTP 契约/错误/中间件/代理/DTO，`internal/service` 负责服务元数据、变更计划、状态解析与接入文案）：`main.go` 入口/路由/状态视图、`state_store.go` 加载保存与备份脱敏、`users.go` 用户 CRUD/证书/配额、`service_ops.go` 服务启停/惰性生成协议密钥与系统单元、`service_advanced*.go` 三协议高级配置与回滚、`provision*.go` 配置生成与 init/repair、`auth.go`/`entry.go`/`setup.go`/`admin_password.go` 认证/安全入口/首次向导、`sessions.go`/`session_probe.go`/`session_watch.go`/`service_status.go` 会话采集/主动探测/服务健康、`billing.go`/`billing_rules.go`/`bandwidth.go` 计费与限速、`problems.go`/`natcheck.go` 问题扫描、`authinfo.go` 认证信息汇总、`update.go` 版本更新、`openvpn_mgmt.go` OpenVPN CA 缓存与状态解析，以及 `pools.go` 地址池、`settings.go` 网络设置、`history.go` 历史采样、`system.go` 主机状态、`l2tp_reaper.go` 会话回收、`util.go`/`version.go` 工具。
+- 后端（纯 Go 标准库；根包 `main` + `internal/{api,config,domain,service,store,sysops}`，`internal/api` 负责 HTTP 契约/错误/中间件/代理/DTO，`internal/service` 负责服务元数据、变更计划、状态解析与接入文案）：`main.go` 入口/路由/状态视图、`state_store.go` 加载保存与备份脱敏、`users.go` 用户 CRUD/证书/配额、`service_ops.go` 服务启停/惰性生成协议密钥与系统单元、`service_advanced*.go` 三协议高级配置与回滚、`provision*.go` 配置生成与 init/repair、`auth.go`/`auth_totp.go`/`totp.go`/`entry.go`/`setup.go`/`admin_password.go` 认证/两步验证（TOTP）/安全入口/首次向导、`sessions.go`/`session_probe.go`/`session_watch.go`/`service_status.go` 会话采集/主动探测/服务健康、`billing.go`/`billing_rules.go`/`bandwidth.go` 计费与限速、`problems.go`/`natcheck.go` 问题扫描、`authinfo.go` 认证信息汇总、`update.go` 版本更新、`openvpn_mgmt.go` OpenVPN CA 缓存与状态解析，以及 `pools.go` 地址池、`settings.go` 网络设置、`history.go` 历史采样、`system.go` 主机状态、`l2tp_reaper.go` 会话回收、`util.go`/`version.go` 工具。
 - 前端（原生 HTML/CSS/JS，无构建步骤）：`web/index.html` + `web/assets/js/{theme-init,pure,core,components,random,dashboard,views,views-overview,views-users,views-connections,views-logs,views-settings,views-billing,views-services,drawer,drawer-user,drawer-wizard,drawer-ikuai,setup,dialogs,actions,command,main}.js` + `web/assets/css/*`，通过 `//go:embed web` 打进二进制；面板脚本是原生 ES modules（`theme-init.js` 为 `<head>` 经典脚本，`main.js` 为唯一模块入口，`views.js`/`drawer.js`/`main.js` 保留聚合导出，根目录 `package.json` 仅声明 `"type": "module"`）；纯函数集中在 `pure.js`，由 `dev/ui-unit-tests.mjs` 直接单测。
 - 脚本与开发：`scripts/`（本地/在线/远程安装与卸载脚本 `install-vps*.sh`、版本说明生成 `ci-release.py`）、`dev/`（本地假数据预览、UI 回归与纯函数单测；本机部署、重置密码、免密助手等单机运维脚本只保留在本地，不入库）、`docs/`（公开文档仅 [`docs/vps-install.md`](docs/vps-install.md) 安装运维、[`docs/VERSIONING.md`](docs/VERSIONING.md) 版本发布、[`docs/logging.md`](docs/logging.md) 日志字段；内部设计文档、调研与 UI 规范只保留在本地，不入库）。
 - CI：`.github/workflows/ci.yml` 在非 `main` 分支与 PR 上运行 gofmt/vet/前端语法/纯函数单测/go test/构建；`.github/workflows/release.yml` 在 `main` 上运行测试，仅当提交包含 `feat:` / `fix:` / 破坏性变更时才交叉编译并创建 GitHub Release。
@@ -148,8 +150,9 @@ node dev/ui-regression.mjs        # 基线保存在本地 docs/ui-baseline/，�
 
 - 面板使用登录会话、HttpOnly Cookie 和 CSRF 校验；面板自身默认监听 HTTP，公网使用请配置 HTTPS 反向代理。
 - L2TP/CHAP 与客户端配置需要保存明文密码和 PSK；状态文件与更新缓存权限为 `0600`，禁止将真实 `state.json` 提交到仓库。
-- 管理员密码在首次 `init` 时默认随机生成（无固定默认值；可在交互安装或 `--admin-password` 自定义）；state 中只保存加盐 SHA-256 哈希（`admin_password_hash`），不保存明文（schema 11 起）；首次向导写接口（`/api/setup/password|services|complete`）在向导完成后返回 409，改密只能走需要旧密码并踢出其它会话的正常流程。
+- 管理员密码在首次 `init` 时默认随机生成（无固定默认值；可在交互安装或 `--admin-password` 自定义）；state 中只保存加盐 PBKDF2-HMAC-SHA256 哈希（`admin_password_hash`），不保存明文（schema 11 起）；首次向导写接口（`/api/setup/password|services|complete`）在向导完成后返回 409，改密只能走需要旧密码并踢出其它会话的正常流程。
+- 管理员两步验证（TOTP）开启后登录必须同时提供密码与动态验证码，验证码一次有效（同一时间步不可重放）；开启/关闭都要求重新输入当前管理员密码，关闭或修改密码会结束其它已登录会话；TOTP 密钥只保存在加密 state 中，事件日志不会记录密钥或验证码。
 - 安全入口开启后，入口路径通过 HttpOnly 长期 Cookie 记住，未携带入口的请求一律 404；入口可用 6–32 位小写字母数字自定义或随机生成。
 - 前端脚本启用 CSP（`script-src 'self'`），无外链 CDN 与内联脚本。
 - 面板更新仅从本仓库 GitHub Releases 下载二进制，并校验 ELF 文件头与 GitHub 提供的 SHA-256 摘要；替换后只重启面板服务。
-- 面板内登录失败锁定在重启后清空，公网暴露面板前请配合 HTTPS、访问控制和安全组。
+- 面板内登录失败锁定已持久化到 `login-lock.json`，重启不会清空；公网暴露面板前请配合 HTTPS、访问控制和安全组。

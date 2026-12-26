@@ -1,6 +1,6 @@
 package main
 
-// cli.go：进程入口与子命令分发（serve / init / repair / snapshot / restore / auth-file / ledger-reset）。
+// cli.go：进程入口与子命令分发（serve / init / repair / snapshot / restore / auth-file / ledger-reset / reset-password / reset-2fa）。
 
 import (
 	"fmt"
@@ -61,8 +61,11 @@ func main() {
 		}
 		runLocked("reset-password", func() error { return resetAdminPassword(os.Args[2]) })
 		fmt.Println("管理员口令已重设；请重启 panel 后使用新口令登录")
+	case "reset-2fa":
+		runLocked("reset-2fa", resetAdminTOTP)
+		fmt.Println("管理员两步验证已关闭；请重启 panel 后使用密码登录")
 	default:
-		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>|snapshot|restore <snapshot-dir>|ledger-reset|reset-password <new-password>]")
+		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>|snapshot|restore <snapshot-dir>|ledger-reset|reset-password <new-password>|reset-2fa]")
 		os.Exit(2)
 	}
 }

@@ -62,6 +62,7 @@ func TestSuccessResponsesAreWrapped(t *testing.T) {
 		{"事件", a.handleEvents, http.MethodGet, "/api/events?limit=10", ""},
 		{"计费规则", a.handleBillingRules, http.MethodGet, "/api/billing/rules", ""},
 		{"用量", a.handleUsage, http.MethodGet, "/api/usage", ""},
+		{"两步验证绑定", a.handleTOTPSetup, http.MethodPost, "/api/auth/totp/setup", `{"password":"pass1234"}`},
 		{"登录", a.handleLogin, http.MethodPost, "/api/auth/login", `{"username":"admin","password":"pass1234"}`},
 	}
 	for _, c := range cases {

@@ -9,7 +9,7 @@
 | `{"data": <载荷>}` | `api.WriteData(w, status, payload)` | 一切成功响应，顶层只有 `data` 一个字段 |
 | `{"error": "<中文消息>", "code": "<机器码>"}` | `api.WriteErr` / `api.WriteJSONErr` / `api.WriteAPIError` | 一切失败响应，顶层只有 `error` 与 `code` |
 
-- `error` 保持字符串：前端 `core.js` 的 `api()` / `authRequest()` 直接把它当提示文案。
+- `error` 保持字符串：前端 `core.js` 的 `api()` / `authRequest()` 直接把它当提示文案，并把 `code` 挂到错误对象的 `.code` 上（如登录两步验证按 `auth.totp_required` / `auth.invalid_totp` 分支）。
 - `code` 是稳定的机器码，新代码只按 `code` 分支，不要匹配 `error` 里的中文子串。
 - handler 不允许直接调用 `api.WriteJSON`（`envelope_test.go` 的 `TestNoBareSuccessWriteJSON` 会失败）。
 
@@ -38,9 +38,9 @@
 | 500 | `internal` |
 | 502 / 503 | `bad_gateway` / `unavailable` |
 
-显式业务码按前缀分组（当前共 96 个）：
+显式业务码按前缀分组（当前共 104 个）：
 
-- `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `bad_json` `save`
+- `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save`
 - `user.*`：`invalid_username` `invalid_password` `exists` `not_found` `empty_patch` `note` `l2tp_psk` `l2tp_psk_required` `pool` `pool_full` `bandwidth` `cycle` `quota` `price` `max_sessions` `billing_rule` `service_disabled` `services` `save` `apply_files` `openvpn_config` `wg_key`
 - `billing.*`：`amount` `note` `insufficient_balance` `save`
 - `billing_rule.*`：`exists` `in_use` `not_found` `invalid` `id` `save`
@@ -91,12 +91,15 @@
 
 | 方法 | 路径 | 成功载荷 | 备注 |
 |---|---|---|---|
-| POST | `/api/auth/login` | `{user, csrf, setup_completed}` | 无需登录 |
+| POST | `/api/auth/login` | `{user, csrf, setup_completed}` | 无需登录；请求体可选 `totp_code`。管理员开启两步验证后缺码返回 401 `auth.totp_required`（不计失败），错码/过期/重放返回 401 `auth.invalid_totp`（计入登录限速） |
 | POST | `/api/auth/logout` | `{ok}` | |
 | POST | `/api/auth/password` | `{ok}` | 需旧密码，踢出其它会话 |
+| POST | `/api/auth/totp/setup` | `{secret, otpauth_uri, account, issuer, period, digits}` | 需当前密码；生成仅内存的待绑定密钥（10 分钟、绑定当前会话、`Cache-Control: no-store`） |
+| POST | `/api/auth/totp/enable` | `{ok, totp_enabled}` | 提交 6 位验证码完成绑定；同一待绑定密钥最多错 5 次；成功后踢出其它会话 |
+| POST | `/api/auth/totp/disable` | `{ok, totp_enabled}` | 需当前密码 + 6 位验证码；成功后踢出其它会话 |
 | GET | `/api/version` | `{version}` | 无需登录 |
 | GET | `/api/me` | `{user, csrf, setup_completed}` | |
-| GET | `/api/status` | 运行状态快照 | 2 秒轮询，不含全局 PSK |
+| GET | `/api/status` | 运行状态快照 | 2 秒轮询，不含全局 PSK；`totp_enabled` 表示管理员两步验证是否开启 |
 | GET | `/api/system` | 主机采样 | |
 | GET | `/api/system/history?range=` | 历史点 | |
 | GET | `/api/problems` | `{items}` | |

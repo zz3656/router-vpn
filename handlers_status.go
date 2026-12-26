@@ -54,6 +54,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	entryEnabled := a.State.EntryEnabled
 	entryPath := a.State.EntryPath
 	enabledSvcs := effectiveEnabledServices(a.State.EnabledServices)
+	totpEnabled := a.State.AdminTOTPSecret != ""
 	a.mu.Unlock()
 	status := map[string]interface{}{
 		"version":              version,
@@ -72,6 +73,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"entry_enabled":        entryEnabled,
 		"entry_path":           entryPath,
 		"enabled_services":     enabledSvcs,
+		"totp_enabled":         totpEnabled,
 	}
 	api.WriteData(w, http.StatusOK, status)
 }

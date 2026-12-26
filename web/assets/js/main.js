@@ -5,7 +5,7 @@ import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
 import { openServiceAdvanced } from './views-services.js';
 import { openDrawer, requestCloseDrawer } from './drawer.js';
 import { showSetup } from './setup.js';
-import { openPasswordDialog, submitPassword } from './dialogs.js';
+import { openPasswordDialog, submitPassword, submitTOTPForm, resetTOTPDialog } from './dialogs.js';
 import { closeSession, copyUserAuthInfo, handleServiceAction, restartAllVPN, handleLogout, bulkUserAction } from './actions.js';
 import { renderCommandResults, openCommand, runCommandIndex } from './command.js';
 
@@ -16,20 +16,48 @@ document.addEventListener('DOMContentLoaded', () => {
   loadVersion();
   const themeButton = $('#theme-btn');
   if (themeButton) themeButton.addEventListener('click', cycleTheme);
-  const form = $('#login-form');
-  form.addEventListener('submit', async (ev) => {
+  const loginForm = $('#login-form');
+  const loginTOTPField = $('#login-totp-field');
+  const loginTOTPInput = $('#login-totp');
+  const revealLoginTOTP = (focus) => {
+    if (loginTOTPField) loginTOTPField.hidden = false;
+    if (focus && loginTOTPInput) loginTOTPInput.focus();
+  };
+  loginForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const err = $('#login-error');
     err.textContent = '';
+    const totpVisible = !!(loginTOTPField && !loginTOTPField.hidden);
+    const totpCode = totpVisible && loginTOTPInput ? loginTOTPInput.value.replace(/[\s-]/g, '') : '';
+    if (totpVisible && !/^\d{6}$/.test(totpCode)) {
+      err.textContent = '请输入 6 位数字验证码';
+      if (loginTOTPInput) loginTOTPInput.focus();
+      return;
+    }
     try {
-      const data = await authRequest('/api/auth/login', { username: $('#login-username').value.trim(), password: $('#login-password').value });
+      const data = await authRequest('/api/auth/login', {
+        username: $('#login-username').value.trim(),
+        password: $('#login-password').value,
+        totp_code: totpCode
+      });
       S.user = data.user; S.csrf = data.csrf;
-      form.reset();
+      loginForm.reset();
+      if (loginTOTPField) loginTOTPField.hidden = true;
       if (data.setup_completed === false) { showSetup(); return; }
       showApp();
       await loadData();
     } catch (e) {
-      err.textContent = e.message;
+      if (e.code === 'auth.totp_required') {
+        err.textContent = '';
+        revealLoginTOTP(true);
+        if (loginTOTPInput) loginTOTPInput.select();
+      } else if (e.code === 'auth.invalid_totp') {
+        revealLoginTOTP(false);
+        err.textContent = e.message;
+        if (loginTOTPInput) { loginTOTPInput.focus(); loginTOTPInput.select(); }
+      } else {
+        err.textContent = e.message;
+      }
     }
   });
 
@@ -93,6 +121,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const pf = $('#password-form');
     if (pf) delete pf.dataset.dirty;
   });
+  const totpDialog = $('#totp-dialog');
+  if (totpDialog) {
+    $('#totp-cancel').addEventListener('click', () => totpDialog.close());
+    $('#totp-form').addEventListener('submit', submitTOTPForm);
+    totpDialog.addEventListener('close', resetTOTPDialog);
+    const copyTOTP = async (inputSel, okMessage) => {
+      const input = $(inputSel);
+      const value = input ? input.value : '';
+      if (!value) return;
+      const ok = await copyText(value);
+      showToast(ok ? okMessage : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+    };
+    $('#totp-copy-secret').addEventListener('click', () => copyTOTP('#totp-secret', '绑定密钥已复制'));
+    $('#totp-copy-uri').addEventListener('click', () => copyTOTP('#totp-uri', 'otpauth 链接已复制'));
+  }
 
   $('#drawer-close').addEventListener('click', requestCloseDrawer);
   const drawerDialog = $('#drawer');
@@ -301,6 +344,9 @@ export {
   confirmDialog,
   openPasswordDialog,
   submitPassword,
+  openTOTPDialog,
+  submitTOTPForm,
+  resetTOTPDialog,
 } from './dialogs.js';
 export {
   closeSession,

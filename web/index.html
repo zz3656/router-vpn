@@ -77,6 +77,10 @@
           <label for="login-password">密码</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" required>
         </div>
+        <div class="field" id="login-totp-field" hidden>
+          <label for="login-totp">两步验证码</label>
+          <input id="login-totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code" placeholder="身份验证器 App 的 6 位验证码">
+        </div>
         <p class="form-error" id="login-error" role="alert"></p>
         <button class="primary" type="submit" id="login-submit">登录</button>
       </form>
@@ -237,6 +241,57 @@
       <div class="dialog-actions">
         <button type="button" id="password-cancel">取消</button>
         <button type="submit" class="primary" id="password-submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="totp-dialog" class="dialog" aria-labelledby="totp-dialog-title">
+    <form id="totp-form" autocomplete="off">
+      <h2 id="totp-dialog-title">管理员两步验证</h2>
+      <div id="totp-password-step" class="totp-step">
+        <p>开启后登录面板需要「密码 + 身份验证器 App 的 6 位动态验证码」。请先输入当前管理员密码生成绑定密钥。</p>
+        <div class="field">
+          <label for="totp-password">当前密码</label>
+          <input id="totp-password" type="password" autocomplete="current-password">
+        </div>
+      </div>
+      <div id="totp-enable-step" class="totp-step" hidden>
+        <p>在身份验证器 App（如 Google Authenticator、Microsoft Authenticator、1Password 等）中手动添加以下密钥，或复制 otpauth 链接导入；然后输入 App 显示的 6 位验证码完成绑定。</p>
+        <div class="field">
+          <label for="totp-secret">绑定密钥</label>
+          <div class="password-input-line">
+            <input id="totp-secret" type="text" readonly spellcheck="false" autocomplete="off">
+            <button type="button" id="totp-copy-secret">复制</button>
+          </div>
+          <span class="field-hint">密钥只显示这一次，关闭弹窗后需重新输入密码生成。</span>
+        </div>
+        <div class="field">
+          <label for="totp-uri">otpauth 链接</label>
+          <div class="password-input-line">
+            <input id="totp-uri" type="text" readonly spellcheck="false" autocomplete="off">
+            <button type="button" id="totp-copy-uri">复制</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="totp-code">验证码</label>
+          <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码">
+        </div>
+      </div>
+      <div id="totp-disable-step" class="totp-step" hidden>
+        <p>关闭后登录只需要管理员密码。请输入当前密码和身份验证器 App 的 6 位验证码确认关闭。</p>
+        <div class="field">
+          <label for="totp-disable-password">当前密码</label>
+          <input id="totp-disable-password" type="password" autocomplete="current-password">
+        </div>
+        <div class="field">
+          <label for="totp-disable-code">验证码</label>
+          <input id="totp-disable-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码">
+        </div>
+      </div>
+      <p class="form-error" id="totp-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="totp-cancel">取消</button>
+        <button type="submit" class="primary" id="totp-submit">下一步</button>
       </div>
     </form>
   </dialog>
