@@ -267,30 +267,30 @@ func serviceActionPlan(name, action string, provisioned bool) sysops.Plan {
 	return plan
 }
 
-// mutateServiceAdvanced 把请求里的端口/地址池/LZO/高级参数落到 a.State（只改
-// 内存），返回变更标签。任何一步校验失败都会把 a.State 还原，调用方不会拿到
-// 改了一半的状态。
-func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, error) {
-	old := a.State
+// mutateServiceAdvanced 把请求里的端口/地址池/LZO/高级参数落到 st（只改内存），
+// 返回变更标签。任何一步校验失败都会把 st 还原，调用方不会拿到改了一半的状态。
+// 纯函数式：既可以先在快照上试算（dry-run），也可以在 a.mu 里改真 state。
+func mutateServiceAdvanced(st *State, name string, req serviceAdvancedRequest) ([]string, error) {
+	old := *st
 	fail := func(err error) ([]string, error) {
-		a.State = old
+		*st = old
 		return nil, err
 	}
 	var changed []string
 
 	if req.Port != 0 {
-		cur := map[string]int{"openvpn": openVPNPortOf(a.State), "l2tp": l2tpPortOf(a.State), "wireguard": wireGuardPortOf(a.State)}[name]
+		cur := map[string]int{"openvpn": openVPNPortOf(*st), "l2tp": l2tpPortOf(*st), "wireguard": wireGuardPortOf(*st)}[name]
 		if req.Port != cur {
-			if err := validateServicePortFor(a.State, name, req.Port); err != nil {
+			if err := validateServicePortFor(*st, name, req.Port); err != nil {
 				return fail(asBadRequest("service.port", err))
 			}
 			switch name {
 			case "openvpn":
-				a.State.OpenVPNPort = req.Port
+				st.OpenVPNPort = req.Port
 			case "l2tp":
-				a.State.L2TPPort = req.Port
+				st.L2TPPort = req.Port
 			case "wireguard":
-				a.State.WireGuardPort = req.Port
+				st.WireGuardPort = req.Port
 			}
 			changed = append(changed, "port")
 		}
@@ -300,23 +300,23 @@ func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]
 		if err != nil {
 			return fail(asBadRequest("service.pool", err))
 		}
-		curStart, curEnd := poolForService(a.State, name)
+		curStart, curEnd := poolForService(*st, name)
 		if curStart != r.Start || curEnd != r.End {
 			switch name {
 			case "openvpn":
-				a.State.OpenVPNPoolStart, a.State.OpenVPNPoolEnd = r.Start, r.End
+				st.OpenVPNPoolStart, st.OpenVPNPoolEnd = r.Start, r.End
 			case "l2tp":
-				a.State.L2TPPoolStart, a.State.L2TPPoolEnd = r.Start, r.End
+				st.L2TPPoolStart, st.L2TPPoolEnd = r.Start, r.End
 			case "wireguard":
-				a.State.WGPoolStart, a.State.WGPoolEnd = r.Start, r.End
+				st.WGPoolStart, st.WGPoolEnd = r.Start, r.End
 			}
 			changed = append(changed, "pool")
 		}
 	}
 	if name == "openvpn" && req.LZO != nil {
-		if openVPNLZOOf(a.State) != *req.LZO {
+		if openVPNLZOOf(*st) != *req.LZO {
 			v := *req.LZO
-			a.State.OpenVPNLZO = &v
+			st.OpenVPNLZO = &v
 			changed = append(changed, "lzo")
 		}
 	}
@@ -331,9 +331,9 @@ func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]
 			if err != nil {
 				return fail(asBadRequest("service.advanced", err))
 			}
-			before := a.State.OpenVPNAdvanced.effective()
+			before := st.OpenVPNAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
-				a.State.OpenVPNAdvanced = norm
+				st.OpenVPNAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
 		case "l2tp":
@@ -345,9 +345,9 @@ func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]
 			if err != nil {
 				return fail(asBadRequest("service.advanced", err))
 			}
-			before := a.State.L2TPAdvanced.effective()
+			before := st.L2TPAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
-				a.State.L2TPAdvanced = norm
+				st.L2TPAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
 		case "wireguard":
@@ -359,9 +359,9 @@ func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]
 			if err != nil {
 				return fail(asBadRequest("service.advanced", err))
 			}
-			before := a.State.WireGuardAdvanced.effective()
+			before := st.WireGuardAdvanced.effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
-				a.State.WireGuardAdvanced = norm
+				st.WireGuardAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
 		}
@@ -370,21 +370,19 @@ func (a *App) mutateServiceAdvanced(name string, req serviceAdvancedRequest) ([]
 }
 
 // applyServiceAdvanced 保存某个协议的全部配置（端口、地址池、开机自启、LZO、
-// 高级参数）：先在内存里算出变更，再生成计划；dry_run 只返回计划，不落盘、
-// 不写配置、不重启任何服务（内存里试算出的新值也会丢弃，避免下一次落盘把
-// 预览当成真保存）。
+// 高级参数）：先在快照上试算出变更，再生成计划；dry_run 只返回计划，不落盘、
+// 不写配置、不重启任何服务——试算用的是深拷贝快照，真 state 一个字节都没动，
+// 所以不会有「预览值被下一次保存落盘」的问题。
 //
-// 真正执行时任何一步失败（写配置、重启、重启后起不来）都会把 state 与受管配置
-// 一起退回原值，运维不会留下「state 说新端口、配置还是旧端口」或者「配置已改、
-// 服务起不来」的现场。
+// 真正执行时任何一步失败（写配置、重启、重启后起不来）都会把这次改过的字段与
+// 受管配置一起退回原值，运维不会留下「state 说新端口、配置还是旧端口」或者
+// 「配置已改、服务起不来」的现场。
 func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, sysops.Plan, error) {
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
 		return nil, sysops.Plan{}, errBadRequest("service.invalid", "未知服务")
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	oldState := a.State
-	changed, err := a.mutateServiceAdvanced(name, req)
+	trial := a.snapshot()
+	changed, err := mutateServiceAdvanced(&trial, name, req)
 	if err != nil {
 		return nil, sysops.Plan{}, err
 	}
@@ -394,16 +392,45 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 	oldAutostart := a.probeAutostart(name)
 	plan := withAutostartSteps(planForServiceChange(name, changed, a.probeActive(serviceUnits(name))), name, req.Autostart, oldAutostart)
 	if req.DryRun {
-		a.State = oldState
 		return changed, plan, nil
 	}
-	if err := a.commitServicePlan(plan, oldState, []string{name, "nat"}); err != nil {
+	var before State
+	mutate := func(st *State) error {
+		before = *st
+		if _, err := mutateServiceAdvanced(st, name, req); err != nil {
+			*st = before
+			return err
+		}
+		return nil
+	}
+	revert := func(st *State) { restoreServiceAdvanced(st, name, before) }
+	if err := a.commitServicePlan(plan, []string{name, "nat"}, mutate, revert); err != nil {
 		return nil, plan, err
 	}
 	if req.Autostart != nil && *req.Autostart != oldAutostart {
 		changed = append(changed, "autostart")
 	}
 	return changed, plan, nil
+}
+
+// restoreServiceAdvanced 只把这次请求可能改过的字段退回 before 的值：回滚不能
+// 整份覆盖旧快照（等待期间别的请求可能改了无关字段，比如加了用户）。
+func restoreServiceAdvanced(st *State, name string, before State) {
+	switch name {
+	case "openvpn":
+		st.OpenVPNPort = before.OpenVPNPort
+		st.OpenVPNPoolStart, st.OpenVPNPoolEnd = before.OpenVPNPoolStart, before.OpenVPNPoolEnd
+		st.OpenVPNLZO = before.OpenVPNLZO
+		st.OpenVPNAdvanced = before.OpenVPNAdvanced
+	case "l2tp":
+		st.L2TPPort = before.L2TPPort
+		st.L2TPPoolStart, st.L2TPPoolEnd = before.L2TPPoolStart, before.L2TPPoolEnd
+		st.L2TPAdvanced = before.L2TPAdvanced
+	case "wireguard":
+		st.WireGuardPort = before.WireGuardPort
+		st.WGPoolStart, st.WGPoolEnd = before.WGPoolStart, before.WGPoolEnd
+		st.WireGuardAdvanced = before.WireGuardAdvanced
+	}
 }
 
 func containsString(list []string, want string) bool {
@@ -504,39 +531,54 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 // rotateWireGuardServerKey generates a new server key pair (all WireGuard
 // clients must re-download their config afterwards) and restarts wg0. If the
 // new key leaves wg0 down, the old key is restored so clients keep working.
+// 密钥生成（exec wg）、写配置、重启与等待都在 a.mu 之外，由 applyMu 串行化。
 func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	a.mu.Lock()
+	a.applyMu.Lock()
 	priv, err := wgGenKey()
 	if err != nil {
-		a.mu.Unlock()
+		a.applyMu.Unlock()
 		writeErr(w, asInternal("service.wg_key", err))
 		return
 	}
 	pub, err := wgPubKey(priv)
 	if err != nil {
-		a.mu.Unlock()
+		a.applyMu.Unlock()
 		writeErr(w, asInternal("service.wg_key", err))
 		return
 	}
-	oldState := a.State
-	a.State.WGServerPrivateKey = priv
-	a.State.WGServerPublicKey = pub
+	var prevPriv, prevPub string
+	mutate := func(st *State) error {
+		prevPriv, prevPub = st.WGServerPrivateKey, st.WGServerPublicKey
+		st.WGServerPrivateKey = priv
+		st.WGServerPublicKey = pub
+		return nil
+	}
+	revert := func(st *State) {
+		st.WGServerPrivateKey = prevPriv
+		st.WGServerPublicKey = prevPub
+	}
+	a.mu.Lock()
+	mutate(&a.State)
 	if err := a.saveLocked(); err != nil {
-		a.State = oldState
+		revert(&a.State)
 		a.mu.Unlock()
+		a.applyMu.Unlock()
 		writeErr(w, asInternal("service.save", err))
 		return
 	}
+	st := a.State.clone()
+	a.mu.Unlock()
+
 	apply := !a.skipApplyFiles && os.Getenv("ROUTER_VPN_PREVIEW") != "1"
 	wgUnit := "wg-quick@wg0.service"
 	if apply {
-		if err := a.writeManagedFile("wireguard", a.State); err != nil {
-			a.rollbackService(oldState, []string{"wireguard"}, nil)
-			a.mu.Unlock()
+		if err := a.writeManagedFile("wireguard", st); err != nil {
+			a.rollbackService([]string{"wireguard"}, revert, nil)
+			a.applyMu.Unlock()
 			writeErr(w, asInternal("service.config", err))
 			return
 		}
@@ -546,15 +588,15 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 				restartErr = fmt.Errorf("重启后 wg0 未能正常启动")
 			}
 			if restartErr != nil {
-				a.rollbackService(oldState, []string{"wireguard"}, []string{wgUnit})
-				a.mu.Unlock()
+				a.rollbackService([]string{"wireguard"}, revert, []string{wgUnit})
+				a.applyMu.Unlock()
 				a.appendEventC("error", "service", "WireGuard 服务端密钥轮换失败，已回滚到原密钥", fmt.Sprintf("remote=%s", clientIP(r)))
 				writeErr(w, errConflict("service.rollback", "新密钥未能让 WireGuard 正常启动，已回滚到原密钥（客户端配置无需更换）"))
 				return
 			}
 		}
 	}
-	a.mu.Unlock()
+	a.applyMu.Unlock()
 	a.appendEventC("warn", "service", "WireGuard 服务端密钥已重新生成（所有客户端需重新下载配置）", fmt.Sprintf("remote=%s", clientIP(r)))
 	writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "wg_server_public_key": pub})
 }

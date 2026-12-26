@@ -141,7 +141,7 @@ func initInstall() error {
 	backupOnce(xl2tpdConf)
 	backupOnce(pppChapSecrets)
 	// 首次安装只初始化面板：管理员账号/密码、面板端口、安全入口、公网地址。
-	// VPN 密钥/证书/PSK 与各协议配置在首次登录向导启用对应服务时生成（见 ensureServiceSecretsLocked）。
+	// VPN 密钥/证书/PSK 与各协议配置在首次登录向导启用对应服务时生成（见 ensureServiceSecrets）。
 	st := State{
 		Schema:            11,
 		AdminUser:         adminUser,
@@ -274,14 +274,14 @@ func repairInstall() error {
 		return err
 	}
 	// 只为「曾启用过或已生成密钥」的服务重建配置；从未启用的协议保持未初始化，
-	// 由首次登录向导按需生成（见 ensureServiceSecretsLocked）。
+	// 由首次登录向导按需生成（见 ensureServiceSecrets）。
 	effective := effectiveEnabledServices(a.State.EnabledServices)
 	for _, k := range allServiceKeys {
 		if effective[k] && !serviceProvisioned(a.State, k) {
 			if k == "openvpn" {
 				fmt.Println("重建 OpenVPN 服务器证书与服务配置（旧客户端 .ovpn 需要重新下载）")
 			}
-			if err := a.ensureServiceSecretsLocked(k); err != nil {
+			if err := a.ensureServiceSecrets(k); err != nil {
 				return err
 			}
 		}

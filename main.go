@@ -270,7 +270,13 @@ type State struct {
 }
 
 type App struct {
-	mu       sync.Mutex
+	// mu 保护 State / sessions / events。临界区里只做内存读写与落盘 state.json，
+	// 不允许出现写 /etc、systemctl、生成证书密钥、等待单元 active 这类系统副作用
+	// （Phase 3b）。
+	mu sync.Mutex
+	// applyMu 串行化系统副作用：改受管配置、执行重启计划、生成服务端密钥、踢会话
+	// 都要先拿它。锁顺序固定为 applyMu → a.mu（拿住 a.mu 后绝不能再拿 applyMu）。
+	applyMu  sync.Mutex
 	State    State
 	sessions map[string]*adminSession
 	events   []Event
@@ -807,10 +813,12 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Action == "port" {
 		if req.DryRun {
+			// 预览只校验并返回计划：dry_run 在任何 action 下都不许真的动系统。
+			// 校验要读当前端口，必须在锁内做（不能拿浅拷贝到锁外读共享字段）。
 			a.mu.Lock()
-			st := a.State
+			err := validateServicePortFor(a.State, name, req.Port)
 			a.mu.Unlock()
-			if err := validateServicePortFor(st, name, req.Port); err != nil {
+			if err != nil {
 				writeErr(w, asBadRequest("service.port", err))
 				return
 			}
@@ -880,9 +888,9 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errBadRequest("service.invalid_action", "action 只能是 start/stop/restart"))
 		return
 	}
-	a.mu.Lock()
-	provisioned := serviceProvisioned(a.State, name)
-	a.mu.Unlock()
+	// serviceProvisioned 要 stat /etc 下的文件：拿深拷贝快照到锁外做，别把文件
+	// I/O 留在 a.mu 临界区里。
+	provisioned := serviceProvisioned(a.snapshot(), name)
 	plan := serviceActionPlan(name, req.Action, provisioned)
 	if req.DryRun {
 		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": plan})
