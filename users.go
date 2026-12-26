@@ -1063,8 +1063,9 @@ func (a *App) applyUserFiles(st domain.State) error {
 	return syncWireGuard()
 }
 
-// applyOpenVPNUserFiles 补齐个人证书并重写 OpenVPN 服务端配置；CA bundle 变了且
-// 服务在跑就重启一次（OpenVPN 只在启动时读 CA 列表）。启动路径（loadApp）单独调它。
+// applyOpenVPNUserFiles 补齐个人证书并重写 OpenVPN 服务端配置；CA bundle 或服务端
+// 证书（公网地址变更后的重签）变了且服务在跑就重启一次（OpenVPN 只在启动时读 CA
+// 与证书）。启动路径（loadApp）单独调它。
 // 调用方应持有 applyMu（启动单线程路径可省略），且不得持有 a.mu。
 func (a *App) applyOpenVPNUserFiles(st domain.State) error {
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
@@ -1076,11 +1077,12 @@ func (a *App) applyOpenVPNUserFiles(st domain.State) error {
 	}
 	bundlePath := filepath.Join(openVPNDir, "ca-bundle.crt")
 	before, _ := os.ReadFile(bundlePath)
-	if err := writeOpenVPNServerConfig(st); err != nil {
+	certChanged, err := writeOpenVPNServerConfig(st)
+	if err != nil {
 		return err
 	}
 	after, _ := os.ReadFile(bundlePath)
-	if string(before) != string(after) && isActive("router-vpn-openvpn.service") {
+	if (string(before) != string(after) || certChanged) && isActive("router-vpn-openvpn.service") {
 		if err := restartUnit("router-vpn-openvpn.service"); err != nil {
 			log.Printf("openvpn restart warning: %v", err)
 		}

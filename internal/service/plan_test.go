@@ -143,10 +143,12 @@ func TestPlanForSettingsChange(t *testing.T) {
 		t.Fatalf("DNS 变更应重启 openvpn，got %v", got)
 	}
 
-	// 公网地址只写进 ipsec.conf（left=）：只重启在跑的 xl2tpd，不碰没跑的 strongswan。
+	// 公网地址既写进 ipsec.conf（left=）也决定 OpenVPN 服务端证书 SAN：要重启
+	// 运行中的 OpenVPN 与 L2TP 单元，不碰没跑的 strongswan。
 	host := PlanForSettingsChange([]string{"public_host"}, active, 8080)
-	if got := host.RestartedUnits(); len(got) != 1 || got[0] != "xl2tpd.service" {
-		t.Fatalf("公网地址变更应只重启在跑的 L2TP 单元，got %v", got)
+	gotHost := host.RestartedUnits()
+	if len(gotHost) != 2 || gotHost[0] != "router-vpn-openvpn.service" || gotHost[1] != "xl2tpd.service" {
+		t.Fatalf("公网地址变更应重启运行中的 OpenVPN 与 L2TP 单元，got %v", gotHost)
 	}
 
 	none := PlanForSettingsChange(nil, active, 8080)

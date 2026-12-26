@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,11 +20,7 @@ import (
 func serviceProvisioned(st domain.State, name string) bool {
 	switch name {
 	case "openvpn":
-		if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); err != nil {
-			return false
-		}
-		_, err := os.Stat(filepath.Join(openVPNDir, "server.crt"))
-		return err == nil
+		return openVPNSecretsReady(openVPNDir)
 	case "l2tp":
 		return strings.TrimSpace(st.L2TPPSK) != ""
 	case "wireguard":
@@ -40,13 +35,8 @@ func serviceProvisioned(st domain.State, name string) bool {
 func (a *App) ensureServiceSecrets(name string) error {
 	switch name {
 	case "openvpn":
-		if err := os.MkdirAll(openVPNDir, 0700); err != nil {
+		if _, err := ensureOpenVPNServerCertIn(openVPNDir, a.snapshot().PublicHost); err != nil {
 			return err
-		}
-		if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); os.IsNotExist(err) {
-			if err := generateOpenVPNCerts(a.snapshot().PublicHost); err != nil {
-				return err
-			}
 		}
 		return writeOpenVPNAuthScript()
 	case "l2tp":
@@ -96,7 +86,8 @@ func (a *App) writeManagedFile(kind string, st domain.State) error {
 	}
 	switch kind {
 	case "openvpn":
-		return writeOpenVPNServerConfig(st)
+		_, err := writeOpenVPNServerConfig(st)
+		return err
 	case "l2tp":
 		return writeL2TPConfigs(st)
 	case "wireguard":

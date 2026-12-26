@@ -255,7 +255,7 @@ func repairInstall() error {
 		if err := writeOpenVPNAuthScript(); err != nil {
 			return err
 		}
-		if err := writeOpenVPNServerConfig(a.State); err != nil {
+		if _, err := writeOpenVPNServerConfig(a.State); err != nil {
 			return err
 		}
 	}
