@@ -1,0 +1,137 @@
+package main
+
+// app.go：App 结构体（锁纪律、缓存代次）、状态文件路径与 loadApp。
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"router-vpn/internal/domain"
+)
+
+// statePath and panelListen default to the systemd deployment paths; the
+// environment overrides exist so a development instance can run as an
+// unprivileged user without touching /var/lib/router-vpn or port 8080.
+var (
+	statePath   = envOrDefault("ROUTER_VPN_STATE", dataDir+"/state.json")
+	historyPath = envOrDefault("ROUTER_VPN_HISTORY", filepath.Join(filepath.Dir(statePath), "history.json"))
+	panelListen = envOrDefault("ROUTER_VPN_LISTEN", "")
+	eventsPath  = envOrDefault("ROUTER_VPN_EVENTS", filepath.Dir(statePath)+"/events.json")
+)
+
+func envOrDefault(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+//go:embed web
+var webFS embed.FS
+
+type App struct {
+	// mu 保护 State / sessions / events。临界区里只做内存读写与落盘 state.json，
+	// 不允许出现写 /etc、systemctl、生成证书密钥、等待单元 active 这类系统副作用
+	// （Phase 3b）。
+	mu sync.Mutex
+	// applyMu 串行化系统副作用：改受管配置、执行重启计划、生成服务端密钥、踢会话
+	// 都要先拿它。锁顺序固定为 applyMu → a.mu（拿住 a.mu 后绝不能再拿 applyMu）。
+	applyMu  sync.Mutex
+	State    domain.State
+	sessions map[string]*adminSession
+	events   []domain.Event
+	system   *SystemSampler
+
+	limiter     *loginLimiter
+	limiterOnce sync.Once
+
+	rates     *sessionRateCache
+	ratesOnce sync.Once
+
+	usage          *UsageManager
+	bandwidthMu    sync.Mutex
+	bandwidthSig   string
+	skipApplyFiles bool // tests only: avoid writing system VPN configs
+	// applyFilesHook 仅测试用：替换受管配置写入器（openvpn / l2tp / wireguard /
+	// nat），用来注入「写配置失败」并验证 state 与配置一起回滚。
+	applyFilesHook func(kind string, st domain.State) error
+	// applyUserFilesHook 供单测注入用户配置写入（跳过真正的 /etc 写入与重启）。
+	applyUserFilesHook func(st domain.State) error
+
+	updateMu sync.Mutex
+	update   UpdateStatus
+
+	// Short-lived caches for the 2-second status poll (systemctl show costs
+	// ~40ms per call). Generations are bumped on mutations so actions show up
+	// immediately; TTL bounds staleness otherwise.
+	serviceCacheMu    sync.Mutex
+	serviceCacheAt    time.Time
+	serviceCacheGen   uint64
+	serviceCacheSeen  uint64
+	serviceCacheViews map[string]serviceView
+
+	problemsCacheMu   sync.Mutex
+	problemsCacheAt   time.Time
+	problemsCacheGen  uint64
+	problemsCacheSeen uint64
+	problemsCache     []Problem
+}
+
+// invalidateCaches bumps the cache generations so the next read recomputes
+// fresh service state / problems after admin mutations.
+func (a *App) invalidateCaches() {
+	atomic.AddUint64(&a.serviceCacheGen, 1)
+	atomic.AddUint64(&a.problemsCacheGen, 1)
+}
+func loadApp() (*App, error) {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return nil, err
+	}
+	var st domain.State
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, err
+	}
+	if st.AdminUser == "" || (st.AdminPassword == "" && st.AdminPasswordHash == "") {
+		return nil, errors.New("state is missing panel credentials")
+	}
+	changed := normalizeState(&st)
+	a := &App{State: st, sessions: make(map[string]*adminSession), events: loadEventsFile(eventsPath)}
+	// OpenVPN 密钥/证书只在启用 OpenVPN（或曾启用）后才存在；未启用前不在启动时生成
+	if serviceProvisioned(st, "openvpn") {
+		if err := a.applyOpenVPNUserFiles(st); err != nil {
+			log.Printf("openvpn user cert bootstrap warning: %v", err)
+		}
+		st = a.State // 补齐的个人证书要带进后面的迁移写盘
+	}
+	if changed {
+		if err := a.saveLocked(); err != nil {
+			log.Printf("state migration save warning: %v", err)
+		}
+		if serviceProvisioned(st, "openvpn") {
+			if err := writeOpenVPNServerConfig(st); err != nil {
+				log.Printf("state migration OpenVPN config warning: %v", err)
+			}
+		}
+		if serviceProvisioned(st, "l2tp") {
+			if err := writeL2TPConfigs(st); err != nil {
+				log.Printf("state migration L2TP config warning: %v", err)
+			}
+		}
+		if serviceProvisioned(st, "wireguard") {
+			if err := writeWireGuardConfig(st); err != nil {
+				log.Printf("state migration WireGuard config warning: %v", err)
+			}
+		}
+	}
+	sanitizeBackupFiles()
+	return a, nil
+}
