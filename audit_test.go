@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -74,19 +75,34 @@ func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
 		t.Fatalf(".bak missing after second save: %v", err)
 	}
 	if strings.Contains(string(bak), `"pw1"`) {
-		t.Errorf(".bak must not keep a plaintext admin password, got %s", bak)
+		t.Errorf(".bak must not keep a plaintext admin password")
+	}
+	// Phase 4h：.bak 与 state.json 都是加密存储，秘密不出现在明文里。
+	if !bytes.HasPrefix(bak, []byte(stateCipherMagic)) {
+		t.Fatalf(".bak should be encrypted, got %q", bak[:min(len(bak), 16)])
+	}
+	bakPlain, err := decodeStateBytes(bak)
+	if err != nil {
+		t.Fatalf("decrypt .bak: %v", err)
 	}
 	var bakState map[string]json.RawMessage
-	if err := json.Unmarshal(bak, &bakState); err != nil {
-		t.Fatalf(".bak should still be valid JSON: %v", err)
+	if err := json.Unmarshal(bakPlain, &bakState); err != nil {
+		t.Fatalf(".bak should decrypt to valid JSON: %v", err)
 	}
 	var bakHash string
 	if err := json.Unmarshal(bakState["admin_password_hash"], &bakHash); err != nil || !verifyAdminPasswordHash("pw1", bakHash) {
-		t.Errorf(".bak should hold the hashed previous password, got %s", bak)
+		t.Errorf(".bak should hold the hashed previous password: %s", bakPlain)
 	}
 	cur, _ := os.ReadFile(statePath)
-	if !strings.Contains(string(cur), `"pw2"`) {
-		t.Errorf("state.json should hold the new state")
+	if !bytes.HasPrefix(cur, []byte(stateCipherMagic)) {
+		t.Fatal("state.json should be encrypted at rest")
+	}
+	if strings.Contains(string(cur), "pw2") || strings.Contains(string(cur), "pw1") {
+		t.Fatal("state.json must not contain plaintext passwords")
+	}
+	curPlain, err := decodeStateBytes(cur)
+	if err != nil || !strings.Contains(string(curPlain), `"pw2"`) {
+		t.Errorf("decrypted state.json should hold the new state: %v", err)
 	}
 	entries, _ := os.ReadDir(filepath.Join(dir, "backup"))
 	snapshots := 0

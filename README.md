@@ -39,7 +39,7 @@ RouterVPN 是一个面向爱快、RouterOS、OpenWrt 及常见电脑/手机客�
 - **版本更新**：面板每天本地时间 00:00 自动检查 GitHub Releases，也可手动检查；可一键下载最新 Release、校验 ELF 头与 SHA-256、备份旧二进制并替换，只重启 `router-vpn.service`，不重启 VPN 守护进程。
 - **首次进入向导**：全新安装首次登录后强制走 4 步向导——第 1 步设置管理员密码（仅安装时随机生成初始密码时需修改，安装时自定义密码则跳过）+ 安全入口开关 → 第 2 步勾选要启用的服务（此时才生成该协议的 OpenVPN 证书、WireGuard 密钥、L2TP PSK 并启动服务；至少选一项），并显示安装时随机分配的服务端口 → 第 3 步添加计费规则（留空直接下一步）→ 第 4 步添加测试用户（留空直接点完成），完成后进入概览；已有安装升级后不弹向导。
 - **概览状态**：状态块以协议 pills 展示「用户启用的协议 + 实际正在运行的服务」；未启用且未运行的协议不再出现「未运行」问题横幅，服务页显示「未启用」；未被启用但实际在运行的服务也计入并显示「运行中」。
-- **数据自动备份**：每次保存 state 前保留上一版 `state.json.bak`，并按天存一份 `backup/state-YYYYMMDD.json`（保留 7 天）。
+- **数据自动备份**：每次保存 state 前保留上一版 `state.json.bak`，并按天存一份 `backup/state-YYYYMMDD.json`（保留 7 天）；state 与所有备份都在磁盘上加密存储（AES-256-GCM，密钥是数据目录里的 `state.key`，权限 `0600`），单独拿走一份 `state.json` 读不出任何口令与密钥。
 
 ### 流量计费与限制
 
@@ -100,7 +100,7 @@ RouterVPN 安装管理
 ## 数据与运维
 
 - 面板以 root 运行，运行文件位于 `/opt/router-vpn/`，持久化数据位于 `/var/lib/router-vpn/`：
-  - `state.json`（schema 11）：管理员与用户账号、密钥、服务权限、地址池、高级配置、计费规则、安全入口与启用服务等，权限 `0600`；管理员密码只存加盐 SHA-256 哈希（`admin_password_hash`），不再保留明文（老版本 state 启动时自动迁移并哈希，写 `.bak`/按天快照前也会脱敏，遗留明文备份在面板启动时就地转为哈希）；`state.json.bak` 为上一版；`backup/state-YYYYMMDD.json` 按天快照（保留 7 天）；
+  - `state.json`（schema 11）：管理员与用户账号、密钥、服务权限、地址池、高级配置、计费规则、安全入口与启用服务等，权限 `0600`，**内容以 AES-256-GCM 加密**（密钥为同目录 `state.key`，权限 `0600`，随数据一起备份/恢复）；管理员密码存 PBKDF2-HMAC-SHA256 哈希（`admin_password_hash`），不再保留明文（老版本 state 与明文备份在面板启动时自动迁移成加密存储）；`state.json.bak` 为上一版、`backup/state-YYYYMMDD.json` 按天快照（保留 7 天），两者同样是密文；忘记管理员口令时用 `router-vpn reset-password <新口令>` 离线重设（需先停面板）；
   - `usage.json`：流量/计费账本，权限 `0600`，部署或重启时不要删除；
   - `events.json`：事件记录，权限 `0600`；
   - `update.json`：版本检查缓存。

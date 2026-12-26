@@ -200,7 +200,7 @@ func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 	}
 
 	// Restart: state and ledger both come back from disk.
-	data, err := os.ReadFile(statePath)
+	data, err := decodeStateFile()
 	if err != nil {
 		t.Fatal(err)
 	}
