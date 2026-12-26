@@ -138,7 +138,7 @@
           <td data-label="L2TP IP">${l2tpAllowed ? (liveL2TPSession && liveL2TPSession.tunnel_ip ? `<code>${esc(liveL2TPSession.tunnel_ip)}</code>` : '<span class="muted">动态分配</span>') : '<span class="muted">未开通</span>'}</td>
           <td data-label="WireGuard IP">${wgAllowed ? `<code>${esc(u.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</td>
           <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
-          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}" title="复制接入信息：连接信息 / 完整配置 / 爱快填写项">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
+          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}" title="复制接入信息：爱快填写项 / 单项凭据（静态密钥、CA、客户端证书、私钥）">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
         </tr>`;
       }).join('');
     }

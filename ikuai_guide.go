@@ -158,6 +158,27 @@ func ikuaiMethodLabel(tlsMode string) string {
 	return fmt.Sprintf("静态密钥(%s)", tlsMode)
 }
 
+// stripOpenVPNStaticKeyComments 去掉 ta.key 开头 OpenVPN 自带的注释行
+// （`#` / `# 2048 bit OpenVPN static key` / `#`），只留 -----BEGIN…-----END----- 本体。
+// 爱快 OpenVPN 客户端的静态密钥字段用 `#` 表示空格、`@` 表示换行做内部编码，
+// 把带 `#` 注释头的整份文件粘进去会被爱快解码错位（必须手工删掉注释行才能保存），
+// 所以给爱快的静态密钥一律剥掉注释与空行。
+func stripOpenVPNStaticKeyComments(raw string) string {
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		out = append(out, t)
+	}
+	if len(out) == 0 {
+		return strings.TrimSpace(raw)
+	}
+	return strings.Join(out, "\n")
+}
+
 // ikuaiCipherChoices 是 2026-12-26 在爱快 V4 客户端「加密算法」下拉里逐屏截图看到的选项。
 //
 // 官方帮助文档只列了十种老算法（BF/DES/RC2），与实际 UI 不符：UI 里还有
@@ -252,12 +273,12 @@ func ikuaiOpenVPNGuide(in ikuaiGuideInput) ikuaiGuide {
 			Note: "最易错项：爱快只有「账号认证 / 静态密钥(tls-auth) / 静态密钥(tls-crypt)」三种，必须与面板「高级配置 → TLS 认证方式」一致；选错后下方的账号字段与静态密钥字段会整套更换"},
 	}}
 	if staticKey {
-		note := fmt.Sprintf("%s 静态密钥（服务端 ta.key 全文），与 CA / 客户端证书 / 客户端私钥一起填", adv.TLSMode)
+		note := fmt.Sprintf("%s 静态密钥（服务端 ta.key，已去掉 OpenVPN 的 # 注释头只留 BEGIN/END 本体，整段粘贴），与 CA / 客户端证书 / 客户端私钥一起填", adv.TLSMode)
 		if strings.TrimSpace(in.TAKey) == "" {
 			note = "服务端缺少 ta.key 文件，请先在服务端重新生成静态密钥"
 		}
 		auth.Rows = append(auth.Rows,
-			ikuaiRow{Key: "tls_auth", Label: "静态密钥", Value: in.TAKey, Kind: "pem", Required: true, Copy: true,
+			ikuaiRow{Key: "tls_auth", Label: "静态密钥", Value: stripOpenVPNStaticKeyComments(in.TAKey), Kind: "pem", Required: true, Copy: true,
 				Source: fmt.Sprintf("服务端 ta.key（%s）", adv.TLSMode),
 				Note:   note},
 			ikuaiRow{Key: "username", Label: "用户名", Kind: "blank",

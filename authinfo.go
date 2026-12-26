@@ -14,11 +14,18 @@ type authInfoItem struct {
 	Label    string `json:"label"`
 	Hint     string `json:"hint,omitempty"`
 	Text     string `json:"text"`
+
+	// Fields 是「逐项单值复制」的按钮数据（爱快 OpenVPN 填写项：静态密钥 / CA 证书 /
+	// 客户端证书 / 客户端私钥），与 Text 同源（ikuaiOpenVPNGuide 的行），前端一行小按钮
+	// 点击即复制，不用从整段文本里挑。
+	Fields []authField `json:"fields,omitempty"`
 }
 
-// buildOpenVPNClientConfig is a seam so tests can supply a config without the
-// server CA/ta.key files on disk.
-var buildOpenVPNClientConfig = openVPNClientConfig
+type authField struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
 
 // buildOpenVPNGlobalCA returns the shared server CA that signs the server
 // certificate. iKuai's "CA 证书" field is used to verify the SERVER cert, so it
@@ -40,36 +47,27 @@ func readOpenVPNTAKey() string {
 	return ""
 }
 
+// openVPNAuthFields 从爱快向导里取逐项单值按钮的数据（静态密钥 / CA / 客户端证书 /
+// 客户端私钥）。顺序与爱快表单一致；tls_mode=off 时没有静态密钥行。
+func openVPNAuthFields(g ikuaiGuide) []authField {
+	var fields []authField
+	for _, key := range []string{"tls_auth", "ca", "cert", "key"} {
+		row, ok := ikuaiGuideRow(g, key)
+		if !ok || strings.TrimSpace(row.Value) == "" {
+			continue
+		}
+		fields = append(fields, authField{Key: row.Key, Label: row.Label, Value: row.Value})
+	}
+	return fields
+}
+
 // buildUserAuthInfo assembles copy-ready credential text for every service the
-// user has enabled. OpenVPN is split by intent (connection fields / importable
-// .ovpn / iKuai field-by-field) so the operator knows what to do with the copy
-// instead of receiving one opaque blob.
+// user has enabled. 用户页「复制」弹窗只保留 OpenVPN 的爱快填写项（+ 四个单值复制按钮）；
+// 标准客户端的 .ovpn / .conf 走用户详情里的下载，L2TP 仍给一段连接信息。
 func buildUserAuthInfo(user domain.User, publicHost string, ovpnPort, l2tpPort, wgPort int, serverWGPublic string, dns []string, l2tpPSK string, taKey string, ovpnAdv domain.OpenVPNAdvanced, wgAdv domain.WireGuardAdvanced, ovpnLZO bool) []authInfoItem {
 	items := []authInfoItem{}
 	if user.AllowsService("openvpn") {
 		advEff := ovpnAdv.Effective()
-		protoLabel := "UDP"
-		if advEff.Proto == "tcp" {
-			protoLabel = "TCP"
-		}
-		conn := fmt.Sprintf("【OpenVPN 连接信息】\n服务器：%s\n端口：%d（%s）\n用户名：%s\n密码：%s\n说明：标准客户端另需导入 .ovpn 配置文件（用户详情可下载）；爱快客户端另复制「爱快填写项」。\n",
-			publicHost, ovpnPort, protoLabel, user.Username, user.Password)
-		items = append(items, authInfoItem{
-			Protocol: "openvpn",
-			Label:    "OpenVPN · 连接信息（地址/端口/账号/密码）",
-			Hint:     "标准客户端还需导入 .ovpn；爱快另复制「爱快填写项」",
-			Text:     conn,
-		})
-		if cfg, err := buildOpenVPNClientConfig(publicHost, ovpnPort, user, ovpnAdv); err == nil {
-			text := fmt.Sprintf("【OpenVPN 完整配置】把下面全部内容保存为 %s.ovpn，再在 OpenVPN 客户端导入该文件（Tunnelblick / OpenVPN Connect / 命令行 openvpn --config %s.ovpn）。不要逐字段粘贴。\n\n%s",
-				user.Username, user.Username, cfg)
-			items = append(items, authInfoItem{
-				Protocol: "openvpn",
-				Label:    "OpenVPN · 完整配置（保存为 .ovpn 导入）",
-				Hint:     "保存为 .ovpn 文件后导入",
-				Text:     text,
-			})
-		}
 		// 「爱快填写项」与用户详情里的「爱快填写向导」同源（ikuaiOpenVPNGuide），
 		// 避免两处文案漂移。CA 字段校验的是服务端证书，必须给全局服务端 CA。
 		guide := ikuaiOpenVPNGuide(ikuaiGuideInput{
@@ -87,6 +85,7 @@ func buildUserAuthInfo(user domain.User, publicHost string, ovpnPort, l2tpPort, 
 			Label:    "OpenVPN · 爱快填写项（逐字段）",
 			Hint:     "爱快客户端逐字段粘贴",
 			Text:     guide.Text,
+			Fields:   openVPNAuthFields(guide),
 		})
 	}
 	if user.AllowsService("l2tp") {

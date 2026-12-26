@@ -2,7 +2,7 @@
       user: '', csrf: '', page: 'overview', theme: 'light',
       status: null, users: [], sessions: [], events: [], problems: [], problemsAt: 0, usage: {}, billingRules: [], update: null,
       system: null, trafficIface: '__all__', systemBusy: false, autoBusy: false, sessionBusy: false,
-      autoRefresh: true, refreshInterval: 2,
+      autoRefresh: true, refreshInterval: 2, forceRender: false,
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
@@ -132,6 +132,9 @@
         throw new Error((data && data.error) || '登录已过期');
       }
       if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
+      // 写操作成功 → 下一次 loadData 强制应用新数据并重绘（不被“未保存草稿”挡掉），
+      // 保证加/改/删用户、计费、服务、设置之后列表与计数立即反映结果。
+      if (method !== 'GET' && method !== 'HEAD') S.forceRender = true;
       return unwrapData(data);
     }
 
@@ -231,10 +234,16 @@
         if (system) S.system = system;
         if (problems) { S.problems = problems.items || []; S.problemsAt = Date.now(); }
         S.loading = false;
-        if (!hasUnsavedDrafts()) {
+        // 刚成功的写操作触发的 loadData 走 force：列表/计数必须立刻重绘。此时若抽屉里还有
+        // 未保存编辑，只重绘页面列表，不重建抽屉（避免冲掉草稿）；页面表单有草稿时仍跳过，
+        // 防止把正在填的表单重置掉。
+        const force = S.forceRender;
+        S.forceRender = false;
+        const drawerDirty = !!(S.drawer && S.drawerDirty);
+        if (force || (!drawerDirty && !hasPageDrafts())) {
           const scrollY = quiet ? window.scrollY : 0;
           render();
-          if (S.drawer) renderDrawer();
+          if (S.drawer && (!drawerDirty || !force)) renderDrawer();
           if (quiet && scrollY) window.scrollTo(0, scrollY);
         }
       } catch (err) {
@@ -244,8 +253,9 @@
       }
     }
 
-    function hasUnsavedDrafts() {
-      if (S.drawer && S.drawerDirty) return true;
+    // 页面里的未保存编辑（可见表单 data-dirty、正在编辑的输入框）。抽屉自己的
+    // 未保存状态是 S.drawerDirty，单独判断：重绘页面列表不会动抽屉。
+    function hasPageDrafts() {
       // 只统计可见表单里的未保存修改：隐藏视图、已关闭弹窗里的旧表单不能阻塞刷新。
       const dirtyForm = Array.from(document.querySelectorAll('form[data-dirty="1"], [data-service-settings][data-dirty="1"]'))
         .some((el) => el.getClientRects().length > 0 && !el.closest('dialog:not([open])'));
@@ -253,6 +263,11 @@
       const active = document.activeElement;
       if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && active.closest('#drawer[open], .page')) return true;
       return false;
+    }
+
+    function hasUnsavedDrafts() {
+      if (S.drawer && S.drawerDirty) return true;
+      return hasPageDrafts();
     }
 
     // 自动刷新只拉实时数据（状态/会话/系统/问题），重列表（用户、事件、
@@ -327,21 +342,10 @@
       return 2;
     }
 
-    function refreshCadenceText() {
-      return S.autoRefresh ? `每 ${S.refreshInterval} 秒自动刷新` : '自动刷新已关闭';
-    }
-
+    // 自动刷新节奏只在概览首卡的刷新控件里表达（开关 + 间隔），各卡片右上角
+    // 不再重复「每 N 秒自动刷新」文案；这里只负责把时间戳/主机名刷成最新采样。
     function updateRefreshLabels() {
-      const monitor = $('#monitor-updated');
-      if (monitor) monitor.textContent = `接口吞吐与主机 TCP/UDP 连接 · ${refreshCadenceText()}`;
-      if (S.page === 'overview' && S.system) {
-        syncDashboardUI();
-      } else {
-        const resource = $('#resource-updated');
-        if (resource) resource.textContent = refreshCadenceText();
-        const sys = $('#sys-updated');
-        if (sys) sys.textContent = refreshCadenceText();
-      }
+      if (S.page === 'overview' && S.system) syncDashboardUI();
     }
 
     function syncRefreshControls() {

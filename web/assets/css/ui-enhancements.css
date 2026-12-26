@@ -238,6 +238,19 @@ button.primary, .btn.primary {
   box-shadow: 0 1px 1px rgba(0, 0, 0, .12), 0 12px 22px -14px color-mix(in srgb, var(--primary-bg) 70%, transparent);
 }
 
+/* 用户页「复制接入信息」弹窗（Phase 6g）：爱快填写项主按钮 + 单项复制一行 */
+.auth-copy-dialog { width: min(480px, calc(100vw - 32px)); }
+.auth-copy-list { display: flex; flex-direction: column; gap: 10px; }
+.auth-copy-list > button.auth-copy-item { width: 100%; justify-content: flex-start; text-align: left; white-space: normal; line-height: 1.4; padding: 10px 14px; }
+.auth-copy-list > button.auth-copy-item + button.auth-copy-item { margin-top: 2px; }
+.auth-copy-caption { margin: 4px 0 -2px; }
+.auth-copy-fields { display: flex; gap: 8px; }
+.auth-copy-fields button { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 8px; font-size: 12.5px; white-space: nowrap; }
+@media (max-width: 560px) {
+  .auth-copy-fields { flex-wrap: wrap; }
+  .auth-copy-fields button { flex: 1 1 calc(50% - 4px); }
+}
+
 @media (max-width: 900px) {
   .topbar { padding: 10px 16px; }
   .content { padding: 18px 16px 96px; }

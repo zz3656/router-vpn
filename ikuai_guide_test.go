@@ -450,3 +450,26 @@ func TestIKuaiCipherDropdown(t *testing.T) {
 		t.Errorf("extra_config row (missing from dropdown) = %+v", extra2)
 	}
 }
+
+func TestIKuaiGuideStripsStaticKeyCommentHeader(t *testing.T) {
+	raw := "#\n# 2048 bit OpenVPN static key\n#\n-----BEGIN OpenVPN Static key V1-----\nabcd\n-----END OpenVPN Static key V1-----\n"
+	g := ikuaiOpenVPNGuide(ikuaiGuideInput{
+		Host: "vpn.example.com", Port: 47941, User: ikuaiTestUser(),
+		Adv:   domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"},
+		TAKey: raw, GlobalCA: "GLOBALCA",
+	})
+	row, ok := ikuaiGuideRow(g, "tls_auth")
+	if !ok {
+		t.Fatal("tls_auth row missing")
+	}
+	want := "-----BEGIN OpenVPN Static key V1-----\nabcd\n-----END OpenVPN Static key V1-----"
+	if row.Value != want {
+		t.Errorf("tls_auth value = %q, want comment header stripped: %q", row.Value, want)
+	}
+	if strings.Contains(g.Text, "2048 bit") || strings.Contains(g.Text, "\n#\n") {
+		t.Errorf("guide text must not carry OpenVPN comment header lines:\n%s", g.Text)
+	}
+	if !strings.Contains(g.Text, want) {
+		t.Errorf("guide text missing stripped static key block")
+	}
+}
