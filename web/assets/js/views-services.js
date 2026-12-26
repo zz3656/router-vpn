@@ -1,12 +1,10 @@
-    function renderServices() {
-      const services = S.status ? S.status.services : {};
+    // 协议卡片区（服务页主体）：首屏渲染与 2 秒局部刷新共用同一份模板。
+    function serviceCardsHtml(services) {
       const defs = Object.keys(serviceDefs);
       const defaultPools = { openvpn: ['10.8.0.2', '10.8.0.253'], l2tp: ['10.77.0.2', '10.77.0.254'], wireguard: ['10.66.0.2', '10.66.0.254'] };
       const adv = (S.status && S.status.openvpn_advanced) || {};
       const ovpnProto = String(adv.proto || 'udp').toUpperCase();
-      return `<section class="section">
-        <div class="section-head"><h2>协议服务</h2><span class="subtle">启停/重启立即生效；端口、地址池与协议高级参数在「高级配置」里保存后生效</span></div>
-        <div class="stack" data-service-settings>${defs.map((k) => {
+      return defs.map((k) => {
           const svc = services[k] || {};
           const def = serviceDefs[k];
           const port = svc.port || servicePort(k, S.status);
@@ -26,13 +24,32 @@
             </div>
             <div class="notice service-note"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
-        }).join('')}</div>
+        }).join('');
+    }
+
+    function renderServices() {
+      const services = S.status ? S.status.services : {};
+      return `<section class="section">
+        <div class="section-head"><h2>协议服务</h2><span class="subtle">启停/重启立即生效；端口、地址池与协议高级参数在「高级配置」里保存后生效</span></div>
+        <div class="stack" data-service-settings id="service-stack">${serviceCardsHtml(services)}</div>
         <div class="drawer-section drawer-danger-zone">
           <h3>危险操作</h3>
           <div class="subtle">重启全部 VPN 会中断所有服务上的在线会话，仅在异常时使用。</div>
           <button type="button" class="danger" id="restart-all-vpn">重启全部 VPN</button>
         </div>
       </section>`;
+    }
+
+    // 服务页实时局部刷新（Phase 6c）：只重绘协议卡片区（按钮是事件委托，不丢监听），
+    // 危险操作区、折叠说明与滚动位置都不动；卡片内容没变时连 innerHTML 都不碰。
+    function syncServicesLive() {
+      if (S.page !== 'services' || S.loading) return;
+      const stack = $('#service-stack');
+      if (stack) {
+        const html = serviceCardsHtml(S.status ? S.status.services : {});
+        if (stack.innerHTML !== html) stack.innerHTML = html;
+      }
+      renderProblems();
     }
 
     async function openServiceAdvanced(name) {
