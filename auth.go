@@ -397,7 +397,7 @@ func (a *App) appendEventLockedC(level, category, message, details string) {
 	if len(a.events) > maxEventLog {
 		a.events = append([]domain.Event(nil), a.events[len(a.events)-maxEventLog:]...)
 	}
-	a.saveEventsLocked()
+	a.markEventsDirtyLocked()
 }
 
 // loadEventsFile reads the persisted event log. A corrupt file is moved aside
@@ -427,12 +427,53 @@ func loadEventsFile(path string) []domain.Event {
 	return events
 }
 
-// saveEventsLocked persists the in-memory event ring across panel restarts.
-// Failure is non-fatal: logging must never break a panel operation.
-func (a *App) saveEventsLocked() {
-	if err := store.WriteJSON(eventsPath, a.events, store.FilePerm); err != nil {
+// eventsFlushDelay 是事件日志合并写盘的窗口；变量便于单测缩短等待。
+var eventsFlushDelay = time.Second
+
+// markEventsDirtyLocked schedules a coalesced events.json write. Callers
+// already hold a.mu. 事件只在内存里追加并标脏，最多 1s 后由 flushEvents
+// 整写一次，避免每次连接/断开都在锁内 fsync 整个事件环形缓冲。
+func (a *App) markEventsDirtyLocked() {
+	if !a.eventsDirty {
+		a.eventsDirty = true
+		a.eventsFlushPath = eventsPath
+	}
+	if a.eventsTimer == nil {
+		a.eventsTimer = time.AfterFunc(eventsFlushDelay, a.flushEvents)
+	}
+}
+
+// flushEvents writes the latest event ring when dirty. Failure is non-fatal:
+// logging must never break a panel operation. Lock order is fixed:
+// eventsFileMu → a.mu, so snapshots can never be published out of order.
+func (a *App) flushEvents() {
+	a.eventsFileMu.Lock()
+	defer a.eventsFileMu.Unlock()
+	a.mu.Lock()
+	a.eventsTimer = nil
+	if !a.eventsDirty {
+		a.mu.Unlock()
+		return
+	}
+	a.eventsDirty = false
+	path := a.eventsFlushPath
+	snapshot := append([]domain.Event(nil), a.events...)
+	a.mu.Unlock()
+	if err := store.WriteJSON(path, snapshot, store.FilePerm); err != nil {
 		log.Printf("events persist warning: %v", err)
 	}
+}
+
+// flushEventsNow cancels a pending debounce and writes any dirty events
+// immediately (graceful shutdown and tests).
+func (a *App) flushEventsNow() {
+	a.mu.Lock()
+	if a.eventsTimer != nil {
+		a.eventsTimer.Stop()
+		a.eventsTimer = nil
+	}
+	a.mu.Unlock()
+	a.flushEvents()
 }
 
 func (a *App) currentSession(r *http.Request) (*adminSession, bool) {
