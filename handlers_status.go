@@ -128,12 +128,16 @@ func (a *App) computeServiceViews() map[string]serviceView {
 		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: serviceState(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service", PoolStart: wgPoolStart, PoolEnd: wgPoolEnd, UserEnabled: en["wireguard"]},
 	}
 }
+
+// caCertPath 单独成变量，便于单测指向临时证书；生产固定为 etc 目录下的 ca.crt。
+var caCertPath = filepath.Join(etcDir, "openvpn", "ca.crt")
+
 func (a *App) handleCA(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(etcDir, "openvpn", "ca.crt"))
+	data, err := os.ReadFile(caCertPath)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "ca.missing", "CA 证书文件不存在")
 		return
