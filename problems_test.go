@@ -133,6 +133,38 @@ func TestBuildProblemsPoolThreshold(t *testing.T) {
 	}
 }
 
+func TestBuildProblemsActionsStayInternal(t *testing.T) {
+	in := healthyProblemInput()
+	in.LedgerUntrusted = true
+	in.LedgerReason = "账本损坏"
+	svc := in.Services["openvpn"]
+	svc.Active = false
+	svc.Failed = true
+	svc.State = "failed"
+	in.Services["openvpn"] = svc
+	in.Sessions = []VPNSession{
+		{Protocol: "l2tp", Username: "alice", Interface: "ppp3", Online: true},
+		{Protocol: "l2tp", Username: "alice", Interface: "ppp1", Online: true},
+	}
+	in.WGUsed = poolWarnThreshold
+	in.L2TPUsed = poolWarnThreshold
+	seen := map[string]bool{}
+	for _, p := range buildProblems(in) {
+		if p.Action == "" {
+			continue
+		}
+		seen[p.Code] = true
+		if !strings.HasPrefix(p.Action, "#/") {
+			t.Errorf("problem %s action must be an internal hash route, got %q", p.Code, p.Action)
+		}
+	}
+	for _, code := range []string{"ledger.untrusted", "service.failed", "l2tp.duplicate", "pool.wireguard", "pool.l2tp"} {
+		if !seen[code] {
+			t.Errorf("scenario missing action for %s", code)
+		}
+	}
+}
+
 func TestFormatBytes(t *testing.T) {
 	cases := map[int64]string{
 		512:     "512 B",

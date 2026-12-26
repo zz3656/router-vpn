@@ -81,6 +81,70 @@ func TestAdvancedDryRunPreviewsWithoutTouchingState(t *testing.T) {
 	}
 }
 
+func TestOpenVPNFixCertOnlyEndpoint(t *testing.T) {
+	a := newPlanTestApp(t)
+	a.State.OpenVPNAdvanced = domain.OpenVPNAdvanced{
+		TLSMode: "tls-crypt", AuthMode: "user-pass",
+		DataCiphers: []string{"AES-128-GCM"}, PushRoutes: []string{"192.168.10.0/24"}, TUNMTU: 1400,
+	}
+	// 只允许 POST；错误方法不改 state。
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/services/openvpn/fix-cert-only", nil)
+	a.handleServices(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if a.State.OpenVPNAdvanced.AuthMode == "cert-only" {
+		t.Fatal("GET must not change state")
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/services/openvpn/fix-cert-only", nil)
+	a.handleServices(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		OK      bool                   `json:"ok"`
+		Changed []string               `json:"changed"`
+		Values  domain.OpenVPNAdvanced `json:"values"`
+	}
+	decodeData(t, rec, &payload)
+	if !payload.OK || len(payload.Changed) == 0 {
+		t.Fatalf("fix response = %s", rec.Body.String())
+	}
+	if payload.Values.AuthMode != "cert-only" || payload.Values.VerifyClientCert != "require" {
+		t.Fatalf("values = %+v", payload.Values)
+	}
+	if payload.Values.TLSMode != "tls-crypt" || payload.Values.TUNMTU != 1400 ||
+		len(payload.Values.DataCiphers) != 1 || payload.Values.DataCiphers[0] != "AES-128-GCM" ||
+		len(payload.Values.PushRoutes) != 1 || payload.Values.PushRoutes[0] != "192.168.10.0/24" {
+		t.Fatalf("fix 改掉了无关高级参数：%+v", payload.Values)
+	}
+	if a.State.OpenVPNAdvanced.AuthMode != "cert-only" || a.State.OpenVPNAdvanced.VerifyClientCert != "require" {
+		t.Fatalf("state = %+v", a.State.OpenVPNAdvanced)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("fix 应落盘 state.json：%v", err)
+	}
+
+	// 已是目标配置时再次调用应为幂等成功（无变更）。
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/services/openvpn/fix-cert-only", nil)
+	a.handleServices(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second POST status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var second struct {
+		OK      bool     `json:"ok"`
+		Changed []string `json:"changed"`
+	}
+	decodeData(t, rec, &second)
+	if !second.OK || len(second.Changed) != 0 {
+		t.Fatalf("second response = %s", rec.Body.String())
+	}
+}
+
 func TestSettingsDryRunPreviewsWithoutTouchingState(t *testing.T) {
 	a := newPlanTestApp(t)
 	rec := httptest.NewRecorder()

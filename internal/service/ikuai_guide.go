@@ -38,11 +38,11 @@ type IKuaiSection struct {
 	Rows  []IKuaiRow `json:"rows"`
 }
 
+// IKuaiFix 只描述「一键修复」的按钮文案。具体写操作由固定端点
+// POST /api/services/openvpn/fix-cert-only 在服务端完成，响应不携带
+// 可执行的 path/method/body，前端也不按响应内容拼写请求。
 type IKuaiFix struct {
-	Label  string                 `json:"label"`
-	Method string                 `json:"method"`
-	Path   string                 `json:"path"`
-	Body   map[string]interface{} `json:"body"`
+	Label string `json:"label"`
 }
 
 type IKuaiCompat struct {
@@ -113,7 +113,7 @@ func IKuaiCompatOf(adv domain.OpenVPNAdvanced) IKuaiCompat {
 			Level:  "error",
 			Title:  "当前配置爱快连不上",
 			Detail: fmt.Sprintf("爱快「静态密钥(%s)」模式不发送账号密码，而服务端仍要求账号密码认证（auth-user-pass-verify），空凭据必然握手失败。请到「服务 → OpenVPN → 高级配置」把「客户端认证方式」改为「仅客户端证书」；或把 TLS 认证方式改为关闭，让爱快改用「账号认证」。", adv.TLSMode),
-			Fix:    IKuaiCertOnlyFix(adv),
+			Fix:    IKuaiCertOnlyFix(),
 		}
 	case !staticKey && !certOnly && adv.VerifyClientCert == "none":
 		return IKuaiCompat{
@@ -136,19 +136,18 @@ func IKuaiCompatOf(adv domain.OpenVPNAdvanced) IKuaiCompat {
 	}
 }
 
-// IKuaiCertOnlyFix 生成「一键改为仅客户端证书」的写操作。注意：面板保存高级配置
-// 会重写配置并重启 OpenVPN，所以前端必须先弹确认框（会中断现有连接）。
-// body 里带完整的当前高级参数 —— 只传 auth_mode 会把其它字段重置成默认值。
-func IKuaiCertOnlyFix(adv domain.OpenVPNAdvanced) *IKuaiFix {
+// IKuaiCertOnlyFix 生成「一键改为仅客户端证书」的按钮描述。
+func IKuaiCertOnlyFix() *IKuaiFix {
+	return &IKuaiFix{Label: "改为「仅客户端证书」"}
+}
+
+// IKuaiCertOnlyAdvanced 返回切到「仅客户端证书」后的完整高级参数。
+// 只传 auth_mode 会把其它字段重置成默认值，所以必须保留当前全部设置。
+func IKuaiCertOnlyAdvanced(adv domain.OpenVPNAdvanced) domain.OpenVPNAdvanced {
 	fixed := adv
 	fixed.AuthMode = "cert-only"
 	fixed.VerifyClientCert = "require"
-	return &IKuaiFix{
-		Label:  "改为「仅客户端证书」",
-		Method: "PUT",
-		Path:   "/api/services/openvpn/advanced",
-		Body:   map[string]interface{}{"advanced": fixed},
-	}
+	return fixed
 }
 
 func IKuaiMethodLabel(tlsMode string) string {

@@ -122,6 +122,7 @@
 | GET / PUT / PATCH / DELETE | `/api/billing/rules/{id}` | `{rule}` / `{rule, updated_users}` / 204 | |
 | POST | `/api/services/{openvpn,l2tp,wireguard}` | `{ok, plan}` | 动作在请求体 `action` 里；支持 `dry_run` |
 | GET / PUT | `/api/services/{name}/advanced` | 高级配置 | PUT 支持 `dry_run`，返回 `changed` 与 `plan` |
+| POST | `/api/services/openvpn/fix-cert-only` | `{ok, changed, plan, values}` | 爱快向导一键改为仅客户端证书；服务端按当前高级配置计算，不接受路径/方法/请求体 |
 | POST | `/api/services/wireguard/rotate-key` | `{ok, wg_server_public_key}` | 新密钥起不来时回滚并返回 409 `service.rollback` |
 | GET | `/api/setup` | 向导状态 | |
 | POST | `/api/setup/password` | `{ok}` | |
@@ -131,6 +132,8 @@
 | GET | `/api/ca` | `application/x-pem-file` | 不走信封 |
 | GET | `/s/{token}` | 订阅内容 JSON（`username, generated_at, openvpn, wireguard, l2tp, errors`） | **公开端点**：不走会话/CSRF 信封、不受安全入口门禁限制；令牌无效/被吊销/用户停用一律 404，无效令牌按 IP 限速 |
 | GET | `/metrics` | Prometheus 文本（v0.0.4） | **公开端点**：需 `Authorization: Bearer <ROUTER_VPN_METRICS_TOKEN>`；未配置令牌时 404、令牌错误 401，不走信封也不受安全入口门禁限制 |
+
+`GET /api/users/{name}/ikuai-openvpn` 的 `compat.fix` 只含按钮文案 `label`；一键修复必须调用固定端点 `POST /api/services/openvpn/fix-cert-only`，客户端不根据响应内容拼写任意写请求。
 
 ## 前端约定
 
