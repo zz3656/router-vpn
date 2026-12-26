@@ -11,63 +11,22 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/store"
 	"router-vpn/internal/sysops"
 )
 
 const (
-	baseDir              = "/opt/router-vpn"
-	dataDir              = "/var/lib/router-vpn"
-	etcDir               = "/etc/router-vpn"
-	openVPNPort          = 1194
-	defaultOpenVPNPort   = 1194
-	wireGuardPort        = 51820
-	defaultWireGuardPort = 51820
-	l2tpPort             = 1701
-	defaultL2TPPort      = 1701
+	baseDir = "/opt/router-vpn"
+	dataDir = "/var/lib/router-vpn"
+	etcDir  = "/etc/router-vpn"
 )
-
-func openVPNPortOf(st State) int {
-	if st.OpenVPNPort >= 1 && st.OpenVPNPort <= 65535 {
-		return st.OpenVPNPort
-	}
-	return defaultOpenVPNPort
-}
-
-func l2tpPortOf(st State) int {
-	if st.L2TPPort >= 1 && st.L2TPPort <= 65535 {
-		return st.L2TPPort
-	}
-	return defaultL2TPPort
-}
-
-func openVPNLZOOf(st State) bool {
-	if st.OpenVPNLZO == nil {
-		return true
-	}
-	return *st.OpenVPNLZO
-}
-
-func wireGuardPortOf(st State) int {
-	if st.WireGuardPort >= 1 && st.WireGuardPort <= 65535 {
-		return st.WireGuardPort
-	}
-	return defaultWireGuardPort
-}
-
-func panelPortOf(st State) int {
-	if st.PanelPort >= 1 && st.PanelPort <= 65535 {
-		return st.PanelPort
-	}
-	return 8080
-}
 
 // statePath and panelListen default to the systemd deployment paths; the
 // environment overrides exist so a development instance can run as an
@@ -89,185 +48,15 @@ func envOrDefault(key, fallback string) string {
 //go:embed web
 var webFS embed.FS
 
-var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{2,32}$`)
-
 // VPN services are enforced per account in provisioning (L2TP/IPsec, WireGuard
 // peer configs), OpenVPN authentication, and config downloads.
-var vpnServices = []string{"openvpn", "l2tp", "wireguard"}
-
-const maxSessionsLimit = 100
-
-func validateAllowedServices(in []string) ([]string, error) {
-	if len(in) == 0 {
-		return nil, errors.New("至少需要开通一个服务（OpenVPN / L2TP / WireGuard）")
-	}
-	seen := make(map[string]bool, len(in))
-	for _, raw := range in {
-		name := strings.ToLower(strings.TrimSpace(raw))
-		if name == "" {
-			continue
-		}
-		valid := false
-		for _, svc := range vpnServices {
-			if name == svc {
-				valid = true
-				break
-			}
-		}
-		if !valid {
-			return nil, fmt.Errorf("未知服务：%s（可用：openvpn、l2tp、wireguard）", raw)
-		}
-		seen[name] = true
-	}
-	if len(seen) == 0 {
-		return nil, errors.New("至少需要开通一个服务（OpenVPN / L2TP / WireGuard）")
-	}
-	out := make([]string, 0, len(seen))
-	for _, svc := range vpnServices {
-		if seen[svc] {
-			out = append(out, svc)
-		}
-	}
-	return out, nil
-}
 
 // allowsService treats a legacy account without an explicit service list as
 // enabled for every protocol (pre-existing users keep working unchanged).
-func (u User) allowsService(name string) bool {
-	if len(u.AllowedServices) == 0 {
-		return true
-	}
-	for _, svc := range u.AllowedServices {
-		if svc == name {
-			return true
-		}
-	}
-	return false
-}
-
-func (u User) effectiveServices() []string {
-	if len(u.AllowedServices) == 0 {
-		return append([]string(nil), vpnServices...)
-	}
-	return append([]string(nil), u.AllowedServices...)
-}
-
-func sameStringSet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-type User struct {
-	Username       string `json:"username"`
-	Password       string `json:"password"`
-	L2TPPSK        string `json:"l2tp_psk,omitempty"`
-	Note           string `json:"note,omitempty"`
-	Enabled        bool   `json:"enabled"`
-	WGPrivateKey   string `json:"wg_private_key"`
-	WGPublicKey    string `json:"wg_public_key"`
-	WGPreSharedKey string `json:"wg_preshared_key"`
-	WGAddress      string `json:"wg_address"`
-	L2TPAddress    string `json:"l2tp_address"`
-	CreatedAt      string `json:"created_at"`
-
-	// Per-user OpenVPN PKI: each user has a personal CA that signs that
-	// user's client certificate. The server trusts the union of all user CAs
-	// (ca-bundle.crt) and requires a client certificate, so credentials are
-	// per-user and revocable one by one.
-	OVPNCACert     string `json:"ovpn_ca_cert,omitempty"`
-	OVPNCAKey      string `json:"ovpn_ca_key,omitempty"`
-	OVPNClientCert string `json:"ovpn_client_cert,omitempty"`
-	OVPNClientKey  string `json:"ovpn_client_key,omitempty"`
-
-	// Billing / traffic policy. Zero values keep existing users unlimited:
-	// quota 0 = no cycle cap, upload/download 0 = no rate cap, price 0 = no
-	// prepaid monetary billing. BalanceCents is maintained by admin recharge
-	// and usage cost settlement; DisabledReason distinguishes automatic
-	// billing suspension from a manual admin disable.
-	QuotaBytes      int64  `json:"quota_bytes,omitempty"`
-	CycleMode       string `json:"cycle_mode,omitempty"` // "month" (default) or "custom"
-	CycleDays       int    `json:"cycle_days,omitempty"`
-	CycleAnchor     string `json:"cycle_anchor,omitempty"` // YYYY-MM-DD local date
-	UploadKbps      int    `json:"upload_kbps,omitempty"`
-	DownloadKbps    int    `json:"download_kbps,omitempty"`
-	PricePerGBCents int64  `json:"price_per_gb_cents,omitempty"`
-	BalanceCents    int64  `json:"balance_cents,omitempty"`
-	DisabledReason  string `json:"disabled_reason,omitempty"` // "quota" or "balance"
-	BillingRuleID   string `json:"billing_rule_id,omitempty"`
-
-	// ChargedCents records how much of each period's usage cost has already
-	// been deducted from BalanceCents, keyed by period key. The marker moves
-	// in the same atomic state.json write as the balance, so a crash can
-	// neither lose a charge nor charge twice: usage.json holds the cost owed,
-	// state.json holds the cost applied, and the difference is retried.
-	ChargedCents map[string]int64 `json:"charged_cents,omitempty"`
-
-	// AllowedServices restricts which VPN protocols this account may use.
-	// Empty means all services for legacy users; new accounts must choose at
-	// least one. MaxSessions caps concurrent OpenVPN + L2TP dial sessions
-	// (0 = legacy behaviour / no aggregate cap).
-	AllowedServices []string `json:"allowed_services,omitempty"`
-	MaxSessions     int      `json:"max_sessions,omitempty"`
-}
 
 // BillingRule is a named reusable policy assigned to users when they are
 // created or explicitly switched to it. Applying a rule copies its fields
 // into the user; editing a rule later re-syncs all users still referencing it.
-type BillingRule struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description,omitempty"`
-	QuotaBytes      int64  `json:"quota_bytes,omitempty"`
-	CycleMode       string `json:"cycle_mode,omitempty"` // "month" or "custom"
-	CycleDays       int    `json:"cycle_days,omitempty"`
-	UploadKbps      int    `json:"upload_kbps,omitempty"`
-	DownloadKbps    int    `json:"download_kbps,omitempty"`
-	PricePerGBCents int64  `json:"price_per_gb_cents,omitempty"`
-	CreatedAt       string `json:"created_at,omitempty"`
-	UpdatedAt       string `json:"updated_at,omitempty"`
-}
-
-type State struct {
-	Schema             int               `json:"schema"`
-	AdminUser          string            `json:"admin_user"`
-	AdminPassword      string            `json:"admin_password,omitempty"` // legacy plaintext; migrated to hash on load
-	AdminPasswordHash  string            `json:"admin_password_hash,omitempty"`
-	PublicHost         string            `json:"public_host"`
-	OpenVPNPort        int               `json:"openvpn_port,omitempty"`
-	L2TPPort           int               `json:"l2tp_port,omitempty"`
-	WireGuardPort      int               `json:"wireguard_port,omitempty"`
-	PanelPort          int               `json:"panel_port,omitempty"`
-	OpenVPNLZO         *bool             `json:"openvpn_lzo,omitempty"`
-	OpenVPNAdvanced    OpenVPNAdvanced   `json:"openvpn_advanced,omitempty"`
-	L2TPAdvanced       L2TPAdvanced      `json:"l2tp_advanced,omitempty"`
-	WireGuardAdvanced  WireGuardAdvanced `json:"wireguard_advanced,omitempty"`
-	DNS                []string          `json:"dns"`
-	L2TPPSK            string            `json:"l2tp_psk"`
-	WGServerPrivateKey string            `json:"wg_server_private_key"`
-	WGServerPublicKey  string            `json:"wg_server_public_key"`
-	WGNextIP           int               `json:"wg_next_ip"`
-	L2TPNextIP         int               `json:"l2tp_next_ip"`
-	OpenVPNPoolStart   string            `json:"openvpn_pool_start,omitempty"`
-	OpenVPNPoolEnd     string            `json:"openvpn_pool_end,omitempty"`
-	L2TPPoolStart      string            `json:"l2tp_pool_start,omitempty"`
-	L2TPPoolEnd        string            `json:"l2tp_pool_end,omitempty"`
-	WGPoolStart        string            `json:"wg_pool_start,omitempty"`
-	WGPoolEnd          string            `json:"wg_pool_end,omitempty"`
-	Users              []User            `json:"users"`
-	BillingRules       []BillingRule     `json:"billing_rules,omitempty"`
-	EntryEnabled       bool              `json:"entry_enabled,omitempty"`
-	EntryPath          string            `json:"entry_path,omitempty"`
-	SetupDone          bool              `json:"setup_done,omitempty"`
-	InitialPassword    bool              `json:"initial_password,omitempty"`
-	EnabledServices    map[string]bool   `json:"enabled_services,omitempty"`
-}
 
 type App struct {
 	// mu 保护 State / sessions / events。临界区里只做内存读写与落盘 state.json，
@@ -277,9 +66,9 @@ type App struct {
 	// applyMu 串行化系统副作用：改受管配置、执行重启计划、生成服务端密钥、踢会话
 	// 都要先拿它。锁顺序固定为 applyMu → a.mu（拿住 a.mu 后绝不能再拿 applyMu）。
 	applyMu  sync.Mutex
-	State    State
+	State    domain.State
 	sessions map[string]*adminSession
-	events   []Event
+	events   []domain.Event
 	system   *SystemSampler
 
 	limiter     *loginLimiter
@@ -294,9 +83,9 @@ type App struct {
 	skipApplyFiles bool // tests only: avoid writing system VPN configs
 	// applyFilesHook 仅测试用：替换受管配置写入器（openvpn / l2tp / wireguard /
 	// nat），用来注入「写配置失败」并验证 state 与配置一起回滚。
-	applyFilesHook func(kind string, st State) error
+	applyFilesHook func(kind string, st domain.State) error
 	// applyUserFilesHook 供单测注入用户配置写入（跳过真正的 /etc 写入与重启）。
-	applyUserFilesHook func(st State) error
+	applyUserFilesHook func(st domain.State) error
 
 	updateMu sync.Mutex
 	update   UpdateStatus
@@ -400,7 +189,7 @@ func serve() {
 	}
 	listenAddr := panelListen
 	if listenAddr == "" {
-		listenAddr = fmt.Sprintf("0.0.0.0:%d", panelPortOf(a.State))
+		listenAddr = fmt.Sprintf("0.0.0.0:%d", domain.PanelPortOf(a.State))
 	}
 	a.appendEvent("info", "面板启动")
 	if os.Geteuid() == 0 {
@@ -532,7 +321,7 @@ func loadApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	var st State
+	var st domain.State
 	if err := json.Unmarshal(data, &st); err != nil {
 		return nil, err
 	}
@@ -665,12 +454,12 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	dns := append([]string(nil), a.State.DNS...)
 	wgPub := a.State.WGServerPublicKey
 	userCount := len(a.State.Users)
-	ovpnPort := openVPNPortOf(a.State)
-	l2tpPort := l2tpPortOf(a.State)
-	wgPort := wireGuardPortOf(a.State)
-	ovpnLZO := openVPNLZOOf(a.State)
-	ovpnAdv := a.State.OpenVPNAdvanced.effective()
-	panelPort := panelPortOf(a.State)
+	ovpnPort := domain.OpenVPNPortOf(a.State)
+	l2tpPort := domain.L2TPPortOf(a.State)
+	wgPort := domain.WireGuardPortOf(a.State)
+	ovpnLZO := domain.OpenVPNLZOOf(a.State)
+	ovpnAdv := a.State.OpenVPNAdvanced.Effective()
+	panelPort := domain.PanelPortOf(a.State)
 	entryEnabled := a.State.EntryEnabled
 	entryPath := a.State.EntryPath
 	enabledSvcs := effectiveEnabledServices(a.State.EnabledServices)
@@ -727,13 +516,13 @@ func (a *App) serviceViews() map[string]serviceView {
 
 func (a *App) computeServiceViews() map[string]serviceView {
 	a.mu.Lock()
-	ovpnPort := openVPNPortOf(a.State)
-	l2tpPort := l2tpPortOf(a.State)
-	wgPort := wireGuardPortOf(a.State)
-	ovpnProto := openVPNProtoOf(a.State)
-	ovpnPoolStart, ovpnPoolEnd := poolForService(a.State, "openvpn")
-	l2tpPoolStart, l2tpPoolEnd := poolForService(a.State, "l2tp")
-	wgPoolStart, wgPoolEnd := poolForService(a.State, "wireguard")
+	ovpnPort := domain.OpenVPNPortOf(a.State)
+	l2tpPort := domain.L2TPPortOf(a.State)
+	wgPort := domain.WireGuardPortOf(a.State)
+	ovpnProto := domain.OpenVPNProtoOf(a.State)
+	ovpnPoolStart, ovpnPoolEnd := domain.PoolForService(a.State, "openvpn")
+	l2tpPoolStart, l2tpPoolEnd := domain.PoolForService(a.State, "l2tp")
+	wgPoolStart, wgPoolEnd := domain.PoolForService(a.State, "wireguard")
 	en := effectiveEnabledServices(a.State.EnabledServices)
 	a.mu.Unlock()
 	openActive, openEnabled, openFailed := serviceHealth("router-vpn-openvpn.service")
@@ -795,7 +584,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "pool" {
 		if req.DryRun {
 			// 预览只校验并返回计划：dry_run 在任何 action 下都不许真的动系统。
-			if _, err := parsePoolRange(name, req.PoolStart, req.PoolEnd); err != nil {
+			if _, err := domain.ParsePoolRange(name, req.PoolStart, req.PoolEnd); err != nil {
 				writeErr(w, asBadRequest("service.pool", err))
 				return
 			}
@@ -808,7 +597,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.mu.Lock()
-		start, end := poolForService(a.State, name)
+		start, end := domain.PoolForService(a.State, name)
 		a.mu.Unlock()
 		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 地址池更新为 %s - %s", serviceLabel(name), start, end), fmt.Sprintf("service=%s pool_start=%s pool_end=%s remote=%s", name, start, end, clientIP(r)))
 		writeData(w, http.StatusOK, map[string]interface{}{"ok": true, "pool_start": start, "pool_end": end})
@@ -819,7 +608,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			// 预览只校验并返回计划：dry_run 在任何 action 下都不许真的动系统。
 			// 校验要读当前端口，必须在锁内做（不能拿浅拷贝到锁外读共享字段）。
 			a.mu.Lock()
-			err := validateServicePortFor(a.State, name, req.Port)
+			err := domain.ValidateServicePortFor(a.State, name, req.Port)
 			a.mu.Unlock()
 			if err != nil {
 				writeErr(w, asBadRequest("service.port", err))

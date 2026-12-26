@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 func TestLoginLimiterLocksAndRecovers(t *testing.T) {
@@ -61,7 +63,7 @@ func TestLoginLimiterWindowExpires(t *testing.T) {
 
 func TestHandleLoginRateLimitsByRemoteIP(t *testing.T) {
 	app := &App{
-		State:    State{Schema: 3, AdminUser: "admin", AdminPassword: "correct-password"},
+		State:    domain.State{Schema: 3, AdminUser: "admin", AdminPassword: "correct-password"},
 		sessions: make(map[string]*adminSession),
 	}
 	badBody := `{"username":"admin","password":"wrong"}`
@@ -96,37 +98,37 @@ func TestHandleLoginRateLimitsByRemoteIP(t *testing.T) {
 }
 
 func TestNextFreeHostReusesFreedAddress(t *testing.T) {
-	users := []User{
+	users := []domain.User{
 		{Username: "a", WGAddress: "10.66.0.2"},
 		{Username: "b", WGAddress: "10.66.0.3"},
 		{Username: "c", WGAddress: "10.66.0.5"},
 	}
-	got, ok := nextFreeHost(users, "10.66.0", func(u User) string { return u.WGAddress })
+	got, ok := domain.NextFreeHost(users, "10.66.0", func(u domain.User) string { return u.WGAddress })
 	if !ok || got != "10.66.0.4" {
-		t.Fatalf("nextFreeHost = %q, %v; want 10.66.0.4, true", got, ok)
+		t.Fatalf("NextFreeHost = %q, %v; want 10.66.0.4, true", got, ok)
 	}
 }
 
 func TestNextFreeHostIgnoresOtherPoolAndBadValues(t *testing.T) {
-	users := []User{
+	users := []domain.User{
 		{Username: "a", WGAddress: "10.77.0.2"},
 		{Username: "b", WGAddress: "10.66.0.1"},
 		{Username: "c", WGAddress: "10.66.0.300"},
 		{Username: "d", WGAddress: "10.66.0.2.5"},
 		{Username: "e", WGAddress: ""},
 	}
-	got, ok := nextFreeHost(users, "10.66.0", func(u User) string { return u.WGAddress })
+	got, ok := domain.NextFreeHost(users, "10.66.0", func(u domain.User) string { return u.WGAddress })
 	if !ok || got != "10.66.0.2" {
-		t.Fatalf("nextFreeHost = %q, %v; want 10.66.0.2, true", got, ok)
+		t.Fatalf("NextFreeHost = %q, %v; want 10.66.0.2, true", got, ok)
 	}
 }
 
 func TestNextFreeHostFullPool(t *testing.T) {
-	users := make([]User, 0, 253)
+	users := make([]domain.User, 0, 253)
 	for host := 2; host <= 254; host++ {
-		users = append(users, User{Username: fmt.Sprintf("u%d", host), WGAddress: fmt.Sprintf("10.66.0.%d", host)})
+		users = append(users, domain.User{Username: fmt.Sprintf("u%d", host), WGAddress: fmt.Sprintf("10.66.0.%d", host)})
 	}
-	if got, ok := nextFreeHost(users, "10.66.0", func(u User) string { return u.WGAddress }); ok || got != "" {
+	if got, ok := domain.NextFreeHost(users, "10.66.0", func(u domain.User) string { return u.WGAddress }); ok || got != "" {
 		t.Fatalf("full pool returned %q, %v; want empty, false", got, ok)
 	}
 }
@@ -145,8 +147,8 @@ func TestHostOctet(t *testing.T) {
 		{"", 0},
 	}
 	for _, c := range cases {
-		if got := hostOctet(c.address, "10.66.0"); got != c.host {
-			t.Errorf("hostOctet(%q) = %d, want %d", c.address, got, c.host)
+		if got := domain.HostOctet(c.address, "10.66.0"); got != c.host {
+			t.Errorf("HostOctet(%q) = %d, want %d", c.address, got, c.host)
 		}
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestParseSystemdShow(t *testing.T) {
@@ -56,7 +58,7 @@ func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
 	statePath = filepath.Join(dir, "state.json")
 	defer func() { statePath = old }()
 
-	app := &App{State: State{Schema: 10, AdminUser: "admin", AdminPassword: "pw1"}, sessions: map[string]*adminSession{}}
+	app := &App{State: domain.State{Schema: 10, AdminUser: "admin", AdminPassword: "pw1"}, sessions: map[string]*adminSession{}}
 	if err := app.saveLocked(); err != nil {
 		t.Fatal(err)
 	}

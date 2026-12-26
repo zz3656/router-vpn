@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 func TestIsNewerVersion(t *testing.T) {
@@ -73,7 +75,7 @@ func TestUpdateCheckUsesReleaseNotesAndCache(t *testing.T) {
 	defer srv.Close()
 	updateRepoAPI = srv.URL
 
-	a := &App{State: State{AdminUser: "admin", AdminPassword: "pass"}}
+	a := &App{State: domain.State{AdminUser: "admin", AdminPassword: "pass"}}
 	st := a.checkForUpdates()
 	if st.LatestVersion != "9.8.7" || st.LatestTag != "v9.8.7" {
 		t.Fatalf("unexpected latest: %+v", st)
@@ -150,7 +152,7 @@ func TestReleaseAssetAndDigest(t *testing.T) {
 
 func TestUpdateApplyRejectsPreview(t *testing.T) {
 	t.Setenv("ROUTER_VPN_PREVIEW", "1")
-	a := &App{State: State{AdminUser: "admin", AdminPassword: "pass"}}
+	a := &App{State: domain.State{AdminUser: "admin", AdminPassword: "pass"}}
 	req := httptest.NewRequest(http.MethodPost, "/api/update/apply", nil)
 	rec := httptest.NewRecorder()
 	a.handleUpdateApply(rec, req)

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
@@ -76,7 +77,7 @@ func ensureOpenVPNTLSKey() (string, error) {
 // ensureOpenVPNUserCerts generates a personal CA for the user and a client
 // certificate signed by that CA (stored as PEM on the user record). Existing
 // fields are kept; only missing material is created.
-func ensureOpenVPNUserCerts(u *User) error {
+func ensureOpenVPNUserCerts(u *domain.User) error {
 	if strings.TrimSpace(u.OVPNCACert) != "" && strings.TrimSpace(u.OVPNCAKey) != "" &&
 		strings.TrimSpace(u.OVPNClientCert) != "" && strings.TrimSpace(u.OVPNClientKey) != "" {
 		return nil
@@ -94,7 +95,7 @@ func ensureOpenVPNUserCerts(u *User) error {
 	extPath := filepath.Join(dir, "client.ext")
 	cn := u.Username
 	if _, err := runCmdOK2("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650",
-		"-keyout", caKey, "-out", caCert, "-subj", "/CN=RouterVPN-User-"+cn+"-CA",
+		"-keyout", caKey, "-out", caCert, "-subj", "/CN=RouterVPN-domain.User-"+cn+"-CA",
 		"-addext", "basicConstraints=critical,CA:TRUE",
 		"-addext", "keyUsage=critical,keyCertSign,cRLSign"); err != nil {
 		return err
@@ -133,7 +134,7 @@ func ensureOpenVPNUserCerts(u *User) error {
 // openVPNCABundleText is the CA list the server trusts for client
 // certificates: the shared CA (which signs the server certificate) plus each
 // OpenVPN-enabled user's personal CA.
-func openVPNCABundleText(st State) string {
+func openVPNCABundleText(st domain.State) string {
 	var b strings.Builder
 	if ca, err := os.ReadFile(filepath.Join(openVPNDir, "ca.crt")); err == nil {
 		if t := strings.TrimSpace(string(ca)); t != "" {
@@ -142,7 +143,7 @@ func openVPNCABundleText(st State) string {
 		}
 	}
 	for _, u := range st.Users {
-		if !u.Enabled || !u.allowsService("openvpn") {
+		if !u.Enabled || !u.AllowsService("openvpn") {
 			continue
 		}
 		if t := strings.TrimSpace(u.OVPNCACert); t != "" {
@@ -153,7 +154,7 @@ func openVPNCABundleText(st State) string {
 	return b.String()
 }
 
-func writeOpenVPNServerConfig(st State) error {
+func writeOpenVPNServerConfig(st domain.State) error {
 	if _, err := ensureOpenVPNTLSKey(); err != nil {
 		return err
 	}
@@ -163,9 +164,9 @@ func writeOpenVPNServerConfig(st State) error {
 	return sysops.WriteConfig(openVPNServer, []byte(openVPNServerConfigText(st)), 0644)
 }
 
-func openVPNServerConfigText(st State) string {
-	adv := st.OpenVPNAdvanced.effective()
-	ovpnPoolStart, ovpnPoolEnd := poolForService(st, "openvpn")
+func openVPNServerConfigText(st domain.State) string {
+	adv := st.OpenVPNAdvanced.Effective()
+	ovpnPoolStart, ovpnPoolEnd := domain.PoolForService(st, "openvpn")
 	var dnsPushes strings.Builder
 	pushDNS := adv.PushDNS
 	if len(pushDNS) == 0 {
@@ -175,20 +176,20 @@ func openVPNServerConfigText(st State) string {
 		fmt.Fprintf(&dnsPushes, "push \"dhcp-option DNS %s\"\n", dns)
 	}
 	for _, r := range adv.PushRoutes {
-		netIP, mask, _, err := parsePushRouteCIDR(r)
+		netIP, mask, _, err := domain.ParsePushRouteCIDR(r)
 		if err == nil {
 			fmt.Fprintf(&dnsPushes, "push \"route %s %s\"\n", netIP, mask)
 		}
 	}
 	compression := "allow-compression no"
-	if openVPNLZOOf(st) {
+	if domain.OpenVPNLZOOf(st) {
 		// iKuai OpenVPN clients enable LZO compression by default; migrate mode
 		// accepts those clients and pushes a compatible compression stub while
 		// still supporting clients that connect without compression.
 		compression = "compress migrate"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "port %d\n", openVPNPortOf(st))
+	fmt.Fprintf(&b, "port %d\n", domain.OpenVPNPortOf(st))
 	if adv.Proto == "tcp" {
 		b.WriteString("proto tcp-server\n")
 	} else {
@@ -258,9 +259,9 @@ func openVPNServerConfigText(st State) string {
 	return b.String()
 }
 
-func openVPNClientConfig(publicHost string, port int, user User, adv OpenVPNAdvanced) (string, error) {
+func openVPNClientConfig(publicHost string, port int, user domain.User, adv domain.OpenVPNAdvanced) (string, error) {
 	if port < 1 || port > 65535 {
-		port = defaultOpenVPNPort
+		port = domain.DefaultOpenVPNPort
 	}
 	ca, err := os.ReadFile(filepath.Join(openVPNDir, "ca.crt"))
 	if err != nil {
@@ -273,11 +274,11 @@ func openVPNClientConfig(publicHost string, port int, user User, adv OpenVPNAdva
 	return openVPNClientConfigText(publicHost, string(ca), string(ta), user, port, adv), nil
 }
 
-func openVPNClientConfigText(publicHost, ca, ta string, user User, port int, adv OpenVPNAdvanced) string {
+func openVPNClientConfigText(publicHost, ca, ta string, user domain.User, port int, adv domain.OpenVPNAdvanced) string {
 	if port < 1 || port > 65535 {
-		port = defaultOpenVPNPort
+		port = domain.DefaultOpenVPNPort
 	}
-	adv = adv.effective()
+	adv = adv.Effective()
 	extra := ""
 	if cert := strings.TrimSpace(user.OVPNClientCert); cert != "" {
 		extra += fmt.Sprintf("<cert>\n%s\n</cert>\n", cert)

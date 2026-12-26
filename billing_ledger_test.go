@@ -7,17 +7,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 // newLedgerApp builds an App whose data files all live in dir.
-func newLedgerApp(t *testing.T, dir string, users ...User) *App {
+func newLedgerApp(t *testing.T, dir string, users ...domain.User) *App {
 	t.Helper()
 	oldState, oldEvents := statePath, eventsPath
 	statePath = filepath.Join(dir, "state.json")
 	eventsPath = filepath.Join(dir, "events.json")
 	t.Cleanup(func() { statePath, eventsPath = oldState, oldEvents })
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	a := &App{State: State{Schema: 11, Users: users}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 11, Users: users}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(dir, "usage.json"))
 	return a
 }
@@ -36,7 +38,7 @@ func TestCorruptLedgerDoesNotLiftBans(t *testing.T) {
 	if err := os.WriteFile(usageFile, broken, 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := newLedgerApp(t, dir, User{
+	a := newLedgerApp(t, dir, domain.User{
 		Username: "banned", Password: "pass1234", Enabled: false,
 		DisabledReason: "quota", QuotaBytes: 1000,
 	})
@@ -134,7 +136,7 @@ func TestLedgerV1MigratesToV2(t *testing.T) {
 
 func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 	dir := t.TempDir()
-	a := newLedgerApp(t, dir, User{
+	a := newLedgerApp(t, dir, domain.User{
 		Username: "alice", Password: "pass1234", Enabled: true,
 		PricePerGBCents: 100, BalanceCents: 1000,
 	})
@@ -142,12 +144,12 @@ func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 	sess := liveSession("alice", 0, 0, "2026-12-26 10:00:00")
 
 	// 1 GiB at 100 cents/GiB.
-	sess.BytesRx = bytesPerGiB
+	sess.BytesRx = domain.BytesPerGiB
 	a.settleUsage([]VPNSession{sess}, now)
 	if got := a.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("balance after 1 GiB = %d, want 900", got)
 	}
-	periodKey, _, _ := billingPeriod(a.State.Users[0], now)
+	periodKey, _, _ := domain.BillingPeriod(a.State.Users[0], now)
 	if got := a.State.Users[0].ChargedCents[periodKey]; got != 100 {
 		t.Fatalf("charged marker = %d, want 100", got)
 	}
@@ -162,7 +164,7 @@ func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 	statePath = filepath.Join(blocker, "state.json")
 
 	// 2 GiB: the ledger records the higher cost, the charge cannot be applied.
-	sess.BytesRx = 2 * bytesPerGiB
+	sess.BytesRx = 2 * domain.BytesPerGiB
 	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
 	if got := a.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("balance after a failed state save = %d, want 900", got)
@@ -186,12 +188,12 @@ func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 
 func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 	dir := t.TempDir()
-	a := newLedgerApp(t, dir, User{
+	a := newLedgerApp(t, dir, domain.User{
 		Username: "alice", Password: "pass1234", Enabled: true,
 		PricePerGBCents: 100, BalanceCents: 1000,
 	})
 	now := time.Now()
-	sess := liveSession("alice", bytesPerGiB, 0, "2026-12-26 10:00:00")
+	sess := liveSession("alice", domain.BytesPerGiB, 0, "2026-12-26 10:00:00")
 	a.settleUsage([]VPNSession{sess}, now)
 	if got := a.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("balance = %d, want 900", got)
@@ -202,7 +204,7 @@ func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var st State
+	var st domain.State
 	if err := json.Unmarshal(data, &st); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +218,7 @@ func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 
 func TestChargedMarkersForRemovedPeriodsArePruned(t *testing.T) {
 	dir := t.TempDir()
-	a := newLedgerApp(t, dir, User{
+	a := newLedgerApp(t, dir, domain.User{
 		Username: "alice", Password: "pass1234", Enabled: true,
 		PricePerGBCents: 100, BalanceCents: 1000,
 		ChargedCents: map[string]int64{"month:2020-01": 500},
@@ -232,12 +234,12 @@ func TestChargedMarkersForRemovedPeriodsArePruned(t *testing.T) {
 
 func TestDeletingUserArchivesLedgerAndFreesTheName(t *testing.T) {
 	dir := t.TempDir()
-	a := newLedgerApp(t, dir, User{
+	a := newLedgerApp(t, dir, domain.User{
 		Username: "gone", Password: "pass1234", Enabled: true, QuotaBytes: 1 << 40,
 	})
 	now := time.Now()
 	a.settleUsage([]VPNSession{liveSession("gone", 700, 300, "2026-12-26 10:00:00")}, now)
-	periodKey, _, _ := billingPeriod(a.State.Users[0], now)
+	periodKey, _, _ := domain.BillingPeriod(a.State.Users[0], now)
 	if rec := a.usage.store.Periods[periodKey]["gone"]; rec == nil || rec.RxBytes != 700 {
 		t.Fatalf("setup did not record usage: %+v", rec)
 	}
@@ -259,7 +261,7 @@ func TestDeletingUserArchivesLedgerAndFreesTheName(t *testing.T) {
 
 	// A new account with the same name starts from zero instead of inheriting
 	// the old traffic (and an instant quota ban).
-	a.State.Users = []User{{Username: "gone", Password: "pass1234", Enabled: true, QuotaBytes: 1 << 40}}
+	a.State.Users = []domain.User{{Username: "gone", Password: "pass1234", Enabled: true, QuotaBytes: 1 << 40}}
 	a.settleUsage([]VPNSession{liveSession("gone", 100, 0, "2026-12-26 11:00:00")}, now.Add(time.Minute))
 	snap := a.usage.snapshot(a.State.Users[0], now.Add(time.Minute))
 	if snap.TotalBytes != 100 {

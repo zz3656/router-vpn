@@ -3,10 +3,12 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestCollectBandwidthRules(t *testing.T) {
-	users := []User{
+	users := []domain.User{
 		{Username: "limited", UploadKbps: 512, DownloadKbps: 2048, WGAddress: "10.66.0.2", L2TPAddress: "10.77.0.2"},
 		{Username: "unlimited", WGAddress: "10.66.0.3"},
 		{Username: "offline", UploadKbps: 100, WGAddress: "10.66.0.4"},
@@ -45,9 +47,9 @@ func TestCollectBandwidthRules(t *testing.T) {
 }
 
 func TestBandwidthScriptOnlyUploadOrDownload(t *testing.T) {
-	u := User{Username: "up", UploadKbps: 256, WGAddress: "10.66.0.2"}
+	u := domain.User{Username: "up", UploadKbps: 256, WGAddress: "10.66.0.2"}
 	s := []VPNSession{{Protocol: "wireguard", Username: "up", TunnelIP: "10.66.0.2", Online: true}}
-	script := buildBandwidthScriptFromRules(collectBandwidthRules([]User{u}, s))
+	script := buildBandwidthScriptFromRules(collectBandwidthRules([]domain.User{u}, s))
 	if strings.Contains(script, "classid 1:10 htb") {
 		t.Errorf("upload-only user should not get egress class:\n%s", script)
 	}

@@ -8,20 +8,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"unicode"
-)
 
-func validPassword(p string) bool {
-	if len(p) < 4 || len(p) > 64 {
-		return false
-	}
-	for _, r := range p {
-		if unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' || unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
+	"router-vpn/internal/domain"
+)
 
 func authFile(path string) bool {
 	data, err := os.ReadFile(path)
@@ -38,13 +27,13 @@ func authFile(path string) bool {
 	if err != nil {
 		return false
 	}
-	var st State
+	var st domain.State
 	if err := json.Unmarshal(stateBytes, &st); err != nil {
 		return false
 	}
 	normalizeState(&st)
 	for _, u := range st.Users {
-		if u.Enabled && u.Username == username && u.allowsService("openvpn") &&
+		if u.Enabled && u.Username == username && u.AllowsService("openvpn") &&
 			subtle.ConstantTimeCompare([]byte(u.Password), []byte(password)) == 1 {
 			return true
 		}

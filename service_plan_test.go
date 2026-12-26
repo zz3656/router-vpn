@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
@@ -31,7 +32,7 @@ func newPlanTestApp(t *testing.T) *App {
 	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
 	t.Cleanup(func() { statePath, eventsPath = oldState, oldEvents })
 	return &App{
-		State: State{
+		State: domain.State{
 			Schema: 11, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"},
 			OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820, PanelPort: 8080,
 		},
@@ -315,7 +316,7 @@ func TestCommitServicePlanRollsBackWhenConfigWriteFails(t *testing.T) {
 	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 
-	a := &App{State: State{
+	a := &App{State: domain.State{
 		Schema: 11, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"},
 		OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820, PanelPort: 8080,
 	}}
@@ -324,8 +325,8 @@ func TestCommitServicePlanRollsBackWhenConfigWriteFails(t *testing.T) {
 		port int
 	}
 	var writes []write
-	a.applyFilesHook = func(kind string, st State) error {
-		writes = append(writes, write{kind, l2tpPortOf(st)})
+	a.applyFilesHook = func(kind string, st domain.State) error {
+		writes = append(writes, write{kind, domain.L2TPPortOf(st)})
 		if kind == "l2tp" {
 			return errors.New("模拟写配置失败")
 		}
@@ -347,12 +348,12 @@ func TestCommitServicePlanRollsBackWhenConfigWriteFails(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("读取 state.json：%v", rerr)
 	}
-	var onDisk State
+	var onDisk domain.State
 	if err := json.Unmarshal(raw, &onDisk); err != nil {
 		t.Fatalf("state.json 不是合法 JSON：%v", err)
 	}
-	if l2tpPortOf(onDisk) != 1701 {
-		t.Fatalf("落盘 state 未回滚：%d", l2tpPortOf(onDisk))
+	if domain.L2TPPortOf(onDisk) != 1701 {
+		t.Fatalf("落盘 state 未回滚：%d", domain.L2TPPortOf(onDisk))
 	}
 	if len(writes) < 2 || writes[0].kind != "l2tp" || writes[0].port != 1702 {
 		t.Fatalf("应先按新值写一次 l2tp 配置：%+v", writes)

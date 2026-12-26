@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 // 脱敏契约
@@ -19,14 +21,14 @@ func newRedactionApp(t *testing.T) *App {
 	a := newContractApp(t)
 	a.State.L2TPPSK = "globalpsk123"
 	a.State.Users = append(a.State.Users,
-		User{
+		domain.User{
 			Username: "full", Password: "secretpw1", L2TPPSK: "personalpsk1", Enabled: true,
 			WGPrivateKey: "wgprivkey1", WGPublicKey: "wgpubkey1", WGPreSharedKey: "wgpsk1", WGAddress: "10.66.0.5",
 			OVPNCACert: "cacert1", OVPNCAKey: "cakey1", OVPNClientCert: "clientcert1", OVPNClientKey: "clientkey1",
 			AllowedServices: []string{"openvpn", "l2tp", "wireguard"},
 			ChargedCents:    map[string]int64{"2026-12": 100},
 		},
-		User{Username: "legacy", Password: "secretpw2", Enabled: true, AllowedServices: []string{"l2tp"}},
+		domain.User{Username: "legacy", Password: "secretpw2", Enabled: true, AllowedServices: []string{"l2tp"}},
 	)
 	return a
 }
@@ -71,10 +73,10 @@ func assertUserShape(t *testing.T, raw map[string]json.RawMessage, label string)
 	}
 }
 
-func auditEvents(a *App) []Event {
+func auditEvents(a *App) []domain.Event {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := make([]Event, 0, len(a.events))
+	out := make([]domain.Event, 0, len(a.events))
 	for _, e := range a.events {
 		if e.Category == "audit" {
 			out = append(out, e)
@@ -83,7 +85,7 @@ func auditEvents(a *App) []Event {
 	return out
 }
 
-func assertAuditClean(t *testing.T, events []Event) {
+func assertAuditClean(t *testing.T, events []domain.Event) {
 	t.Helper()
 	for _, e := range events {
 		text := e.Message + " " + e.Details
@@ -286,7 +288,7 @@ func TestAuditCategorySurvivesAndFilters(t *testing.T) {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
-		Events []Event `json:"events"`
+		Events []domain.Event `json:"events"`
 	}
 	decodeData(t, rec, &payload)
 	if len(payload.Events) != 1 || payload.Events[0].Category != "audit" {

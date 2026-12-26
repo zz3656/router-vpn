@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
-func ikuaiTestUser() User {
-	return User{
+func ikuaiTestUser() domain.User {
+	return domain.User{
 		Username: "ik", Password: "pw", Enabled: true,
 		AllowedServices: []string{"openvpn"},
 		OVPNCACert:      "USERCA",
@@ -16,7 +18,7 @@ func ikuaiTestUser() User {
 	}
 }
 
-func ikuaiTestGuide(adv OpenVPNAdvanced, lzo bool) ikuaiGuide {
+func ikuaiTestGuide(adv domain.OpenVPNAdvanced, lzo bool) ikuaiGuide {
 	return ikuaiOpenVPNGuide(ikuaiGuideInput{
 		Host:     "vpn.example.com",
 		Port:     47941,
@@ -32,16 +34,16 @@ func ikuaiTestGuide(adv OpenVPNAdvanced, lzo bool) ikuaiGuide {
 func TestIKuaiCompatMatrix(t *testing.T) {
 	cases := []struct {
 		name  string
-		adv   OpenVPNAdvanced
+		adv   domain.OpenVPNAdvanced
 		level string
 		title string
 	}{
-		{"tls-crypt + cert-only 推荐", OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, "ok", "静态密钥(tls-crypt)"},
-		{"tls-auth + cert-only 可用但防封弱", OpenVPNAdvanced{TLSMode: "tls-auth", AuthMode: "cert-only"}, "warn", "tls-auth"},
-		{"静态密钥 + 账号密码 必连不上", OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "user-pass"}, "error", "连不上"},
-		{"off + user-pass + none 明文可用", OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "none"}, "warn", "账号认证"},
-		{"off + user-pass + require 待实测", OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "require"}, "warn", "待实测"},
-		{"off + cert-only 待实测", OpenVPNAdvanced{TLSMode: "off", AuthMode: "cert-only"}, "warn", "待实测"},
+		{"tls-crypt + cert-only 推荐", domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, "ok", "静态密钥(tls-crypt)"},
+		{"tls-auth + cert-only 可用但防封弱", domain.OpenVPNAdvanced{TLSMode: "tls-auth", AuthMode: "cert-only"}, "warn", "tls-auth"},
+		{"静态密钥 + 账号密码 必连不上", domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "user-pass"}, "error", "连不上"},
+		{"off + user-pass + none 明文可用", domain.OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "none"}, "warn", "账号认证"},
+		{"off + user-pass + require 待实测", domain.OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "require"}, "warn", "待实测"},
+		{"off + cert-only 待实测", domain.OpenVPNAdvanced{TLSMode: "off", AuthMode: "cert-only"}, "warn", "待实测"},
 	}
 	for _, tc := range cases {
 		g := ikuaiTestGuide(tc.adv, true)
@@ -55,7 +57,7 @@ func TestIKuaiCompatMatrix(t *testing.T) {
 }
 
 func TestIKuaiCompatErrorOffersCertOnlyFix(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{
 		TLSMode:     "tls-crypt",
 		AuthMode:    "user-pass",
 		DataCiphers: []string{"AES-128-GCM"},
@@ -73,7 +75,7 @@ func TestIKuaiCompatErrorOffersCertOnlyFix(t *testing.T) {
 		t.Fatalf("marshal fix body: %v", err)
 	}
 	var body struct {
-		Advanced OpenVPNAdvanced `json:"advanced"`
+		Advanced domain.OpenVPNAdvanced `json:"advanced"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("unmarshal fix body: %v", err)
@@ -102,7 +104,7 @@ func TestIKuaiCompatErrorOffersCertOnlyFix(t *testing.T) {
 }
 
 func TestIKuaiRowsStaticKeyCertOnly(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
 
 	// 认证方式必须与 TLS 模式一致，且标记为最易错项。
 	method, ok := ikuaiGuideRow(g, "method")
@@ -153,7 +155,7 @@ func TestIKuaiRowsStaticKeyCertOnly(t *testing.T) {
 }
 
 func TestIKuaiRowsTLSOff(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "none"}, false)
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "off", AuthMode: "user-pass", VerifyClientCert: "none"}, false)
 
 	if _, ok := ikuaiGuideRow(g, "tls_auth"); ok {
 		t.Error("tls_mode=off must hide the static key row (iKuai has no such field)")
@@ -186,7 +188,7 @@ func TestIKuaiRowsTLSOff(t *testing.T) {
 }
 
 func TestIKuaiDerivedValuesAndWarnings(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{
 		Proto:       "tcp",
 		TLSMode:     "tls-crypt",
 		AuthMode:    "cert-only",
@@ -221,7 +223,7 @@ func TestIKuaiDerivedValuesAndWarnings(t *testing.T) {
 }
 
 func TestIKuaiTextMatchesSections(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
 	if !strings.Contains(g.Text, "【OpenVPN 爱快填写项】") ||
 		!strings.Contains(g.Text, "服务器：vpn.example.com") ||
 		!strings.Contains(g.Text, "端口：47941") ||
@@ -252,7 +254,7 @@ func TestIKuaiTextMatchesSections(t *testing.T) {
 }
 
 func TestIKuaiGuideJSONShape(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
 	raw, err := json.Marshal(g)
 	if err != nil {
 		t.Fatalf("marshal guide: %v", err)
@@ -328,7 +330,7 @@ func TestIKuaiMissingMaterialWarns(t *testing.T) {
 	user.OVPNClientKey = ""
 	g := ikuaiOpenVPNGuide(ikuaiGuideInput{
 		Host: "h", Port: 1194, User: user,
-		Adv:      OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"},
+		Adv:      domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"},
 		TAKey:    "",
 		GlobalCA: "GLOBALCA",
 		LZO:      true,
@@ -345,7 +347,7 @@ func TestIKuaiMissingMaterialWarns(t *testing.T) {
 // TestIKuaiOfficialDocFacts 依据爱快 V4 官方帮助文档（OpenVPN 客户端 / 服务端页）
 // 核对向导文案，防止回退到「按经验猜」的旧写法。
 func TestIKuaiOfficialDocFacts(t *testing.T) {
-	g := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, true)
 
 	// 认证方式：三种方式 + 选错会让下方字段整套更换。
 	method, ok := ikuaiGuideRow(g, "method")
@@ -428,7 +430,7 @@ func TestIKuaiCipherDropdown(t *testing.T) {
 	}
 
 	// 下拉里有 → 直接选，不加粗，附加配置不必填。
-	g := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only", DataCiphers: []string{"AES-256-CBC"}}, true)
+	g := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only", DataCiphers: []string{"AES-256-CBC"}}, true)
 	row, _ := ikuaiGuideRow(g, "cipher")
 	if row.Value != "AES-256-CBC" || row.Emphasis || !strings.Contains(row.Note, "下拉里直接选") {
 		t.Errorf("cipher row = %+v", row)
@@ -438,7 +440,7 @@ func TestIKuaiCipherDropdown(t *testing.T) {
 	}
 
 	// 下拉里没有 → 加粗告警 + 附加配置必填。
-	g2 := ikuaiTestGuide(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only", DataCiphers: []string{"AES-128-GCM"}}, true)
+	g2 := ikuaiTestGuide(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only", DataCiphers: []string{"AES-128-GCM"}}, true)
 	row2, _ := ikuaiGuideRow(g2, "cipher")
 	if !row2.Emphasis || !strings.Contains(row2.Note, "附加配置") {
 		t.Errorf("cipher row (missing from dropdown) = %+v", row2)

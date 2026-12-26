@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 func TestValidPassword(t *testing.T) {
@@ -27,20 +29,20 @@ func TestValidPassword(t *testing.T) {
 		{"ctrl\x01char", false},
 	}
 	for _, c := range cases {
-		if got := validPassword(c.in); got != c.want {
-			t.Errorf("validPassword(%q) = %v, want %v", c.in, got, c.want)
+		if got := domain.ValidPassword(c.in); got != c.want {
+			t.Errorf("ValidPassword(%q) = %v, want %v", c.in, got, c.want)
 		}
 	}
 }
 
 func TestUsernamePattern(t *testing.T) {
 	for _, name := range []string{"ab", "alice", "a.b-c_d", "User_01"} {
-		if !usernameRE.MatchString(name) {
+		if !domain.UsernameRE.MatchString(name) {
 			t.Errorf("username %q should be valid", name)
 		}
 	}
 	for _, name := range []string{"a", "", "has space", "中文", "a/b", strings.Repeat("a", 33)} {
-		if usernameRE.MatchString(name) {
+		if domain.UsernameRE.MatchString(name) {
 			t.Errorf("username %q should be invalid", name)
 		}
 	}
@@ -48,12 +50,12 @@ func TestUsernamePattern(t *testing.T) {
 
 func TestValidPublicHost(t *testing.T) {
 	for _, host := range []string{"172.16.0.2", "vpn.example.com", "a", "my-host.internal"} {
-		if !validPublicHost(host) {
+		if !domain.ValidPublicHost(host) {
 			t.Errorf("host %q should be valid", host)
 		}
 	}
 	for _, host := range []string{"", " ", "172.16.0.2:8080", "host:1194", "-bad.example", "bad-.example", "::1", "host/path", strings.Repeat("a", 254)} {
-		if validPublicHost(host) {
+		if domain.ValidPublicHost(host) {
 			t.Errorf("host %q should be invalid", host)
 		}
 	}
@@ -82,7 +84,7 @@ func TestNormalizeDNS(t *testing.T) {
 }
 
 func TestNormalizeStateMigration(t *testing.T) {
-	st := State{Schema: 1, Users: []User{{Username: "old", Enabled: false}}}
+	st := domain.State{Schema: 1, Users: []domain.User{{Username: "old", Enabled: false}}}
 	if !normalizeState(&st) {
 		t.Fatal("expected state to change")
 	}
@@ -98,13 +100,13 @@ func TestNormalizeStateMigration(t *testing.T) {
 	if len(st.BillingRules) != 4 {
 		t.Fatalf("default billing rules = %d, want 4", len(st.BillingRules))
 	}
-	if st.BillingRules[0].CycleMode != "none" || st.BillingRules[1].QuotaBytes != 500*bytesPerGiB || st.BillingRules[2].DownloadKbps != 4096 || st.BillingRules[3].CycleMode != "quarter" {
+	if st.BillingRules[0].CycleMode != "none" || st.BillingRules[1].QuotaBytes != 500*domain.BytesPerGiB || st.BillingRules[2].DownloadKbps != 4096 || st.BillingRules[3].CycleMode != "quarter" {
 		t.Errorf("unexpected default rules: %+v", st.BillingRules)
 	}
 	if !st.Users[0].Enabled {
 		t.Error("legacy users should be enabled during migration")
 	}
-	if len(st.DNS) != len(defaultDNS) || st.DNS[0] != defaultDNS[0] {
+	if len(st.DNS) != len(domain.DefaultDNS) || st.DNS[0] != domain.DefaultDNS[0] {
 		t.Errorf("dns = %v", st.DNS)
 	}
 	if normalizeState(&st) {
@@ -113,7 +115,7 @@ func TestNormalizeStateMigration(t *testing.T) {
 }
 
 func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
-	st := State{Schema: 11, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820,
+	st := domain.State{Schema: 11, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820,
 		OpenVPNPoolStart: "10.8.0.2", OpenVPNPoolEnd: "10.8.0.253", L2TPPoolStart: "10.77.0.2", L2TPPoolEnd: "10.77.0.254", WGPoolStart: "10.66.0.2", WGPoolEnd: "10.66.0.254"}
 	if normalizeState(&st) {
 		t.Error("no changes expected")
@@ -124,14 +126,14 @@ func TestNormalizeStateKeepsConfiguredDNS(t *testing.T) {
 }
 
 func TestNormalizeStateDefaultsOpenVPNPort(t *testing.T) {
-	st := State{Schema: 8, DNS: []string{"1.1.1.1"}}
+	st := domain.State{Schema: 8, DNS: []string{"1.1.1.1"}}
 	if !normalizeState(&st) {
 		t.Error("expected state with missing openvpn_port to be migrated")
 	}
 	if st.OpenVPNPort != 1194 || st.L2TPPort != 1701 || st.WireGuardPort != 51820 {
 		t.Errorf("openvpn port = %d, want 1194; l2tp=%d want 1701; wireguard=%d want 51820", st.OpenVPNPort, st.L2TPPort, st.WireGuardPort)
 	}
-	st2 := State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 70000, L2TPPort: -1, WireGuardPort: 70001}
+	st2 := domain.State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 70000, L2TPPort: -1, WireGuardPort: 70001}
 	normalizeState(&st2)
 	if st2.OpenVPNPort != 1194 || st2.L2TPPort != 1701 || st2.WireGuardPort != 51820 {
 		t.Errorf("invalid ports not reset: %+v", []int{st2.OpenVPNPort, st2.L2TPPort, st2.WireGuardPort})
@@ -143,7 +145,7 @@ func TestServicePortUpdatesAndConflicts(t *testing.T) {
 	oldState, oldEvents := statePath, eventsPath
 	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
-	a := &App{State: State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 8, DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}, skipApplyFiles: true}
 	if err := a.setServicePort("openvpn", 8443); err != nil {
 		t.Fatalf("openvpn port update: %v", err)
 	}
@@ -175,7 +177,7 @@ func TestServicePortUpdatesAndConflicts(t *testing.T) {
 }
 
 func TestCustomL2TPAndWireGuardPorts(t *testing.T) {
-	st := State{DNS: []string{"1.1.1.1"}, L2TPPort: 1702, WireGuardPort: 51821}
+	st := domain.State{DNS: []string{"1.1.1.1"}, L2TPPort: 1702, WireGuardPort: 51821}
 	if xl2tp := xl2tpdConfText(st); !strings.Contains(xl2tp, "port = 1702\n") || strings.Contains(xl2tp, "port = 1701\n") {
 		t.Errorf("xl2tpd config missing custom port:\n%s", xl2tp)
 	}
@@ -185,24 +187,24 @@ func TestCustomL2TPAndWireGuardPorts(t *testing.T) {
 	if wg := wireGuardConfigText(st); !strings.Contains(wg, "ListenPort = 51821\n") || strings.Contains(wg, "ListenPort = 51820\n") {
 		t.Errorf("wireguard server config missing custom port:\n%s", wg)
 	}
-	user := User{Username: "alice", WGPrivateKey: "priv", WGAddress: "10.66.0.2"}
-	if client := wireGuardClientConfig("vpn.example.com", 51821, "pub", user, nil, WireGuardAdvanced{}); !strings.Contains(client, "Endpoint = vpn.example.com:51821\n") {
+	user := domain.User{Username: "alice", WGPrivateKey: "priv", WGAddress: "10.66.0.2"}
+	if client := wireGuardClientConfig("vpn.example.com", 51821, "pub", user, nil, domain.WireGuardAdvanced{}); !strings.Contains(client, "Endpoint = vpn.example.com:51821\n") {
 		t.Errorf("wireguard client config missing custom port:\n%s", client)
 	}
 }
 
 func TestOpenVPNServerConfigUsesCustomPort(t *testing.T) {
-	cfg := openVPNServerConfigText(State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNPort: 8443})
+	cfg := openVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNPort: 8443})
 	if !strings.Contains(cfg, "port 8443\n") || strings.Contains(cfg, "port 1194\n") {
 		t.Errorf("server config did not use custom port:\n%s", cfg)
 	}
 }
 
 func TestOpenVPNServerConfigText(t *testing.T) {
-	st := State{
+	st := domain.State{
 		Schema: 3,
 		DNS:    []string{"223.5.5.5", "119.29.29.29"},
-		Users:  []User{{Username: "alice", Password: "secret", Enabled: true}},
+		Users:  []domain.User{{Username: "alice", Password: "secret", Enabled: true}},
 	}
 	cfg := openVPNServerConfigText(st)
 	for _, want := range []string{
@@ -240,22 +242,22 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 
 func TestOpenVPNServerConfigLZOSwitch(t *testing.T) {
 	off := false
-	cfg := openVPNServerConfigText(State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &off})
+	cfg := openVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &off})
 	if !strings.Contains(cfg, "allow-compression no") || strings.Contains(cfg, "compress migrate") {
 		t.Errorf("LZO off config should disallow compression:\n%s", cfg)
 	}
 	on := true
-	cfg = openVPNServerConfigText(State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &on})
+	cfg = openVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &on})
 	if !strings.Contains(cfg, "compress migrate") || strings.Contains(cfg, "allow-compression no") {
 		t.Errorf("LZO on config should enable compression migration:\n%s", cfg)
 	}
 }
 
 func TestOpenVPNClientConfigText(t *testing.T) {
-	user := User{Username: "alice", Password: "secret", Enabled: true,
+	user := domain.User{Username: "alice", Password: "secret", Enabled: true,
 		OVPNClientCert: "-----BEGIN CERTIFICATE-----\nCLICERT\n-----END CERTIFICATE-----\n",
 		OVPNClientKey:  "-----BEGIN PRIVATE KEY-----\nCLIKEY\n-----END PRIVATE KEY-----\n"}
-	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", "-----BEGIN OpenVPN Static key V1-----\nKEY\n-----END OpenVPN Static key V1-----\n", user, 1194, OpenVPNAdvanced{})
+	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", "-----BEGIN OpenVPN Static key V1-----\nKEY\n-----END OpenVPN Static key V1-----\n", user, 1194, domain.OpenVPNAdvanced{})
 	for _, want := range []string{
 		"remote vpn.example.com 1194",
 		"auth-user-pass",
@@ -273,14 +275,14 @@ func TestOpenVPNClientConfigText(t *testing.T) {
 	if !strings.Contains(cfg, "<cert>\n-----BEGIN CERTIFICATE-----\nCLICERT") || !strings.Contains(cfg, "<key>\n-----BEGIN PRIVATE KEY-----\nCLIKEY") {
 		t.Error("client config must carry the per-user client certificate and key")
 	}
-	custom := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, OpenVPNAdvanced{})
+	custom := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, domain.OpenVPNAdvanced{})
 	if !strings.Contains(custom, "remote vpn.example.com 8443") {
 		t.Errorf("client config did not use custom port:\n%s", custom)
 	}
 }
 
 func TestL2TPConfigTexts(t *testing.T) {
-	st := State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1", "8.8.8.8"}}
+	st := domain.State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1", "8.8.8.8"}}
 	ppp := l2tpPPPOptionsText(st)
 	for _, want := range []string{
 		"name router-vpn",
@@ -336,9 +338,9 @@ func TestL2TPConfigTexts(t *testing.T) {
 }
 
 func TestWireGuardConfigTextOnlyEnabledUsers(t *testing.T) {
-	st := State{
+	st := domain.State{
 		WGServerPrivateKey: "SERVERPRIVATE",
-		Users: []User{
+		Users: []domain.User{
 			{Username: "alice", Enabled: true, WGPublicKey: "ALICEPUB", WGPreSharedKey: "ALICEPSK", WGAddress: "10.66.0.2"},
 			{Username: "bob", Enabled: false, WGPublicKey: "BOBPUB", WGPreSharedKey: "BOBPSK", WGAddress: "10.66.0.3"},
 		},
@@ -355,7 +357,7 @@ func TestWireGuardConfigTextOnlyEnabledUsers(t *testing.T) {
 }
 
 func TestL2TPChapSecretsTextOnlyEnabledUsers(t *testing.T) {
-	st := State{Users: []User{
+	st := domain.State{Users: []domain.User{
 		{Username: "alice", Password: "pw1", Enabled: true, L2TPAddress: "10.77.0.2"},
 		{Username: "bob", Password: "pw2", Enabled: false, L2TPAddress: "10.77.0.3"},
 	}}
@@ -438,7 +440,7 @@ func TestIsHTTPSRequest(t *testing.T) {
 func TestLoginCookieSecureFlag(t *testing.T) {
 	newApp := func() *App {
 		return &App{
-			State:    State{Schema: 3, AdminUser: "admin", AdminPassword: "pass"},
+			State:    domain.State{Schema: 3, AdminUser: "admin", AdminPassword: "pass"},
 			sessions: make(map[string]*adminSession),
 		}
 	}
@@ -511,7 +513,7 @@ func TestHandleSessionCloseValidation(t *testing.T) {
 
 func TestWithSessionRejectsMissingCSRF(t *testing.T) {
 	app := &App{
-		State:    State{AdminUser: "admin", AdminPassword: "pass"},
+		State:    domain.State{AdminUser: "admin", AdminPassword: "pass"},
 		sessions: map[string]*adminSession{},
 	}
 	called := false
@@ -548,7 +550,7 @@ func TestSettingsUpdatesOpenVPNPort(t *testing.T) {
 	oldState, oldEvents := statePath, eventsPath
 	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
-	a := &App{State: State{Schema: 8, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 8, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820}, skipApplyFiles: true}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"public_host":"vpn.example.com","openvpn_port":8443,"dns":["1.1.1.1"]}`))
 	a.handleSettings(rec, req)
@@ -567,7 +569,7 @@ func TestSettingsUpdatesOpenVPNPort(t *testing.T) {
 }
 
 func TestNATScriptOpensUFWPorts(t *testing.T) {
-	script := natScriptText(State{})
+	script := natScriptText(domain.State{})
 	for _, want := range []string{
 		"net.ipv4.ip_forward=1",
 		"10.8.0.0/24", "10.66.0.0/24", "10.77.0.0/24",
@@ -580,20 +582,20 @@ func TestNATScriptOpensUFWPorts(t *testing.T) {
 			t.Errorf("nat.sh missing %q", want)
 		}
 	}
-	custom := natScriptText(State{OpenVPNPort: 8443})
+	custom := natScriptText(domain.State{OpenVPNPort: 8443})
 	if !strings.Contains(custom, "8443/udp") || strings.Contains(custom, "1194/udp") {
 		t.Errorf("nat.sh did not use custom OpenVPN port:\n%s", custom)
 	}
 }
 
 func TestPanelPortSetting(t *testing.T) {
-	if got := panelPortOf(State{}); got != 8080 {
+	if got := domain.PanelPortOf(domain.State{}); got != 8080 {
 		t.Fatalf("default panel port = %d, want 8080", got)
 	}
-	if got := panelPortOf(State{PanelPort: 28472}); got != 28472 {
+	if got := domain.PanelPortOf(domain.State{PanelPort: 28472}); got != 28472 {
 		t.Fatalf("custom panel port = %d, want 28472", got)
 	}
-	nat := natScriptText(State{PanelPort: 28472})
+	nat := natScriptText(domain.State{PanelPort: 28472})
 	if !strings.Contains(nat, "for rule in 28472/tcp ") {
 		t.Fatalf("NAT script should open custom panel port:\n%s", nat)
 	}
@@ -669,7 +671,7 @@ func TestProbeStats(t *testing.T) {
 }
 
 func TestOpenVPNCABundleTextIncludesUserCAs(t *testing.T) {
-	st := State{Users: []User{
+	st := domain.State{Users: []domain.User{
 		{Username: "alice", Enabled: true, AllowedServices: []string{"openvpn"}, OVPNCACert: "CERT-ALICE"},
 		{Username: "bob", Enabled: true, AllowedServices: []string{"l2tp"}, OVPNCACert: "CERT-BOB"},
 	}}
@@ -683,8 +685,8 @@ func TestOpenVPNCABundleTextIncludesUserCAs(t *testing.T) {
 }
 
 func TestBuildUserAuthInfoL2TP(t *testing.T) {
-	user := User{Username: "alice", Password: "secret", Enabled: true, AllowedServices: []string{"l2tp"}}
-	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", OpenVPNAdvanced{}, WireGuardAdvanced{}, true)
+	user := domain.User{Username: "alice", Password: "secret", Enabled: true, AllowedServices: []string{"l2tp"}}
+	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", domain.OpenVPNAdvanced{}, domain.WireGuardAdvanced{}, true)
 	if len(items) != 1 || items[0].Protocol != "l2tp" {
 		t.Fatalf("items = %+v, want single l2tp item", items)
 	}
@@ -696,7 +698,7 @@ func TestBuildUserAuthInfoL2TP(t *testing.T) {
 }
 
 func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
-	user := User{
+	user := domain.User{
 		Username: "alice", Password: "secret", Enabled: true,
 		AllowedServices: []string{"openvpn"},
 		OVPNCACert:      "-----BEGIN CERTIFICATE-----\nUSER-CA-DEMO\n-----END CERTIFICATE-----",
@@ -704,7 +706,7 @@ func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
 		OVPNClientKey:   "-----BEGIN PRIVATE KEY-----\nKEY-DEMO\n-----END PRIVATE KEY-----",
 	}
 	prev := buildOpenVPNClientConfig
-	buildOpenVPNClientConfig = func(host string, port int, u User, adv OpenVPNAdvanced) (string, error) {
+	buildOpenVPNClientConfig = func(host string, port int, u domain.User, adv domain.OpenVPNAdvanced) (string, error) {
 		return "client\ndev tun\n-----BEGIN CERTIFICATE-----\nSERVER-CA\n-----END CERTIFICATE-----\n", nil
 	}
 	prevCA := buildOpenVPNGlobalCA
@@ -712,7 +714,7 @@ func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
 		return "-----BEGIN CERTIFICATE-----\nGLOBAL-CA-DEMO\n-----END CERTIFICATE-----"
 	}
 	t.Cleanup(func() { buildOpenVPNClientConfig = prev; buildOpenVPNGlobalCA = prevCA })
-	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", OpenVPNAdvanced{TLSMode: "off"}, WireGuardAdvanced{}, true)
+	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", domain.OpenVPNAdvanced{TLSMode: "off"}, domain.WireGuardAdvanced{}, true)
 	if len(items) != 3 {
 		t.Fatalf("items = %d, want 3 openvpn intent items", len(items))
 	}
@@ -739,9 +741,9 @@ func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
 }
 
 func TestBuildUserAuthInfoIKuaiStaticKey(t *testing.T) {
-	user := User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
+	user := domain.User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
 		OVPNCACert: "CA", OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
-	items := buildUserAuthInfo(user, "h", 1194, 1701, 51820, "", nil, "psk", "TA-KEY-DEMO", OpenVPNAdvanced{}, WireGuardAdvanced{}, true)
+	items := buildUserAuthInfo(user, "h", 1194, 1701, 51820, "", nil, "psk", "TA-KEY-DEMO", domain.OpenVPNAdvanced{}, domain.WireGuardAdvanced{}, true)
 	var ik string
 	for _, it := range items {
 		if strings.Contains(it.Label, "爱快填写项") {
@@ -757,10 +759,10 @@ func TestBuildUserAuthInfoIKuaiStaticKey(t *testing.T) {
 }
 
 func TestOpenVPNCertOnlyServerConfig(t *testing.T) {
-	st := State{
+	st := domain.State{
 		Schema: 3,
 		DNS:    []string{"223.5.5.5"},
-		OpenVPNAdvanced: OpenVPNAdvanced{
+		OpenVPNAdvanced: domain.OpenVPNAdvanced{
 			TLSMode:          "tls-crypt",
 			AuthMode:         "cert-only",
 			VerifyClientCert: "require",
@@ -790,47 +792,47 @@ func TestOpenVPNCertOnlyServerConfig(t *testing.T) {
 }
 
 func TestOpenVPNCertOnlyClientConfig(t *testing.T) {
-	user := User{Username: "ik", Password: "pw", Enabled: true, OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
-	cfg := openVPNClientConfigText("h", "CA", "TA", user, 47941, OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
+	user := domain.User{Username: "ik", Password: "pw", Enabled: true, OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
+	cfg := openVPNClientConfigText("h", "CA", "TA", user, 47941, domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
 	if strings.Contains(cfg, "auth-user-pass") {
 		t.Errorf("cert-only client config must not prompt for credentials\n%s", cfg)
 	}
 	if !strings.Contains(cfg, "<tls-crypt>") || !strings.Contains(cfg, "<cert>") || !strings.Contains(cfg, "<key>") {
 		t.Errorf("cert-only client config must carry tls-crypt and client cert/key\n%s", cfg)
 	}
-	up := openVPNClientConfigText("h", "CA", "TA", user, 47941, OpenVPNAdvanced{TLSMode: "tls-crypt"})
+	up := openVPNClientConfigText("h", "CA", "TA", user, 47941, domain.OpenVPNAdvanced{TLSMode: "tls-crypt"})
 	if !strings.Contains(up, "auth-user-pass") {
 		t.Errorf("user-pass client config must prompt for credentials")
 	}
 }
 
 func TestNormalizeOpenVPNCertOnly(t *testing.T) {
-	got, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
+	got, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
 	if err != nil {
 		t.Fatalf("cert-only should be valid: %v", err)
 	}
 	if got.AuthMode != "cert-only" || got.VerifyClientCert != "require" {
 		t.Fatalf("cert-only must force verify require, got %+v", got)
 	}
-	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{AuthMode: "cert-only", VerifyClientCert: "none"}); err == nil {
+	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{AuthMode: "cert-only", VerifyClientCert: "none"}); err == nil {
 		t.Error("cert-only with verify none must be rejected")
 	}
-	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{AuthMode: "bogus"}); err == nil {
+	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{AuthMode: "bogus"}); err == nil {
 		t.Error("invalid auth mode must be rejected")
 	}
-	def, _ := normalizeOpenVPNAdvanced(OpenVPNAdvanced{})
+	def, _ := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{})
 	if def.AuthMode != "user-pass" {
 		t.Errorf("default auth mode must be user-pass, got %q", def.AuthMode)
 	}
 }
 
 func TestBuildUserAuthInfoIKuaiCertOnly(t *testing.T) {
-	user := User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
+	user := domain.User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
 		OVPNCACert: "USERCA", OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
 	prevCA := buildOpenVPNGlobalCA
 	buildOpenVPNGlobalCA = func() string { return "GLOBALCA" }
 	t.Cleanup(func() { buildOpenVPNGlobalCA = prevCA })
-	items := buildUserAuthInfo(user, "h", 47941, 1701, 51820, "", nil, "psk", "TA", OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, WireGuardAdvanced{}, true)
+	items := buildUserAuthInfo(user, "h", 47941, 1701, 51820, "", nil, "psk", "TA", domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, domain.WireGuardAdvanced{}, true)
 	var ik string
 	for _, it := range items {
 		if strings.Contains(it.Label, "爱快填写项") {
@@ -846,10 +848,10 @@ func TestBuildUserAuthInfoIKuaiCertOnly(t *testing.T) {
 }
 
 func TestOpenVPNAdvancedServerConfig(t *testing.T) {
-	st := State{
+	st := domain.State{
 		Schema: 3,
 		DNS:    []string{"223.5.5.5"},
-		OpenVPNAdvanced: OpenVPNAdvanced{
+		OpenVPNAdvanced: domain.OpenVPNAdvanced{
 			Proto:              "tcp",
 			Topology:           "net30",
 			DataCiphers:        []string{"CHACHA20-POLY1305", "AES-128-GCM"},
@@ -900,8 +902,8 @@ func TestOpenVPNAdvancedServerConfig(t *testing.T) {
 }
 
 func TestOpenVPNAdvancedClientConfigMatchesServer(t *testing.T) {
-	user := User{Username: "alice", Password: "secret", Enabled: true}
-	adv := OpenVPNAdvanced{Proto: "tcp", TLSMode: "tls-crypt", DataCiphers: []string{"AES-128-CBC", "AES-256-GCM"}, AuthDigest: "SHA1", TLSVersionMin: "1.3", TUNMTU: 1420}
+	user := domain.User{Username: "alice", Password: "secret", Enabled: true}
+	adv := domain.OpenVPNAdvanced{Proto: "tcp", TLSMode: "tls-crypt", DataCiphers: []string{"AES-128-CBC", "AES-256-GCM"}, AuthDigest: "SHA1", TLSVersionMin: "1.3", TUNMTU: 1420}
 	cfg := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, adv)
 	for _, want := range []string{
 		"proto tcp-client",
@@ -922,33 +924,33 @@ func TestOpenVPNAdvancedClientConfigMatchesServer(t *testing.T) {
 		t.Error("tls-crypt client config must not carry tls-auth lines")
 	}
 	// tls-auth off: no tls block at all
-	off := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, OpenVPNAdvanced{TLSMode: "off"})
+	off := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, domain.OpenVPNAdvanced{TLSMode: "off"})
 	if strings.Contains(off, "tls-auth") || strings.Contains(off, "tls-crypt") {
 		t.Error("tls auth off config must not carry tls blocks")
 	}
 }
 
 func TestNormalizeOpenVPNAdvanced(t *testing.T) {
-	got, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{})
+	got, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{})
 	if err != nil {
 		t.Fatalf("zero value should be valid: %v", err)
 	}
 	if got.Proto != "udp" || got.Topology != "subnet" || got.AuthDigest != "SHA256" || got.TLSVersionMin != "1.2" || got.TLSMode != "tls-auth" || got.VerifyClientCert != "require" || got.KeepalivePing != 5 || got.KeepaliveTimeout != 180 {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
-	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{Proto: "sctp"}); err == nil {
+	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{Proto: "sctp"}); err == nil {
 		t.Error("invalid proto should be rejected")
 	}
-	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{TUNMTU: 1200}); err == nil {
+	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{TUNMTU: 1200}); err == nil {
 		t.Error("tun mtu below 1400 should be rejected")
 	}
-	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{DataCiphers: []string{"BF-CBC"}}); err == nil {
+	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{DataCiphers: []string{"BF-CBC"}}); err == nil {
 		t.Error("legacy BF-CBC cipher should be rejected")
 	}
-	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{PushRoutes: []string{"bad-route"}}); err == nil {
+	if _, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{PushRoutes: []string{"bad-route"}}); err == nil {
 		t.Error("invalid push route should be rejected")
 	}
-	ok, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{PushRoutes: []string{"192.168.10.7/24"}, DataCiphers: []string{"aes-128-gcm", "AES-128-GCM", "AES-256-CBC"}})
+	ok, err := domain.NormalizeOpenVPNAdvanced(domain.OpenVPNAdvanced{PushRoutes: []string{"192.168.10.7/24"}, DataCiphers: []string{"aes-128-gcm", "AES-128-GCM", "AES-256-CBC"}})
 	if err != nil {
 		t.Fatalf("valid input rejected: %v", err)
 	}
@@ -961,15 +963,15 @@ func TestNormalizeOpenVPNAdvanced(t *testing.T) {
 }
 
 func TestNATScriptTCPProtocol(t *testing.T) {
-	script := natScriptText(State{OpenVPNPort: 46209, OpenVPNAdvanced: OpenVPNAdvanced{Proto: "tcp"}})
+	script := natScriptText(domain.State{OpenVPNPort: 46209, OpenVPNAdvanced: domain.OpenVPNAdvanced{Proto: "tcp"}})
 	if !strings.Contains(script, "46209/tcp") || strings.Contains(script, "46209/udp") {
 		t.Errorf("tcp proto should open tcp port only:\n%s", script)
 	}
 }
 
 func TestL2TPAdvancedConfigs(t *testing.T) {
-	st := State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}}
-	st.L2TPAdvanced = L2TPAdvanced{
+	st := domain.State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}}
+	st.L2TPAdvanced = domain.L2TPAdvanced{
 		MTU: 1360, MRU: 1380, DNS: []string{"9.9.9.9"},
 		LocalID: "router.example.com", RemoteID: "client.example.com",
 		IKESuites: "aes256-sha256-modp3072!", ESPSuites: "aes256-sha256!",
@@ -1002,44 +1004,44 @@ func TestL2TPAdvancedConfigs(t *testing.T) {
 		}
 	}
 	// defaults keep the legacy strings
-	def := l2tpIPSecConfigText(State{PublicHost: "vpn.example.com"})
-	if !strings.Contains(def, defaultL2TPIKESuites) || !strings.Contains(def, defaultL2TPESPSuites) {
+	def := l2tpIPSecConfigText(domain.State{PublicHost: "vpn.example.com"})
+	if !strings.Contains(def, domain.DefaultL2TPIKESuites) || !strings.Contains(def, domain.DefaultL2TPESPSuites) {
 		t.Error("default ipsec proposals must stay unchanged")
 	}
-	defPPP := l2tpPPPOptionsText(State{DNS: []string{"8.8.8.8"}})
+	defPPP := l2tpPPPOptionsText(domain.State{DNS: []string{"8.8.8.8"}})
 	if !strings.Contains(defPPP, "require-mschap-v2\nrequire-chap\n") || strings.Contains(defPPP, "leftid") {
 		t.Error("default pppd auth lines must stay unchanged")
 	}
 }
 
 func TestNormalizeL2TPAdvanced(t *testing.T) {
-	got, err := normalizeL2TPAdvanced(L2TPAdvanced{})
+	got, err := domain.NormalizeL2TPAdvanced(domain.L2TPAdvanced{})
 	if err != nil {
 		t.Fatalf("zero value should be valid: %v", err)
 	}
-	if got.MTU != 1400 || got.MRU != 1400 || got.LCPEchoInterval != 10 || got.IKESuites != defaultL2TPIKESuites {
+	if got.MTU != 1400 || got.MRU != 1400 || got.LCPEchoInterval != 10 || got.IKESuites != domain.DefaultL2TPIKESuites {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
-	if _, err := normalizeL2TPAdvanced(L2TPAdvanced{MTU: 900}); err == nil {
+	if _, err := domain.NormalizeL2TPAdvanced(domain.L2TPAdvanced{MTU: 900}); err == nil {
 		t.Error("mtu below 1000 should be rejected")
 	}
-	if _, err := normalizeL2TPAdvanced(L2TPAdvanced{DisableCHAP: true, DisableMSCHAPv2: true}); err == nil {
+	if _, err := domain.NormalizeL2TPAdvanced(domain.L2TPAdvanced{DisableCHAP: true, DisableMSCHAPv2: true}); err == nil {
 		t.Error("disabling both CHAP and MSCHAPv2 should be rejected")
 	}
-	if _, err := normalizeL2TPAdvanced(L2TPAdvanced{LocalID: "bad id"}); err == nil {
+	if _, err := domain.NormalizeL2TPAdvanced(domain.L2TPAdvanced{LocalID: "bad id"}); err == nil {
 		t.Error("id with space should be rejected")
 	}
-	if _, err := normalizeL2TPAdvanced(L2TPAdvanced{IKESuites: "aes256; rm -rf"}); err == nil {
+	if _, err := domain.NormalizeL2TPAdvanced(domain.L2TPAdvanced{IKESuites: "aes256; rm -rf"}); err == nil {
 		t.Error("suite with injected chars should be rejected")
 	}
-	if _, err := normalizeL2TPAdvanced(L2TPAdvanced{DNS: []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"}}); err == nil {
+	if _, err := domain.NormalizeL2TPAdvanced(domain.L2TPAdvanced{DNS: []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"}}); err == nil {
 		t.Error("more than 2 DNS should be rejected")
 	}
 }
 
 func TestWireGuardAdvancedConfig(t *testing.T) {
-	st := State{WGServerPrivateKey: "SERVERPRIVATE", Users: []User{{Username: "alice", Enabled: true, WGPublicKey: "ALICEPUB", WGPreSharedKey: "ALICEPSK", WGAddress: "10.66.0.2", WGPrivateKey: "ALICEPRIV"}}}
-	st.WireGuardAdvanced = WireGuardAdvanced{MTU: 1380, Keepalive: 25, AllowedIPsMode: "tunnel", DisablePSK: true}
+	st := domain.State{WGServerPrivateKey: "SERVERPRIVATE", Users: []domain.User{{Username: "alice", Enabled: true, WGPublicKey: "ALICEPUB", WGPreSharedKey: "ALICEPSK", WGAddress: "10.66.0.2", WGPrivateKey: "ALICEPRIV"}}}
+	st.WireGuardAdvanced = domain.WireGuardAdvanced{MTU: 1380, Keepalive: 25, AllowedIPsMode: "tunnel", DisablePSK: true}
 	srv := wireGuardConfigText(st)
 	if !strings.Contains(srv, "MTU = 1380") || strings.Contains(srv, "PresharedKey") {
 		t.Errorf("server config should set MTU and omit PSK:\n%s", srv)
@@ -1054,75 +1056,75 @@ func TestWireGuardAdvancedConfig(t *testing.T) {
 		t.Error("client config must omit PSK when disabled")
 	}
 	// default: keepalive 10, MTU 1420, full tunnel, PSK on
-	defSrv := wireGuardConfigText(State{WGServerPrivateKey: "P", Users: st.Users})
+	defSrv := wireGuardConfigText(domain.State{WGServerPrivateKey: "P", Users: st.Users})
 	if !strings.Contains(defSrv, "MTU = 1420") || !strings.Contains(defSrv, "PresharedKey = ALICEPSK") {
 		t.Errorf("default server config unexpected:\n%s", defSrv)
 	}
-	defCli := wireGuardClientConfig("vpn.example.com", 51820, "PUB", st.Users[0], nil, WireGuardAdvanced{})
+	defCli := wireGuardClientConfig("vpn.example.com", 51820, "PUB", st.Users[0], nil, domain.WireGuardAdvanced{})
 	for _, want := range []string{"MTU = 1420", "AllowedIPs = 0.0.0.0/0", "PersistentKeepalive = 10", "PresharedKey = ALICEPSK"} {
 		if !strings.Contains(defCli, want) {
 			t.Errorf("default client config missing %q\n%s", want, defCli)
 		}
 	}
 	// keepalive -1 => off
-	off := wireGuardClientConfig("vpn.example.com", 51820, "PUB", st.Users[0], nil, WireGuardAdvanced{Keepalive: -1})
+	off := wireGuardClientConfig("vpn.example.com", 51820, "PUB", st.Users[0], nil, domain.WireGuardAdvanced{Keepalive: -1})
 	if strings.Contains(off, "PersistentKeepalive") {
 		t.Error("keepalive -1 should omit PersistentKeepalive")
 	}
 }
 
 func TestNormalizeWireGuardAdvanced(t *testing.T) {
-	got, err := normalizeWireGuardAdvanced(WireGuardAdvanced{})
+	got, err := domain.NormalizeWireGuardAdvanced(domain.WireGuardAdvanced{})
 	if err != nil || got.MTU != 1420 || got.Keepalive != 10 || got.AllowedIPsMode != "all" {
 		t.Fatalf("unexpected defaults: %+v err=%v", got, err)
 	}
-	if _, err := normalizeWireGuardAdvanced(WireGuardAdvanced{MTU: 1000}); err == nil {
+	if _, err := domain.NormalizeWireGuardAdvanced(domain.WireGuardAdvanced{MTU: 1000}); err == nil {
 		t.Error("mtu below 1280 should be rejected")
 	}
-	if _, err := normalizeWireGuardAdvanced(WireGuardAdvanced{AllowedIPsMode: "custom"}); err == nil {
+	if _, err := domain.NormalizeWireGuardAdvanced(domain.WireGuardAdvanced{AllowedIPsMode: "custom"}); err == nil {
 		t.Error("custom mode without CIDRs should be rejected")
 	}
-	if _, err := normalizeWireGuardAdvanced(WireGuardAdvanced{AllowedIPsMode: "custom", AllowedIPs: []string{"bad"}}); err == nil {
+	if _, err := domain.NormalizeWireGuardAdvanced(domain.WireGuardAdvanced{AllowedIPsMode: "custom", AllowedIPs: []string{"bad"}}); err == nil {
 		t.Error("invalid CIDR should be rejected")
 	}
-	ok, err := normalizeWireGuardAdvanced(WireGuardAdvanced{AllowedIPsMode: "custom", AllowedIPs: []string{"192.168.10.0/24", "192.168.10.0/24", "10.0.0.5/8"}})
+	ok, err := domain.NormalizeWireGuardAdvanced(domain.WireGuardAdvanced{AllowedIPsMode: "custom", AllowedIPs: []string{"192.168.10.0/24", "192.168.10.0/24", "10.0.0.5/8"}})
 	if err != nil || len(ok.AllowedIPs) != 2 || ok.AllowedIPs[1] != "10.0.0.0/8" {
 		t.Fatalf("custom mode not normalized: %+v err=%v", ok, err)
 	}
-	if ok2, _ := normalizeWireGuardAdvanced(WireGuardAdvanced{AllowedIPsMode: "tunnel", AllowedIPs: []string{"192.168.1.0/24"}}); len(ok2.AllowedIPs) != 0 {
+	if ok2, _ := domain.NormalizeWireGuardAdvanced(domain.WireGuardAdvanced{AllowedIPsMode: "tunnel", AllowedIPs: []string{"192.168.1.0/24"}}); len(ok2.AllowedIPs) != 0 {
 		t.Error("non-custom mode should clear AllowedIPs list")
 	}
 }
 
 func TestNormalizeExtraConfigWhitelist(t *testing.T) {
 	// openvpn: whitelisted directive allowed, dangerous rejected
-	got, err := normalizeExtraConfig("openvpn", "tcp-queue-limit 64\n# comment\n\nsocket-flags TCP_NODELAY")
+	got, err := domain.NormalizeExtraConfig("openvpn", "tcp-queue-limit 64\n# comment\n\nsocket-flags TCP_NODELAY")
 	if err != nil || got != "tcp-queue-limit 64\nsocket-flags TCP_NODELAY" {
 		t.Fatalf("openvpn whitelist failed: %q %v", got, err)
 	}
 	for _, bad := range []string{"plugin /tmp/x.so", "script-security 4", "push route 1.2.3.0 255.255.255.0", "up /tmp/x.sh", "port 1195"} {
-		if _, err := normalizeExtraConfig("openvpn", bad); err == nil {
+		if _, err := domain.NormalizeExtraConfig("openvpn", bad); err == nil {
 			t.Errorf("openvpn extra config should reject %q", bad)
 		}
 	}
-	if _, err := normalizeExtraConfig("openvpn", "tcp-queue-limit 64; rm -rf /"); err == nil {
+	if _, err := domain.NormalizeExtraConfig("openvpn", "tcp-queue-limit 64; rm -rf /"); err == nil {
 		t.Error("semicolon injection should be rejected")
 	}
 	// l2tp
-	if _, err := normalizeExtraConfig("l2tp", "asyncmap 0"); err != nil {
+	if _, err := domain.NormalizeExtraConfig("l2tp", "asyncmap 0"); err != nil {
 		t.Errorf("l2tp whitelist rejected valid line: %v", err)
 	}
-	if _, err := normalizeExtraConfig("l2tp", "plugin radius.so"); err == nil {
+	if _, err := domain.NormalizeExtraConfig("l2tp", "plugin radius.so"); err == nil {
 		t.Error("l2tp should reject plugin")
 	}
 	// wireguard
-	if out, err := normalizeExtraConfig("wireguard", "FwMark = 0x1234"); err != nil || out != "FwMark = 0x1234" {
+	if out, err := domain.NormalizeExtraConfig("wireguard", "FwMark = 0x1234"); err != nil || out != "FwMark = 0x1234" {
 		t.Errorf("wireguard whitelist failed: %q %v", out, err)
 	}
-	if _, err := normalizeExtraConfig("wireguard", "PostUp = /tmp/x.sh"); err == nil {
+	if _, err := domain.NormalizeExtraConfig("wireguard", "PostUp = /tmp/x.sh"); err == nil {
 		t.Error("wireguard should reject PostUp")
 	}
-	if _, err := normalizeExtraConfig("wireguard", "FwMark"); err == nil {
+	if _, err := domain.NormalizeExtraConfig("wireguard", "FwMark"); err == nil {
 		t.Error("wireguard should require Key = Value")
 	}
 	// 33 lines rejected
@@ -1130,16 +1132,16 @@ func TestNormalizeExtraConfigWhitelist(t *testing.T) {
 	for i := 0; i < 33; i++ {
 		many = append(many, "asyncmap 0")
 	}
-	if _, err := normalizeExtraConfig("l2tp", strings.Join(many, "\n")); err == nil {
+	if _, err := domain.NormalizeExtraConfig("l2tp", strings.Join(many, "\n")); err == nil {
 		t.Error("more than 32 lines should be rejected")
 	}
 }
 
 func TestExtraConfigRenderedInConfigs(t *testing.T) {
-	st := State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, WGServerPrivateKey: "P"}
-	st.OpenVPNAdvanced = OpenVPNAdvanced{ExtraConfig: "tcp-queue-limit 64"}
-	st.L2TPAdvanced = L2TPAdvanced{ExtraConfig: "asyncmap 0"}
-	st.WireGuardAdvanced = WireGuardAdvanced{ExtraConfig: "FwMark = 0x1234"}
+	st := domain.State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"}, WGServerPrivateKey: "P"}
+	st.OpenVPNAdvanced = domain.OpenVPNAdvanced{ExtraConfig: "tcp-queue-limit 64"}
+	st.L2TPAdvanced = domain.L2TPAdvanced{ExtraConfig: "asyncmap 0"}
+	st.WireGuardAdvanced = domain.WireGuardAdvanced{ExtraConfig: "FwMark = 0x1234"}
 	if cfg := openVPNServerConfigText(st); !strings.Contains(cfg, "tcp-queue-limit 64\n") {
 		t.Errorf("openvpn server config missing extra line:\n%s", cfg)
 	}
@@ -1152,8 +1154,8 @@ func TestExtraConfigRenderedInConfigs(t *testing.T) {
 }
 
 func TestDiffLabels(t *testing.T) {
-	a := OpenVPNAdvanced{Proto: "udp", TLSMode: "tls-auth"}
-	b := OpenVPNAdvanced{Proto: "tcp", TLSMode: "tls-auth"}
+	a := domain.OpenVPNAdvanced{Proto: "udp", TLSMode: "tls-auth"}
+	b := domain.OpenVPNAdvanced{Proto: "tcp", TLSMode: "tls-auth"}
 	diff := diffLabels(a, b)
 	if len(diff) != 1 || diff[0] != "proto" {
 		t.Fatalf("diffLabels = %v, want [proto]", diff)

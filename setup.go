@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"router-vpn/internal/domain"
 )
 
 var allServiceKeys = []string{"openvpn", "l2tp", "wireguard"}
@@ -46,7 +48,7 @@ func (a *App) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	host, port := a.State.PublicHost, panelPortOf(a.State)
+	host, port := a.State.PublicHost, domain.PanelPortOf(a.State)
 	resp := map[string]interface{}{
 		"setup_completed":  a.State.SetupDone || a.State.Schema < 10,
 		"initial_password": a.State.InitialPassword,
@@ -56,9 +58,9 @@ func (a *App) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		"rules_count":      len(a.State.BillingRules),
 		"users_count":      len(a.State.Users),
 		// 端口也必须在锁内读：后台采样与其它请求随时会改 state。
-		"openvpn_port":   openVPNPortOf(a.State),
-		"l2tp_port":      l2tpPortOf(a.State),
-		"wireguard_port": wireGuardPortOf(a.State),
+		"openvpn_port":   domain.OpenVPNPortOf(a.State),
+		"l2tp_port":      domain.L2TPPortOf(a.State),
+		"wireguard_port": domain.WireGuardPortOf(a.State),
 	}
 	a.mu.Unlock()
 	resp["host"] = host
@@ -87,7 +89,7 @@ func (a *App) handleSetupPassword(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "setup.bad_json", "请求格式错误")
 		return
 	}
-	if !validPassword(req.NewPassword) {
+	if !domain.ValidPassword(req.NewPassword) {
 		writeAPIError(w, http.StatusBadRequest, "setup.password", "新密码长度 4-64，且不能含空白、引号或反斜杠")
 		return
 	}

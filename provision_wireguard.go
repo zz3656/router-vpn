@@ -10,23 +10,24 @@ import (
 	"sync"
 	"time"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
-func writeWireGuardConfig(st State) error {
+func writeWireGuardConfig(st domain.State) error {
 	if err := os.MkdirAll("/etc/wireguard", 0700); err != nil {
 		return err
 	}
 	return sysops.WriteConfig(wireGuardConf, []byte(wireGuardConfigText(st)), 0600)
 }
 
-func wireGuardConfigText(st State) string {
-	adv := st.WireGuardAdvanced.effective()
+func wireGuardConfigText(st domain.State) string {
+	adv := st.WireGuardAdvanced.Effective()
 	var b strings.Builder
 	b.WriteString("# Managed by RouterVPN\n")
 	b.WriteString("[Interface]\n")
 	b.WriteString("Address = 10.66.0.1/24\n")
-	fmt.Fprintf(&b, "ListenPort = %d\n", wireGuardPortOf(st))
+	fmt.Fprintf(&b, "ListenPort = %d\n", domain.WireGuardPortOf(st))
 	fmt.Fprintf(&b, "MTU = %d\n", adv.MTU)
 	fmt.Fprintf(&b, "PrivateKey = %s\n", st.WGServerPrivateKey)
 	b.WriteString("SaveConfig = false\n")
@@ -35,7 +36,7 @@ func wireGuardConfigText(st State) string {
 	}
 	b.WriteString("\n")
 	for _, u := range st.Users {
-		if !u.Enabled || !u.allowsService("wireguard") {
+		if !u.Enabled || !u.AllowsService("wireguard") {
 			continue
 		}
 		if u.WGPublicKey == "" {
@@ -122,18 +123,18 @@ func scheduleWireGuardKickRestore(publicKey string) {
 	})
 }
 
-func wireGuardClientConfig(publicHost string, port int, serverPub string, user User, dns []string, adv WireGuardAdvanced) string {
+func wireGuardClientConfig(publicHost string, port int, serverPub string, user domain.User, dns []string, adv domain.WireGuardAdvanced) string {
 	if port < 1 || port > 65535 {
-		port = defaultWireGuardPort
+		port = domain.DefaultWireGuardPort
 	}
-	adv = adv.effective()
+	adv = adv.Effective()
 	var b strings.Builder
 	b.WriteString("[Interface]\n")
 	fmt.Fprintf(&b, "PrivateKey = %s\n", user.WGPrivateKey)
 	fmt.Fprintf(&b, "Address = %s/24\n", user.WGAddress)
 	fmt.Fprintf(&b, "MTU = %d\n", adv.MTU)
 	if len(dns) == 0 {
-		dns = defaultDNS
+		dns = domain.DefaultDNS
 	}
 	fmt.Fprintf(&b, "DNS = %s\n\n", strings.Join(dns, ", "))
 	b.WriteString("[Peer]\n")
@@ -142,7 +143,7 @@ func wireGuardClientConfig(publicHost string, port int, serverPub string, user U
 		fmt.Fprintf(&b, "PresharedKey = %s\n", user.WGPreSharedKey)
 	}
 	fmt.Fprintf(&b, "Endpoint = %s:%d\n", publicHost, port)
-	fmt.Fprintf(&b, "AllowedIPs = %s\n", adv.allowedIPsText())
+	fmt.Fprintf(&b, "AllowedIPs = %s\n", adv.AllowedIPsText())
 	if adv.Keepalive > 0 {
 		fmt.Fprintf(&b, "PersistentKeepalive = %d\n", adv.Keepalive)
 	}

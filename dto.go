@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"strings"
+
+	"router-vpn/internal/domain"
 )
 
 // DTO 脱敏
@@ -54,7 +56,7 @@ type userDTO struct {
 	HasL2TPPSK bool `json:"has_l2tp_psk"`
 }
 
-func toUserDTO(u User) userDTO {
+func toUserDTO(u domain.User) userDTO {
 	return userDTO{
 		Username:        u.Username,
 		Note:            u.Note,
@@ -79,7 +81,7 @@ func toUserDTO(u User) userDTO {
 	}
 }
 
-func toUserDTOs(users []User) []userDTO {
+func toUserDTOs(users []domain.User) []userDTO {
 	out := make([]userDTO, 0, len(users))
 	for _, u := range users {
 		out = append(out, toUserDTO(u))
@@ -98,7 +100,7 @@ type userCredentials struct {
 }
 
 // l2tpPSKSource 描述生效 PSK 的来源，供凭据端点与审计文案使用。
-func l2tpPSKSource(u User, st State) string {
+func l2tpPSKSource(u domain.User, st domain.State) string {
 	if strings.TrimSpace(u.L2TPPSK) != "" {
 		return "user"
 	}

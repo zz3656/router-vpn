@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 // Problem is one actionable finding shown in the panel-wide banner.
@@ -186,7 +188,7 @@ func (a *App) handleProblems(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) collectProblems() []Problem {
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
 	wgUsed, l2tpUsed := 0, 0
 	for _, u := range users {

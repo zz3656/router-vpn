@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
@@ -19,7 +20,7 @@ const natUnit = "router-vpn-nat.service"
 // serviceProvisioned reports whether a protocol's server secrets/configs have
 // already been generated. Installation only prepares the panel; each protocol
 // is provisioned lazily when the admin enables it (wizard step 2 or 服务页).
-func serviceProvisioned(st State, name string) bool {
+func serviceProvisioned(st domain.State, name string) bool {
 	switch name {
 	case "openvpn":
 		if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); err != nil {
@@ -106,7 +107,7 @@ func managedFiles(name string) []string {
 
 // writeManagedFile 重写一份受管配置：kind 是 openvpn / l2tp / wireguard / nat。
 // 所有改配置的路径都走这里，单测用 applyFilesHook 注入写入失败来验证回滚。
-func (a *App) writeManagedFile(kind string, st State) error {
+func (a *App) writeManagedFile(kind string, st domain.State) error {
 	if a.applyFilesHook != nil {
 		return a.applyFilesHook(kind, st)
 	}
@@ -197,7 +198,7 @@ func managedFilesAll() []string {
 // 或「配置已改、服务起不来」的现场。
 //
 // 调用方不得持有 a.mu；mutate / revert 都在 a.mu 内被调用。
-func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st *State) error, revert func(st *State)) error {
+func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st *domain.State) error, revert func(st *domain.State)) error {
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
 
@@ -211,7 +212,7 @@ func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st
 		a.mu.Unlock()
 		return asInternal("service.save", err)
 	}
-	st := a.State.clone()
+	st := a.State.Clone()
 	a.mu.Unlock()
 
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
@@ -244,10 +245,10 @@ func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st
 // 配置、重载 NAT，并按 restartUnits 重新拉起守护进程——只拉起计划里真正重启过的
 // 单元，避免把本来停着的服务顺手启动（旧的回滚路径会把该协议的全部单元都重启
 // 一遍）。调用方必须持有 applyMu，且不得持有 a.mu。
-func (a *App) rollbackService(kinds []string, revert func(st *State), restartUnits []string) {
+func (a *App) rollbackService(kinds []string, revert func(st *domain.State), restartUnits []string) {
 	a.mu.Lock()
 	revert(&a.State)
-	st := a.State.clone()
+	st := a.State.Clone()
 	if err := a.saveLocked(); err != nil {
 		log.Printf("回滚 state 失败: %v", err)
 	}
@@ -270,18 +271,18 @@ func (a *App) rollbackService(kinds []string, revert func(st *State), restartUni
 
 func (a *App) setOpenVPNLZO(enabled bool) error {
 	defer a.invalidateCaches()
-	if openVPNLZOOf(a.snapshot()) == enabled {
+	if domain.OpenVPNLZOOf(a.snapshot()) == enabled {
 		return nil
 	}
 	plan := planForServiceChange("openvpn", []string{"lzo"}, a.probeActive(serviceUnits("openvpn")))
 	v := enabled
 	var prev *bool
-	mutate := func(st *State) error {
+	mutate := func(st *domain.State) error {
 		prev = st.OpenVPNLZO
 		st.OpenVPNLZO = &v
 		return nil
 	}
-	revert := func(st *State) { st.OpenVPNLZO = prev }
+	revert := func(st *domain.State) { st.OpenVPNLZO = prev }
 	return a.commitServicePlan(plan, []string{"openvpn", "nat"}, mutate, revert)
 }
 

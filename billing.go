@@ -15,17 +15,12 @@ import (
 	"sync"
 	"time"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/store"
 )
 
 const (
-	bytesPerGiB          = int64(1 << 30)
-	maxQuotaBytes        = int64(1 << 50) // 1024 TiB
-	maxBandwidthKbps     = 10_000_000
-	maxPricePerGBCents   = int64(1_000_000_000) // 10,000,000 CNY per GiB
-	maxRechargeAbsCents  = int64(100_000_000_000)
-	usageCursorStaleSec  = int64(300)
-	defaultBillingTZName = "Asia/Shanghai"
+	usageCursorStaleSec = int64(300)
 
 	// defaultUsageRetentionDays keeps about 18 months of closed periods, so a
 	// yearly cycle still has its previous year available.
@@ -34,134 +29,11 @@ const (
 
 var usagePath = envOrDefault("ROUTER_VPN_USAGE", filepath.Join(filepath.Dir(statePath), "usage.json"))
 
-func billingLocation() *time.Location {
-	name := strings.TrimSpace(os.Getenv("ROUTER_VPN_BILLING_TZ"))
-	if name == "" {
-		name = defaultBillingTZName
-	}
-	if loc, err := time.LoadLocation(name); err == nil {
-		return loc
-	}
-	return time.Local
-}
-
-func billingTimezoneName() string {
-	if loc := billingLocation(); loc != nil {
-		return loc.String()
-	}
-	return defaultBillingTZName
-}
-
-func normalizeCycleMode(mode string) string {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "custom":
-		return "custom"
-	case "none", "package", "total", "forever":
-		return "none"
-	case "week", "weekly":
-		return "week"
-	case "quarter", "quarterly":
-		return "quarter"
-	case "year", "yearly", "annual":
-		return "year"
-	default:
-		return "month"
-	}
-}
-
-func validCycleDate(value string) bool {
-	if len(value) != len("2006-01-02") {
-		return false
-	}
-	_, err := time.ParseInLocation("2006-01-02", value, billingLocation())
-	return err == nil
-}
-
-func billingToday() string {
-	return time.Now().In(billingLocation()).Format("2006-01-02")
-}
-
 // billingPeriod returns the accounting bucket key and its [start, end) local
 // interval. Natural periods use year:YYYY, quarter:YYYY-Qn, month:YYYY-MM,
 // week:YYYY-Www (Monday-start ISO week) and custom:<start-date>; a one-off
 // traffic package (cycle_mode=none) uses the permanent "total" bucket with no
 // period boundary.
-func billingPeriod(u User, now time.Time) (key string, start, end time.Time) {
-	mode := normalizeCycleMode(u.CycleMode)
-	if mode == "none" {
-		return "total", time.Time{}, time.Time{}
-	}
-	loc := billingLocation()
-	now = now.In(loc)
-	if mode == "custom" && u.CycleDays > 0 {
-		anchor, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(u.CycleAnchor), loc)
-		if err == nil {
-			if now.Before(anchor) {
-				anchor = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-			}
-			elapsedDays := int64(now.Sub(anchor).Hours() / 24)
-			if elapsedDays < 0 {
-				elapsedDays = 0
-			}
-			days := int64(u.CycleDays)
-			idx := elapsedDays / days
-			start = anchor.AddDate(0, 0, int(idx*days))
-			end = start.AddDate(0, 0, u.CycleDays)
-			return "custom:" + start.Format("2006-01-02"), start, end
-		}
-	}
-	if mode == "year" {
-		start = time.Date(now.Year(), 1, 1, 0, 0, 0, 0, loc)
-		end = start.AddDate(1, 0, 0)
-		return fmt.Sprintf("year:%04d", now.Year()), start, end
-	}
-	if mode == "quarter" {
-		q := (int(now.Month()) - 1) / 3 // 0..3, calendar quarter
-		start = time.Date(now.Year(), time.Month(q*3+1), 1, 0, 0, 0, 0, loc)
-		end = start.AddDate(0, 3, 0)
-		return fmt.Sprintf("quarter:%04d-Q%d", now.Year(), q+1), start, end
-	}
-	if mode == "week" {
-		day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-		offset := (int(day.Weekday()) + 6) % 7 // Monday = 0
-		start = day.AddDate(0, 0, -offset)
-		end = start.AddDate(0, 0, 7)
-		isoYear, isoWeek := start.ISOWeek()
-		return fmt.Sprintf("week:%04d-W%02d", isoYear, isoWeek), start, end
-	}
-	start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
-	end = start.AddDate(0, 1, 0)
-	return "month:" + start.Format("2006-01"), start, end
-}
-
-func usageCostCents(totalBytes, pricePerGBCents int64) int64 {
-	if totalBytes <= 0 || pricePerGBCents <= 0 {
-		return 0
-	}
-	q := totalBytes / bytesPerGiB
-	r := totalBytes % bytesPerGiB
-	cost := q * pricePerGBCents
-	if r > 0 {
-		cost += (r*pricePerGBCents + bytesPerGiB - 1) / bytesPerGiB
-	}
-	return cost
-}
-
-func humanBytes(n int64) string {
-	if n < 0 {
-		n = 0
-	}
-	switch {
-	case n >= 1<<30:
-		return fmt.Sprintf("%.2f GiB", float64(n)/float64(1<<30))
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/float64(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/float64(1<<10))
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
-}
 
 type usageCursor struct {
 	Rx       int64 `json:"rx"`
@@ -455,7 +327,7 @@ func (m *UsageManager) prunePeriodsLocked(now time.Time) int {
 		return 0
 	}
 	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
-	loc := billingLocation()
+	loc := domain.BillingLocation()
 	removed := 0
 	for key := range m.store.Periods {
 		if end, ok := periodEndTime(key, loc); ok && end.Before(cutoff) {
@@ -577,8 +449,8 @@ type UsageSnapshot struct {
 	Alerted100   bool    `json:"alerted_100"`
 }
 
-func (m *UsageManager) snapshot(u User, now time.Time) UsageSnapshot {
-	key, start, end := billingPeriod(u, now)
+func (m *UsageManager) snapshot(u domain.User, now time.Time) UsageSnapshot {
+	key, start, end := domain.BillingPeriod(u, now)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec := m.store.Periods[key][u.Username]
@@ -650,7 +522,7 @@ type UserUsageView struct {
 	BillingRuleID   string  `json:"billing_rule_id,omitempty"`
 }
 
-func (a *App) usageView(u User, now time.Time) UserUsageView {
+func (a *App) usageView(u domain.User, now time.Time) UserUsageView {
 	snap := a.usage.snapshot(u, now)
 	return UserUsageView{
 		Username: u.Username, Enabled: u.Enabled, DisabledReason: u.DisabledReason,
@@ -658,7 +530,7 @@ func (a *App) usageView(u User, now time.Time) UserUsageView {
 		RxBytes: snap.RxBytes, TxBytes: snap.TxBytes, TotalBytes: snap.TotalBytes,
 		QuotaBytes: snap.QuotaBytes, QuotaPercent: snap.QuotaPercent,
 		BalanceCents: u.BalanceCents, PricePerGBCents: u.PricePerGBCents,
-		CycleMode: normalizeCycleMode(u.CycleMode), CycleDays: u.CycleDays, CycleAnchor: u.CycleAnchor,
+		CycleMode: domain.NormalizeCycleMode(u.CycleMode), CycleDays: u.CycleDays, CycleAnchor: u.CycleAnchor,
 		UploadKbps: u.UploadKbps, DownloadKbps: u.DownloadKbps, CostCents: snap.CostCents,
 		BillingRuleID: u.BillingRuleID,
 	}
@@ -671,13 +543,13 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.usage == nil {
 		writeData(w, http.StatusOK, map[string]interface{}{
-			"timezone": billingTimezoneName(), "ledger_trusted": true, "items": []UserUsageView{},
+			"timezone": domain.BillingTimezoneName(), "ledger_trusted": true, "items": []UserUsageView{},
 		})
 		return
 	}
 	trusted, ledgerErr := a.usage.isTrusted()
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
 	now := time.Now()
 	items := make([]UserUsageView, 0, len(users))
@@ -686,7 +558,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Username < items[j].Username })
 	resp := map[string]interface{}{
-		"timezone": billingTimezoneName(), "now": now.In(billingLocation()).Format(time.RFC3339),
+		"timezone": domain.BillingTimezoneName(), "now": now.In(domain.BillingLocation()).Format(time.RFC3339),
 		"ledger_trusted": trusted, "items": items,
 	}
 	if !trusted {
@@ -704,9 +576,9 @@ func (a *App) enrichSessionUsage(sessions []VPNSession, now time.Time) {
 		return
 	}
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
-	byName := make(map[string]User, len(users))
+	byName := make(map[string]domain.User, len(users))
 	for _, u := range users {
 		byName[u.Username] = u
 	}
@@ -750,9 +622,9 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 		return
 	}
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
-	byName := make(map[string]User, len(users))
+	byName := make(map[string]domain.User, len(users))
 	for _, u := range users {
 		byName[u.Username] = u
 	}
@@ -778,7 +650,7 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 		key := usageCursorKey(s)
 		seen[key] = true
 		cur := usageCursor{Rx: s.BytesRx, Tx: s.BytesTx, LastSeen: now.Unix()}
-		periodKey, _, _ := billingPeriod(u, now)
+		periodKey, _, _ := domain.BillingPeriod(u, now)
 		rec := ensureUsageRecord(&a.usage.store, periodKey, u.Username)
 		addBytes := func(dx, dy int64) {
 			if dx <= 0 && dy <= 0 {
@@ -794,7 +666,7 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 			if u.PricePerGBCents > 0 {
 				// The period cost only ever grows, so a price cut mid-period
 				// never refunds an already applied charge.
-				if cost := usageCostCents(rec.RxBytes+rec.TxBytes, u.PricePerGBCents); cost > rec.CostCents {
+				if cost := domain.UsageCostCents(rec.RxBytes+rec.TxBytes, u.PricePerGBCents); cost > rec.CostCents {
 					rec.CostCents = cost
 				}
 			}
@@ -946,12 +818,12 @@ func (a *App) setBillingEnabled(username string, enable bool, reason, message st
 		a.mu.Unlock()
 		return
 	}
-	st := a.State.clone()
+	st := a.State.Clone()
 	l2tpAddr := u.L2TPAddress
 	a.mu.Unlock()
 
 	if err := a.applyUserFiles(st); err != nil {
-		a.revertUserChange(func(s *State) {
+		a.revertUserChange(func(s *domain.State) {
 			for i := range s.Users {
 				if s.Users[i].Username == username {
 					s.Users[i].Enabled, s.Users[i].DisabledReason = prevEnabled, prevReason
@@ -983,7 +855,7 @@ func (a *App) enforceBilling(now time.Time) {
 		return
 	}
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
 	for _, u := range users {
 		snap := a.usage.snapshot(u, now)
@@ -999,12 +871,12 @@ func (a *App) enforceBilling(now time.Time) {
 			pct := float64(total) * 100 / float64(u.QuotaBytes)
 			if pct >= 80 && total < u.QuotaBytes && !snap.Alerted80 {
 				if a.usage.markAlert(snap.PeriodKey, u.Username, 80) {
-					a.appendEvent("warn", fmt.Sprintf("用户 %s 流量已达配额 80%%：%s / %s", u.Username, humanBytes(total), humanBytes(u.QuotaBytes)))
+					a.appendEvent("warn", fmt.Sprintf("用户 %s 流量已达配额 80%%：%s / %s", u.Username, domain.HumanBytes(total), domain.HumanBytes(u.QuotaBytes)))
 				}
 			}
 			if total >= u.QuotaBytes && !snap.Alerted100 {
 				if a.usage.markAlert(snap.PeriodKey, u.Username, 100) {
-					a.appendEvent("warn", fmt.Sprintf("用户 %s 流量已用尽配额：%s / %s", u.Username, humanBytes(total), humanBytes(u.QuotaBytes)))
+					a.appendEvent("warn", fmt.Sprintf("用户 %s 流量已用尽配额：%s / %s", u.Username, domain.HumanBytes(total), domain.HumanBytes(u.QuotaBytes)))
 				}
 			}
 		}
@@ -1028,19 +900,19 @@ func (a *App) enforceBilling(now time.Time) {
 	}
 }
 
-func (a *App) rechargeUser(username string, amountCents int64, note string) (User, error) {
+func (a *App) rechargeUser(username string, amountCents int64, note string) (domain.User, error) {
 	if amountCents == 0 {
-		return User{}, errBadRequest("billing.amount", "充值金额不能为 0")
+		return domain.User{}, errBadRequest("billing.amount", "充值金额不能为 0")
 	}
-	if amountCents < -maxRechargeAbsCents || amountCents > maxRechargeAbsCents {
-		return User{}, errBadRequest("billing.amount", "充值金额超出允许范围")
+	if amountCents < -domain.MaxRechargeAbsCents || amountCents > domain.MaxRechargeAbsCents {
+		return domain.User{}, errBadRequest("billing.amount", "充值金额超出允许范围")
 	}
 	note = strings.TrimSpace(note)
 	if len(note) > 200 {
-		return User{}, errBadRequest("billing.note", "备注不能超过 200 字节")
+		return domain.User{}, errBadRequest("billing.note", "备注不能超过 200 字节")
 	}
 	if amountCents < 0 && note == "" {
-		return User{}, errBadRequest("billing.note", "扣减余额需要填写备注")
+		return domain.User{}, errBadRequest("billing.note", "扣减余额需要填写备注")
 	}
 
 	a.applyMu.Lock()
@@ -1056,12 +928,12 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 	}
 	if idx < 0 {
 		a.mu.Unlock()
-		return User{}, errNotFound("user.not_found", "用户不存在")
+		return domain.User{}, errNotFound("user.not_found", "用户不存在")
 	}
 	u := &a.State.Users[idx]
 	if u.BalanceCents+amountCents < 0 {
 		a.mu.Unlock()
-		return User{}, errConflict("billing.insufficient_balance", "余额不足：不能扣减超过当前余额的金额")
+		return domain.User{}, errConflict("billing.insufficient_balance", "余额不足：不能扣减超过当前余额的金额")
 	}
 	prevEnabled, prevReason := u.Enabled, u.DisabledReason
 	u.BalanceCents += amountCents
@@ -1075,17 +947,17 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 		u.BalanceCents -= amountCents
 		u.Enabled, u.DisabledReason = prevEnabled, prevReason
 		a.mu.Unlock()
-		return User{}, asInternal("billing.save", err)
+		return domain.User{}, asInternal("billing.save", err)
 	}
-	st := a.State.clone()
-	out := u.clone()
+	st := a.State.Clone()
+	out := u.Clone()
 	a.mu.Unlock()
 
 	if reEnabled {
 		if err := a.applyUserFiles(st); err != nil {
 			// 余额已经入账并落盘：只回滚「重新启用」，不退回充值金额——否则会和并发
 			// 结算的扣费互相覆盖。下一次 enforceBilling 会再试着启用。
-			a.revertUserChange(func(s *State) {
+			a.revertUserChange(func(s *domain.State) {
 				for i := range s.Users {
 					if s.Users[i].Username == username {
 						s.Users[i].Enabled, s.Users[i].DisabledReason = prevEnabled, prevReason
@@ -1093,7 +965,7 @@ func (a *App) rechargeUser(username string, amountCents int64, note string) (Use
 					}
 				}
 			})
-			return User{}, errConflict("user.apply_files", "余额已入账（请勿重复充值），但重新启用用户时配置写入失败；修好配置后会自动重试启用")
+			return domain.User{}, errConflict("user.apply_files", "余额已入账（请勿重复充值），但重新启用用户时配置写入失败；修好配置后会自动重试启用")
 		}
 	}
 	msg := fmt.Sprintf("管理员充值用户 %s：%+.2f 元", username, float64(amountCents)/100)

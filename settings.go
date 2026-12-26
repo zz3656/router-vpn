@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
@@ -19,10 +20,10 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		result := map[string]interface{}{
 			"public_host":          a.State.PublicHost,
-			"openvpn_port":         openVPNPortOf(a.State),
-			"l2tp_port":            l2tpPortOf(a.State),
-			"wireguard_port":       wireGuardPortOf(a.State),
-			"panel_port":           panelPortOf(a.State),
+			"openvpn_port":         domain.OpenVPNPortOf(a.State),
+			"l2tp_port":            domain.L2TPPortOf(a.State),
+			"wireguard_port":       domain.WireGuardPortOf(a.State),
+			"panel_port":           domain.PanelPortOf(a.State),
 			"dns":                  append([]string(nil), a.State.DNS...),
 			"wg_server_public_key": a.State.WGServerPublicKey,
 			"openvpn_ca":           openVPNCA(),
@@ -44,7 +45,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		host := strings.TrimSpace(req.PublicHost)
-		if !validPublicHost(host) {
+		if !domain.ValidPublicHost(host) {
 			writeErr(w, errBadRequest("settings.invalid_host", "公网地址需为 IPv4 或合法主机名，且不能包含端口"))
 			return
 		}
@@ -53,19 +54,19 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		cur := a.State
 		a.mu.Unlock()
-		port := openVPNPortOf(cur)
+		port := domain.OpenVPNPortOf(cur)
 		if req.OpenVPNPort != nil {
 			port = *req.OpenVPNPort
 		}
-		l2tpPort := l2tpPortOf(cur)
+		l2tpPort := domain.L2TPPortOf(cur)
 		if req.L2TPPort != nil {
 			l2tpPort = *req.L2TPPort
 		}
-		wgPort := wireGuardPortOf(cur)
+		wgPort := domain.WireGuardPortOf(cur)
 		if req.WireGuardPort != nil {
 			wgPort = *req.WireGuardPort
 		}
-		panelPort := panelPortOf(cur)
+		panelPort := domain.PanelPortOf(cur)
 		if req.PanelPort != nil {
 			panelPort = *req.PanelPort
 		}
@@ -112,30 +113,6 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
-}
-
-func validPublicHost(host string) bool {
-	if host == "" || len(host) > 253 {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.To4() != nil
-	}
-	// Hostname: DNS labels of 1-63 chars, alphanumeric with inner hyphens.
-	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 {
-			return false
-		}
-		if label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func normalizeDNS(input []string) ([]string, error) {
@@ -189,8 +166,8 @@ func (a *App) setServicePort(name string, port int) error {
 	}
 	a.mu.Lock()
 	curState := a.State
-	cur := map[string]int{"openvpn": openVPNPortOf(curState), "l2tp": l2tpPortOf(curState), "wireguard": wireGuardPortOf(curState)}[name]
-	validateErr := validateServicePortFor(curState, name, port)
+	cur := map[string]int{"openvpn": domain.OpenVPNPortOf(curState), "l2tp": domain.L2TPPortOf(curState), "wireguard": domain.WireGuardPortOf(curState)}[name]
+	validateErr := domain.ValidateServicePortFor(curState, name, port)
 	a.mu.Unlock()
 	if validateErr != nil {
 		return asBadRequest("service.port", validateErr)
@@ -200,12 +177,12 @@ func (a *App) setServicePort(name string, port int) error {
 	}
 	plan := planForServiceChange(name, []string{"port"}, a.probeActive(serviceUnits(name)))
 	var prev int
-	mutate := func(st *State) error {
+	mutate := func(st *domain.State) error {
 		// 等待 applyMu 期间端口可能被别人改过，这里按最新 state 再校验一次。
-		if err := validateServicePortFor(*st, name, port); err != nil {
+		if err := domain.ValidateServicePortFor(*st, name, port); err != nil {
 			return asBadRequest("service.port", err)
 		}
-		prev = map[string]int{"openvpn": openVPNPortOf(*st), "l2tp": l2tpPortOf(*st), "wireguard": wireGuardPortOf(*st)}[name]
+		prev = map[string]int{"openvpn": domain.OpenVPNPortOf(*st), "l2tp": domain.L2TPPortOf(*st), "wireguard": domain.WireGuardPortOf(*st)}[name]
 		switch name {
 		case "openvpn":
 			st.OpenVPNPort = port
@@ -216,7 +193,7 @@ func (a *App) setServicePort(name string, port int) error {
 		}
 		return nil
 	}
-	revert := func(st *State) {
+	revert := func(st *domain.State) {
 		switch name {
 		case "openvpn":
 			st.OpenVPNPort = prev
@@ -230,19 +207,19 @@ func (a *App) setServicePort(name string, port int) error {
 }
 
 func (a *App) setServicePool(name, start, end string) error {
-	r, err := parsePoolRange(name, start, end)
+	r, err := domain.ParsePoolRange(name, start, end)
 	if err != nil {
 		return asBadRequest("service.pool", err)
 	}
 	a.mu.Lock()
-	curStart, curEnd := poolForService(a.State, name)
+	curStart, curEnd := domain.PoolForService(a.State, name)
 	a.mu.Unlock()
 	if curStart == r.Start && curEnd == r.End {
 		return nil
 	}
 	plan := planForServiceChange(name, []string{"pool"}, a.probeActive(serviceUnits(name)))
 	var prevStart, prevEnd string
-	mutate := func(st *State) error {
+	mutate := func(st *domain.State) error {
 		switch name {
 		case "openvpn":
 			prevStart, prevEnd = st.OpenVPNPoolStart, st.OpenVPNPoolEnd
@@ -256,7 +233,7 @@ func (a *App) setServicePool(name, start, end string) error {
 		}
 		return nil
 	}
-	revert := func(st *State) {
+	revert := func(st *domain.State) {
 		switch name {
 		case "openvpn":
 			st.OpenVPNPoolStart, st.OpenVPNPoolEnd = prevStart, prevEnd
@@ -276,7 +253,7 @@ func (a *App) setServicePool(name, start, end string) error {
 func planForSettingsChange(changed []string, active map[string]bool, panelPort int) sysops.Plan {
 	plan := sysops.NewPlan()
 	plan.Files = managedFilesAll()
-	has := func(label string) bool { return containsString(changed, label) }
+	has := func(label string) bool { return domain.ContainsString(changed, label) }
 	if has("openvpn_port") || has("l2tp_port") || has("wireguard_port") || has("panel_port") {
 		plan.Steps = append(plan.Steps, sysops.Step{
 			Unit:       natUnit,
@@ -343,16 +320,16 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 	if !sameStrings(dns, cur.DNS) {
 		changed = append(changed, "dns")
 	}
-	if ovpnPort != openVPNPortOf(cur) {
+	if ovpnPort != domain.OpenVPNPortOf(cur) {
 		changed = append(changed, "openvpn_port")
 	}
-	if l2tpPort != l2tpPortOf(cur) {
+	if l2tpPort != domain.L2TPPortOf(cur) {
 		changed = append(changed, "l2tp_port")
 	}
-	if wgPort != wireGuardPortOf(cur) {
+	if wgPort != domain.WireGuardPortOf(cur) {
 		changed = append(changed, "wireguard_port")
 	}
-	panelChanged := panelPort != panelPortOf(cur)
+	panelChanged := panelPort != domain.PanelPortOf(cur)
 	if panelChanged {
 		changed = append(changed, "panel_port")
 	}
@@ -368,9 +345,9 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 		}
 		return false, plan, nil
 	}
-	var prev State
-	mutate := func(st *State) error {
-		prev = State{
+	var prev domain.State
+	mutate := func(st *domain.State) error {
+		prev = domain.State{
 			PublicHost: st.PublicHost, DNS: st.DNS,
 			OpenVPNPort: st.OpenVPNPort, L2TPPort: st.L2TPPort,
 			WireGuardPort: st.WireGuardPort, PanelPort: st.PanelPort,
@@ -383,7 +360,7 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 		st.PanelPort = panelPort
 		return nil
 	}
-	revert := func(st *State) {
+	revert := func(st *domain.State) {
 		st.PublicHost = prev.PublicHost
 		st.DNS = prev.DNS
 		st.OpenVPNPort = prev.OpenVPNPort

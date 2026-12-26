@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"router-vpn/internal/domain"
 )
 
 type authInfoItem struct {
@@ -42,10 +44,10 @@ func readOpenVPNTAKey() string {
 // user has enabled. OpenVPN is split by intent (connection fields / importable
 // .ovpn / iKuai field-by-field) so the operator knows what to do with the copy
 // instead of receiving one opaque blob.
-func buildUserAuthInfo(user User, publicHost string, ovpnPort, l2tpPort, wgPort int, serverWGPublic string, dns []string, l2tpPSK string, taKey string, ovpnAdv OpenVPNAdvanced, wgAdv WireGuardAdvanced, ovpnLZO bool) []authInfoItem {
+func buildUserAuthInfo(user domain.User, publicHost string, ovpnPort, l2tpPort, wgPort int, serverWGPublic string, dns []string, l2tpPSK string, taKey string, ovpnAdv domain.OpenVPNAdvanced, wgAdv domain.WireGuardAdvanced, ovpnLZO bool) []authInfoItem {
 	items := []authInfoItem{}
-	if user.allowsService("openvpn") {
-		advEff := ovpnAdv.effective()
+	if user.AllowsService("openvpn") {
+		advEff := ovpnAdv.Effective()
 		protoLabel := "UDP"
 		if advEff.Proto == "tcp" {
 			protoLabel = "TCP"
@@ -87,12 +89,12 @@ func buildUserAuthInfo(user User, publicHost string, ovpnPort, l2tpPort, wgPort 
 			Text:     guide.Text,
 		})
 	}
-	if user.allowsService("l2tp") {
+	if user.AllowsService("l2tp") {
 		text := fmt.Sprintf("【L2TP/IPsec 接入信息】用户：%s\n服务器：%s\n端口：%d（UDP；IPsec IKE 使用 UDP 500/4500）\n用户名：%s\n密码：%s\nIPsec 预共享密钥（PSK）：%s\n",
 			user.Username, publicHost, l2tpPort, user.Username, user.Password, l2tpPSK)
 		items = append(items, authInfoItem{Protocol: "l2tp", Label: "L2TP/IPsec · 连接信息（含 PSK）", Hint: "路由器 L2TP/IPsec 客户端逐项填写", Text: text})
 	}
-	if user.allowsService("wireguard") {
+	if user.AllowsService("wireguard") {
 		cfg := wireGuardClientConfig(publicHost, wgPort, serverWGPublic, user, dns, wgAdv)
 		text := fmt.Sprintf("【WireGuard 完整配置】把下面全部内容保存为 %s.conf，再在 WireGuard 客户端导入该文件（或扫码/粘贴整段配置）。\n\n%s",
 			user.Username, cfg)

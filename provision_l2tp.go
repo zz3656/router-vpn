@@ -7,15 +7,16 @@ import (
 	"path/filepath"
 	"strings"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
-func l2tpIPSecSecretsText(st State) string {
+func l2tpIPSecSecretsText(st domain.State) string {
 	var b strings.Builder
 	b.WriteString("# Managed by RouterVPN\n")
 	seen := make(map[string]bool)
 	for _, u := range st.Users {
-		if !u.Enabled || !u.allowsService("l2tp") {
+		if !u.Enabled || !u.AllowsService("l2tp") {
 			continue
 		}
 		psk := userL2TPPSK(u, st)
@@ -31,7 +32,7 @@ func l2tpIPSecSecretsText(st State) string {
 	return b.String()
 }
 
-func writeL2TPConfigs(st State) error {
+func writeL2TPConfigs(st domain.State) error {
 	if err := sysops.WriteConfig(ipsecConf, []byte(l2tpIPSecConfigText(st)), 0644); err != nil {
 		return err
 	}
@@ -56,8 +57,8 @@ func writeL2TPConfigs(st State) error {
 	return sysops.WriteConfig(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
 }
 
-func xl2tpdConfText(st State) string {
-	l2tpPoolStart, l2tpPoolEnd := poolForService(st, "l2tp")
+func xl2tpdConfText(st domain.State) string {
+	l2tpPoolStart, l2tpPoolEnd := domain.PoolForService(st, "l2tp")
 	return fmt.Sprintf(`[global]
 port = %d
 access control = no
@@ -75,11 +76,11 @@ require authentication = yes
 name = router-vpn
 pppoptfile = %s
 length bit = yes
-`, l2tpPortOf(st), l2tpSecrets, l2tpPoolStart, l2tpPoolEnd, pppOptions)
+`, domain.L2TPPortOf(st), l2tpSecrets, l2tpPoolStart, l2tpPoolEnd, pppOptions)
 }
 
-func l2tpIPSecConfigText(st State) string {
-	adv := st.L2TPAdvanced.effective()
+func l2tpIPSecConfigText(st domain.State) string {
+	adv := st.L2TPAdvanced.Effective()
 	idLines := ""
 	if adv.LocalID != "" {
 		idLines += fmt.Sprintf("    leftid=%s\n", adv.LocalID)
@@ -115,7 +116,7 @@ conn routervpn-l2tp
     auto=add
 %s    ike=%s
     esp=%s
-`, st.PublicHost, l2tpPortOf(st), idLines, adv.IKESuites, adv.ESPSuites)
+`, st.PublicHost, domain.L2TPPortOf(st), idLines, adv.IKESuites, adv.ESPSuites)
 }
 
 func l2tpExtraLines(extra string) string {
@@ -125,8 +126,8 @@ func l2tpExtraLines(extra string) string {
 	return extra + "\n"
 }
 
-func l2tpPPPOptionsText(st State) string {
-	adv := st.L2TPAdvanced.effective()
+func l2tpPPPOptionsText(st domain.State) string {
+	adv := st.L2TPAdvanced.Effective()
 	var dnsLines strings.Builder
 	dns := adv.DNS
 	if len(dns) == 0 {
@@ -243,11 +244,11 @@ exit 0
 `
 }
 
-func l2tpChapSecretsText(st State) string {
+func l2tpChapSecretsText(st domain.State) string {
 	var b strings.Builder
 	b.WriteString("# Managed by RouterVPN\n")
 	for _, u := range st.Users {
-		if !u.Enabled || !u.allowsService("l2tp") {
+		if !u.Enabled || !u.AllowsService("l2tp") {
 			continue
 		}
 		// Addresses are assigned from the xl2tpd DHCP pool per dial-in; no

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"router-vpn/internal/domain"
 )
 
 // 爱快（iKuai）OpenVPN 客户端填写向导 —— 单一数据源。
@@ -81,8 +83,8 @@ type ikuaiGuide struct {
 type ikuaiGuideInput struct {
 	Host     string
 	Port     int
-	User     User
-	Adv      OpenVPNAdvanced // 调用方传 effective()
+	User     domain.User
+	Adv      domain.OpenVPNAdvanced // 调用方传 effective()
 	DNS      []string
 	TAKey    string
 	GlobalCA string
@@ -90,7 +92,7 @@ type ikuaiGuideInput struct {
 }
 
 // ikuaiCompatOf 按服务端模式判定「爱快能不能连」，先给结论再给填法。
-func ikuaiCompatOf(adv OpenVPNAdvanced) ikuaiCompat {
+func ikuaiCompatOf(adv domain.OpenVPNAdvanced) ikuaiCompat {
 	staticKey := adv.TLSMode != "off"
 	certOnly := adv.AuthMode == "cert-only"
 	switch {
@@ -137,7 +139,7 @@ func ikuaiCompatOf(adv OpenVPNAdvanced) ikuaiCompat {
 // ikuaiCertOnlyFix 生成「一键改为仅客户端证书」的写操作。注意：面板保存高级配置
 // 会重写配置并重启 OpenVPN，所以前端必须先弹确认框（会中断现有连接）。
 // body 里带完整的当前高级参数 —— 只传 auth_mode 会把其它字段重置成默认值。
-func ikuaiCertOnlyFix(adv OpenVPNAdvanced) *ikuaiFix {
+func ikuaiCertOnlyFix(adv domain.OpenVPNAdvanced) *ikuaiFix {
 	fixed := adv
 	fixed.AuthMode = "cert-only"
 	fixed.VerifyClientCert = "require"
@@ -194,7 +196,7 @@ func ikuaiCipherInDropdown(cipher string) bool {
 }
 
 func ikuaiOpenVPNGuide(in ikuaiGuideInput) ikuaiGuide {
-	adv := in.Adv.effective()
+	adv := in.Adv.Effective()
 	staticKey := adv.TLSMode != "off"
 	certOnly := adv.AuthMode == "cert-only"
 	protoLabel := "UDP"

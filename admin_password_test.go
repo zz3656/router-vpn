@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestAdminPasswordHashHelpers(t *testing.T) {
@@ -26,15 +28,15 @@ func TestAdminPasswordHashHelpers(t *testing.T) {
 			t.Errorf("malformed stored hash %q should not verify", bad)
 		}
 	}
-	st := State{AdminPasswordHash: h1}
+	st := domain.State{AdminPasswordHash: h1}
 	if !adminPasswordMatches(st, "s3cret-pass") || adminPasswordMatches(st, "nope") {
 		t.Error("adminPasswordMatches hash branch wrong")
 	}
-	legacy := State{AdminPassword: "legacy-plain"}
+	legacy := domain.State{AdminPassword: "legacy-plain"}
 	if !adminPasswordMatches(legacy, "legacy-plain") || adminPasswordMatches(legacy, "nope") {
 		t.Error("adminPasswordMatches legacy branch wrong")
 	}
-	if adminPasswordMatches(State{}, "") {
+	if adminPasswordMatches(domain.State{}, "") {
 		t.Error("empty state must never match")
 	}
 	setAdminPassword(&st, "new-one")
@@ -44,7 +46,7 @@ func TestAdminPasswordHashHelpers(t *testing.T) {
 }
 
 func TestNormalizeStateHashesLegacyAdminPassword(t *testing.T) {
-	st := State{Schema: 10, AdminUser: "admin", AdminPassword: "OldPlainPass9", SetupDone: true}
+	st := domain.State{Schema: 10, AdminUser: "admin", AdminPassword: "OldPlainPass9", SetupDone: true}
 	if !normalizeState(&st) {
 		t.Fatal("expected migration to change the state")
 	}
@@ -66,7 +68,7 @@ func TestNormalizeStateHashesLegacyAdminPassword(t *testing.T) {
 	}
 	// Hash-only state from schema 11 keeps its hash untouched.
 	h := hashAdminPassword("keep-me")
-	st2 := State{Schema: 11, AdminUser: "admin", AdminPasswordHash: h, DNS: []string{"1.1.1.1"},
+	st2 := domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: h, DNS: []string{"1.1.1.1"},
 		OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820,
 		OpenVPNPoolStart: "10.8.0.2", OpenVPNPoolEnd: "10.8.0.253",
 		L2TPPoolStart: "10.77.0.2", L2TPPoolEnd: "10.77.0.254",

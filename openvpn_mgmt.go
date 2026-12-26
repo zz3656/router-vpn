@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 var (
@@ -110,7 +112,7 @@ func terminateOpenVPNSession(clientID, username string) error {
 	if username == "" {
 		return errors.New("缺少会话用户")
 	}
-	if !usernameRE.MatchString(username) {
+	if !domain.UsernameRE.MatchString(username) {
 		return errors.New("用户名格式错误")
 	}
 	_, err := openVPNManagementCommand("kill " + username)
@@ -122,7 +124,7 @@ func terminateOpenVPNSession(clientID, username string) error {
 // or changes password.
 func terminateOpenVPNSessionsForUser(username string) error {
 	username = strings.TrimSpace(username)
-	if !usernameRE.MatchString(username) {
+	if !domain.UsernameRE.MatchString(username) {
 		return errors.New("用户名格式错误")
 	}
 	_, err := openVPNManagementCommand("kill " + username)
