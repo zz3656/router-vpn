@@ -53,6 +53,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/api/ca", a.withSession(a.handleCA))
 	// 订阅链接（Phase 5a）：公开端点，凭私密令牌访问，不走会话/CSRF。
 	mux.HandleFunc("/s/", a.handleSubscriptionPublic)
+	// Prometheus 指标（Phase 5b）：只读，Bearer 令牌鉴权（ROUTER_VPN_METRICS_TOKEN）。
+	mux.HandleFunc("/metrics", a.handleMetrics)
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})

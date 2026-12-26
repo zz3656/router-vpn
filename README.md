@@ -108,6 +108,7 @@ RouterVPN 安装管理
 - 部署或升级面板只替换 `/opt/router-vpn/router-vpn` 并重启 `router-vpn.service`；不要随意重启 OpenVPN/L2TP/WireGuard 守护进程，重启会断开现有客户端。
 - 带宽限速脚本位于 `/opt/router-vpn/bandwidth.sh`，依赖 iproute2 的 `tc`，只修改面板管理的 `tun0` / `wg0` / `pppN` HTB/ingress qdisc，不要手工叠加其它 root qdisc。
 - 安装与升级细节见 [`docs/vps-install.md`](docs/vps-install.md)，版本与自动发布规则见 [`docs/VERSIONING.md`](docs/VERSIONING.md)，日志字段见 [`docs/logging.md`](docs/logging.md)。
+- 监控指标：设置环境变量 `ROUTER_VPN_METRICS_TOKEN` 后开放 `GET /metrics`（Prometheus 文本格式，`Authorization: Bearer <令牌>` 鉴权；未设置令牌时端点关闭返回 404，不受安全入口门禁限制）。导出用户数、各协议在线会话数、账本可信状态与主机 CPU/内存/磁盘/负载等；采集频率由 Prometheus 抓取间隔决定。
 
 ## 开发
 
