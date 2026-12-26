@@ -1,34 +1,111 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/hex"
+	"strconv"
 	"strings"
 
 	"router-vpn/internal/domain"
 )
 
-// Admin panel passwords are stored as salted SHA-256 hashes
-// ("sha256$<salt hex>$<hash hex>"). Legacy states that still carry a plaintext
-// admin_password are migrated (and hashed) by normalizeState on startup.
-const adminPasswordHashPrefix = "sha256"
+// 管理员面板口令存储为 PBKDF2-HMAC-SHA256：
+//
+//	pbkdf2-sha256$<迭代次数>$<盐 hex>$<摘要 hex>
+//
+// 旧版本用加盐单次 SHA-256（sha256$<盐>$<摘要>），仍可校验；登录成功后会用当前
+// 参数重算并落盘（adminPasswordNeedsUpgrade）。明文 admin_password 由 normalizeState
+// 在启动时迁移并清空，这里不再接受明文回退（Phase 4c）。
+const (
+	adminPasswordHashPrefix   = "pbkdf2-sha256"
+	adminPasswordLegacyPrefix = "sha256"
+	// adminPasswordKDFIter 是 OWASP 对 PBKDF2-HMAC-SHA256 的推荐下限量级；
+	// 管理员登录很少，几百毫秒的校验开销可以接受。
+	adminPasswordKDFIter = 210_000
+	adminPasswordSaltLen = 16
+	adminPasswordKeyLen  = 32
+)
 
 func hashAdminPassword(pw string) string {
-	salt := make([]byte, 16)
+	salt := make([]byte, adminPasswordSaltLen)
 	if _, err := rand.Read(salt); err != nil {
-		// crypto/rand should never fail on supported systems; keep a
-		// deterministic fallback instead of panicking so login stays usable.
+		// crypto/rand 在受支持的平台上不会失败；保留确定性的兜底盐而不是
+		// panic，避免登录入口整体不可用（与旧实现一致）。
 		copy(salt, []byte("routervpn-fallback"))
 	}
-	sum := sha256.Sum256(append(salt, []byte(pw)...))
-	return adminPasswordHashPrefix + "$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(sum[:])
+	key := pbkdf2SHA256([]byte(pw), salt, adminPasswordKDFIter, adminPasswordKeyLen)
+	return adminPasswordHashPrefix + "$" + strconv.Itoa(adminPasswordKDFIter) + "$" +
+		hex.EncodeToString(salt) + "$" + hex.EncodeToString(key)
+}
+
+// pbkdf2SHA256 是 RFC 8018 §5.2 的 PBKDF2（PRF = HMAC-SHA-256）。标准库在 Go 1.24
+// 才有 crypto/pbkdf2，这里按标准库实现写一份，保持「零第三方依赖」。
+func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
+	prf := hmac.New(sha256.New, password)
+	hashLen := prf.Size()
+	blocks := (keyLen + hashLen - 1) / hashLen
+	out := make([]byte, 0, blocks*hashLen)
+	buf := make([]byte, 4)
+	for block := 1; block <= blocks; block++ {
+		prf.Reset()
+		prf.Write(salt)
+		binary.BigEndian.PutUint32(buf, uint32(block))
+		prf.Write(buf)
+		u := prf.Sum(nil)
+		t := append([]byte(nil), u...)
+		for i := 1; i < iter; i++ {
+			prf.Reset()
+			prf.Write(u)
+			u = prf.Sum(u[:0])
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	return out[:keyLen]
 }
 
 func verifyAdminPasswordHash(pw, stored string) bool {
+	switch {
+	case strings.HasPrefix(stored, adminPasswordHashPrefix+"$"):
+		return verifyPBKDF2AdminPassword(pw, stored)
+	case strings.HasPrefix(stored, adminPasswordLegacyPrefix+"$"):
+		return verifyLegacyAdminPassword(pw, stored)
+	}
+	return false
+}
+
+func verifyPBKDF2AdminPassword(pw, stored string) bool {
 	parts := strings.Split(stored, "$")
-	if len(parts) != 3 || parts[0] != adminPasswordHashPrefix {
+	if len(parts) != 4 || parts[0] != adminPasswordHashPrefix {
+		return false
+	}
+	iter, err := strconv.Atoi(parts[1])
+	if err != nil || iter < 1000 || iter > 10_000_000 {
+		return false
+	}
+	salt, err := hex.DecodeString(parts[2])
+	if err != nil || len(salt) == 0 {
+		return false
+	}
+	want, err := hex.DecodeString(parts[3])
+	if err != nil || len(want) == 0 || len(want) > 64 {
+		return false
+	}
+	got := pbkdf2SHA256([]byte(pw), salt, iter, len(want))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// verifyLegacyAdminPassword 校验旧版加盐单次 SHA-256 哈希（兼容已有 state 与
+// 运维脚本生成的哈希）。
+func verifyLegacyAdminPassword(pw, stored string) bool {
+	parts := strings.Split(stored, "$")
+	if len(parts) != 3 || parts[0] != adminPasswordLegacyPrefix {
 		return false
 	}
 	salt, err := hex.DecodeString(parts[1])
@@ -43,16 +120,24 @@ func verifyAdminPasswordHash(pw, stored string) bool {
 	return subtle.ConstantTimeCompare(sum[:], want) == 1
 }
 
-// adminPasswordMatches accepts the hashed form (current) and falls back to the
-// legacy plaintext field so tests and freshly hand-edited states still work.
-func adminPasswordMatches(st domain.State, candidate string) bool {
-	if st.AdminPasswordHash != "" {
-		return verifyAdminPasswordHash(candidate, st.AdminPasswordHash)
+// adminPasswordNeedsUpgrade 报告存储的哈希是否弱于当前参数（旧 sha256，或
+// PBKDF2 迭代次数低于当前要求），登录成功后应当重算。
+func adminPasswordNeedsUpgrade(stored string) bool {
+	parts := strings.Split(stored, "$")
+	if len(parts) != 4 || parts[0] != adminPasswordHashPrefix {
+		return true
 	}
-	if st.AdminPassword == "" {
+	iter, err := strconv.Atoi(parts[1])
+	return err != nil || iter < adminPasswordKDFIter
+}
+
+// adminPasswordMatches 只接受哈希；明文 admin_password 由 normalizeState 在启动时
+// 迁移并清空（Phase 4c 移除了明文回退）。
+func adminPasswordMatches(st domain.State, candidate string) bool {
+	if st.AdminPasswordHash == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(st.AdminPassword)) == 1
+	return verifyAdminPasswordHash(candidate, st.AdminPasswordHash)
 }
 
 // setAdminPassword stores the hash and drops any legacy plaintext password.

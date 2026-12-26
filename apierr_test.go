@@ -74,17 +74,17 @@ func newContractApp(t *testing.T) *App {
 	t.Cleanup(func() { statePath, eventsPath = oldState, oldEvents })
 	a := &App{
 		State: domain.State{
-			Schema:        11,
-			SetupDone:     true,
-			PublicHost:    "vpn.example.com",
-			DNS:           []string{"1.1.1.1"},
-			AdminUser:     "admin",
-			AdminPassword: "pass1234",
-			OpenVPNPort:   1194,
-			L2TPPort:      1701,
-			WireGuardPort: 51820,
-			PanelPort:     8443,
-			BillingRules:  []domain.BillingRule{{ID: "r_1", Name: "标准 100G", CycleMode: "none", QuotaBytes: 100 * domain.BytesPerGiB}},
+			Schema:            11,
+			SetupDone:         true,
+			PublicHost:        "vpn.example.com",
+			DNS:               []string{"1.1.1.1"},
+			AdminUser:         "admin",
+			AdminPasswordHash: hashAdminPassword("pass1234"),
+			OpenVPNPort:       1194,
+			L2TPPort:          1701,
+			WireGuardPort:     51820,
+			PanelPort:         8443,
+			BillingRules:      []domain.BillingRule{{ID: "r_1", Name: "标准 100G", CycleMode: "none", QuotaBytes: 100 * domain.BytesPerGiB}},
 			Users: []domain.User{
 				{Username: "dup", Password: "pass1234", Enabled: true, AllowedServices: []string{"l2tp"}, L2TPPSK: "psk12345", BillingRuleID: "r_1"},
 				{Username: "solo", Password: "pass1234", Enabled: true, AllowedServices: []string{"l2tp"}, L2TPPSK: "psk12345"},
