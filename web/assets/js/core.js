@@ -288,6 +288,9 @@
         } else if (S.page === 'connections') {
           // 在线会话页：统计条、筛选计数与会话表就地更新（Phase 6b）。
           syncConnectionsLive();
+        } else if (S.page === 'services') {
+          // 服务页：只重绘协议卡片区（Phase 6c）。
+          syncServicesLive();
         } else if (LIVE_REFRESH_PAGES.includes(S.page)) {
           const scrollY = window.scrollY;
           render();
