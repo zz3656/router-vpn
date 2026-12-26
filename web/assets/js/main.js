@@ -310,7 +310,6 @@
         }
       });
 
-      $('#refresh-btn').addEventListener('click', () => loadData());
       $('#account-btn').addEventListener('click', (ev) => {
         ev.stopPropagation();
         const menu = $('#account-menu');
@@ -557,8 +556,9 @@
         if (!pageMeta[page]) return;
         S.page = page;
         render();
-        if (page === 'overview') refreshSystem();
-        // 自动刷新只拉实时数据，切到用户/计费/日志页时补一次全量刷新。
+        // 切到概览页：自动刷新开着就立刻拉一次实时数据（含主机采样），否则只刷新
+        // 主机采样。其它页面不做后台轮询，切到用户/计费/日志页时补一次全量刷新。
+        if (page === 'overview') { if (S.autoRefresh) refreshOverviewData(); else refreshSystem(); }
         if (page === 'users' || page === 'billing' || page === 'logs') loadData(true);
       };
       window.addEventListener('hashchange', onRouteChange);

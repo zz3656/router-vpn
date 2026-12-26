@@ -151,3 +151,7 @@
 .setup-card .unit-input select { min-width: 92px; padding-right: 30px; }
 .setup-ok { margin: 10px 0; }
 #setup-error { margin-top: 12px; }
+
+/* 概览页「实时监控」卡片头里的刷新控制区（Phase 6d）：自动刷新只作用于概览页实时数据。 */
+.monitor-head-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 10px; }
+.monitor-head-tools .refresh-controls { border-left: 0; padding-left: 0; margin-left: 0; }
