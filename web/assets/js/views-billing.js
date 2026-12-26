@@ -3,7 +3,7 @@ import { esc, fmtBytes, rateToKbps, kbpsToMbpsText, rateUnitOptions, rateUnitLab
 import { S, $, showToast, api, loadData } from './core.js';
 import { fmtMoney } from './dashboard.js';
 import { renderDrawer, showModalDialog, requestCloseDrawer, closeDrawer } from './drawer.js';
-import { confirmDialog } from './main.js';
+import { confirmDialog } from './dialogs.js';
 
     function billingRuleById(id) {
       return (S.billingRules || []).find((r) => r.id === id) || null;
