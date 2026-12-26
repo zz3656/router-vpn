@@ -123,13 +123,6 @@ func applyBillingRuleToUser(u *User, rule BillingRule, resetAnchor bool) {
 	}
 }
 
-func (a *App) billingRuleNameLocked(id string) string {
-	if r := findBillingRule(a.State.BillingRules, id); r != nil {
-		return r.Name
-	}
-	return ""
-}
-
 func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
 	in, err := validateBillingRule(in)
 	if err != nil {

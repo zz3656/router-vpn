@@ -35,44 +35,56 @@ func serviceProvisioned(st State, name string) bool {
 	return false
 }
 
-// ensureServiceSecretsLocked lazily generates the server-side secrets/certs for
-// a protocol the first time it is enabled and persists state. Caller must hold
-// a.mu (or be single-threaded startup).
-func (a *App) ensureServiceSecretsLocked(name string) error {
+// ensureServiceSecrets 按需生成协议的服务端密钥/证书。文件写入与 exec（openssl、
+// wg）都在锁外，只有把密钥写进 state 时才短暂持 a.mu（Phase 3b：消除持锁 I/O）。
+// 调用方应持有 applyMu（CLI 单线程路径可省略），且不得持有 a.mu。
+func (a *App) ensureServiceSecrets(name string) error {
 	switch name {
 	case "openvpn":
 		if err := os.MkdirAll(openVPNDir, 0700); err != nil {
 			return err
 		}
 		if _, err := os.Stat(filepath.Join(openVPNDir, "ca.crt")); os.IsNotExist(err) {
-			if err := generateOpenVPNCerts(a.State.PublicHost); err != nil {
+			if err := generateOpenVPNCerts(a.snapshot().PublicHost); err != nil {
 				return err
 			}
 		}
 		return writeOpenVPNAuthScript()
 	case "l2tp":
-		if strings.TrimSpace(a.State.L2TPPSK) == "" {
-			psk, err := randomToken(24)
-			if err != nil {
-				return err
-			}
-			a.State.L2TPPSK = psk
-			return a.saveLocked()
+		if strings.TrimSpace(a.snapshot().L2TPPSK) != "" {
+			return nil
 		}
+		psk, err := randomToken(24)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if strings.TrimSpace(a.State.L2TPPSK) != "" {
+			return nil // 等待期间别的请求已经生成
+		}
+		a.State.L2TPPSK = psk
+		return a.saveLocked()
 	case "wireguard":
-		if strings.TrimSpace(a.State.WGServerPrivateKey) == "" || strings.TrimSpace(a.State.WGServerPublicKey) == "" {
-			priv, err := wgGenKey()
-			if err != nil {
-				return err
-			}
-			pub, err := wgPubKey(priv)
-			if err != nil {
-				return err
-			}
-			a.State.WGServerPrivateKey = priv
-			a.State.WGServerPublicKey = pub
-			return a.saveLocked()
+		if st := a.snapshot(); strings.TrimSpace(st.WGServerPrivateKey) != "" && strings.TrimSpace(st.WGServerPublicKey) != "" {
+			return nil
 		}
+		priv, err := wgGenKey()
+		if err != nil {
+			return err
+		}
+		pub, err := wgPubKey(priv)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if strings.TrimSpace(a.State.WGServerPrivateKey) != "" && strings.TrimSpace(a.State.WGServerPublicKey) != "" {
+			return nil
+		}
+		a.State.WGServerPrivateKey = priv
+		a.State.WGServerPublicKey = pub
+		return a.saveLocked()
 	}
 	return nil
 }
@@ -111,9 +123,16 @@ func (a *App) writeManagedFile(kind string, st State) error {
 	return fmt.Errorf("未知配置类型 %q", kind)
 }
 
-// writeAllManagedFiles 重写三个协议的配置与 NAT 脚本（全局设置用）。
-func (a *App) writeAllManagedFiles(st State) error {
-	for _, kind := range []string{"openvpn", "l2tp", "wireguard", "nat"} {
+// rewriteManagedFiles 在 applyMu 下按当前 state 幂等重写受管配置：不改 state、
+// 不重启任何服务（全局设置「值没变」时用它修复上一次部分失败留下的漂移）。
+func (a *App) rewriteManagedFiles(kinds []string) error {
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	st := a.snapshot()
+	for _, kind := range kinds {
 		if err := a.writeManagedFile(kind, st); err != nil {
 			return err
 		}
@@ -170,22 +189,37 @@ func managedFilesAll() []string {
 	return out
 }
 
-// commitServicePlan 落盘 state → 重写 kinds 里的受管配置 → 执行计划 → 等待被重启
-// 的单元 active。任何一步失败都把 state 与配置一起退回 oldState 并按旧配置把服务
-// 拉起来，运维不会看到「state 已改、配置没改」或「配置已改、服务起不来」的现场。
+// commitServicePlan 串行化（applyMu）地提交一次变更：先在 a.mu 下把 mutate 落到
+// 内存 state 并落盘（快），再在**锁外**重写 kinds 里的受管配置、执行计划、等待被
+// 重启的单元 active。任何一步失败都调用 revert 把这次改动过的字段退回原值——
+// 只退自己的字段，不整份覆盖旧快照（等待期间别的请求可能改了无关字段），再按
+// 回滚后的 state 重写配置并把服务拉起来，运维不会看到「state 已改、配置没改」
+// 或「配置已改、服务起不来」的现场。
 //
-// 调用方必须持有 a.mu，且 a.State 已经是新值。
-func (a *App) commitServicePlan(plan sysops.Plan, oldState State, kinds []string) error {
+// 调用方不得持有 a.mu；mutate / revert 都在 a.mu 内被调用。
+func (a *App) commitServicePlan(plan sysops.Plan, kinds []string, mutate func(st *State) error, revert func(st *State)) error {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+
+	a.mu.Lock()
+	if err := mutate(&a.State); err != nil {
+		a.mu.Unlock()
+		return err
+	}
 	if err := a.saveLocked(); err != nil {
-		a.State = oldState
+		revert(&a.State)
+		a.mu.Unlock()
 		return asInternal("service.save", err)
 	}
+	st := a.State.clone()
+	a.mu.Unlock()
+
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		return nil
 	}
 	for _, kind := range kinds {
-		if err := a.writeManagedFile(kind, a.State); err != nil {
-			a.rollbackService(oldState, kinds, nil)
+		if err := a.writeManagedFile(kind, st); err != nil {
+			a.rollbackService(kinds, revert, nil)
 			return asInternal("service.config", err)
 		}
 	}
@@ -195,31 +229,34 @@ func (a *App) commitServicePlan(plan sysops.Plan, oldState State, kinds []string
 			// 开机自启只是 systemd 开关：配置与重启都已生效，不因为它失败而整体回滚。
 			return asInternal("service.autostart", se.Err)
 		}
-		a.rollbackService(oldState, kinds, plan.RestartedUnits())
+		a.rollbackService(kinds, revert, plan.RestartedUnits())
 		return asInternal("service.restart", err)
 	}
 	if units := plan.RestartedUnits(); len(units) > 0 && !sysops.WaitActive(units, 10*time.Second) {
-		a.rollbackService(oldState, kinds, units)
+		a.rollbackService(kinds, revert, units)
 		sysops.WaitActive(units, 3*time.Second)
 		return errConflict("service.rollback", "保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
 	}
 	return nil
 }
 
-// rollbackService 把 state 与受管配置一起退回 old，并按 restartUnits 重新拉起
-// 守护进程——只拉起计划里真正重启过的单元，避免把本来停着的服务顺手启动
-// （旧的回滚路径会把该协议的全部单元都重启一遍）。
-// 调用方必须持有 a.mu。
-func (a *App) rollbackService(old State, kinds []string, restartUnits []string) {
-	a.State = old
+// rollbackService 在当前 state 上撤销这次改动并落盘，再按回滚后的 state 重写受管
+// 配置、重载 NAT，并按 restartUnits 重新拉起守护进程——只拉起计划里真正重启过的
+// 单元，避免把本来停着的服务顺手启动（旧的回滚路径会把该协议的全部单元都重启
+// 一遍）。调用方必须持有 applyMu，且不得持有 a.mu。
+func (a *App) rollbackService(kinds []string, revert func(st *State), restartUnits []string) {
+	a.mu.Lock()
+	revert(&a.State)
+	st := a.State.clone()
 	if err := a.saveLocked(); err != nil {
 		log.Printf("回滚 state 失败: %v", err)
 	}
+	a.mu.Unlock()
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		return
 	}
 	for _, k := range kinds {
-		if err := a.writeManagedFile(k, old); err != nil {
+		if err := a.writeManagedFile(k, st); err != nil {
 			log.Printf("回滚 %s 配置失败: %v", k, err)
 		}
 	}
@@ -233,16 +270,19 @@ func (a *App) rollbackService(old State, kinds []string, restartUnits []string) 
 
 func (a *App) setOpenVPNLZO(enabled bool) error {
 	defer a.invalidateCaches()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if openVPNLZOOf(a.State) == enabled {
+	if openVPNLZOOf(a.snapshot()) == enabled {
 		return nil
 	}
-	old := a.State
-	v := enabled
-	a.State.OpenVPNLZO = &v
 	plan := planForServiceChange("openvpn", []string{"lzo"}, a.probeActive(serviceUnits("openvpn")))
-	return a.commitServicePlan(plan, old, []string{"openvpn", "nat"})
+	v := enabled
+	var prev *bool
+	mutate := func(st *State) error {
+		prev = st.OpenVPNLZO
+		st.OpenVPNLZO = &v
+		return nil
+	}
+	revert := func(st *State) { st.OpenVPNLZO = prev }
+	return a.commitServicePlan(plan, []string{"openvpn", "nat"}, mutate, revert)
 }
 
 func (a *App) setServiceAutostart(name string, enabled bool) error {
@@ -254,6 +294,8 @@ func (a *App) setServiceAutostart(name string, enabled bool) error {
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		return nil
 	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	action := "disable"
 	if enabled {
 		action = "enable"
@@ -266,22 +308,30 @@ func (a *App) setServiceAutostart(name string, enabled bool) error {
 	return nil
 }
 
+// setService 启动或停止一个协议：applyMu 串行化系统副作用，a.mu 只用来取快照与
+// 落盘服务端密钥，写配置与 systemctl 全部在锁外。
 func (a *App) setService(name string, enabled bool) error {
 	defer a.invalidateCaches()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	provisioned := serviceProvisioned(a.State, name)
+	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
+		return fmt.Errorf("unknown service %q", name)
+	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+
+	st := a.snapshot()
+	provisioned := serviceProvisioned(st, name)
 	if enabled && !provisioned {
-		if err := a.ensureServiceSecretsLocked(name); err != nil {
+		if err := a.ensureServiceSecrets(name); err != nil {
 			return err
 		}
+		st = a.snapshot()
 		provisioned = true
 	}
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		return nil
 	}
 	if provisioned {
-		if err := a.writeManagedFile(name, a.State); err != nil {
+		if err := a.writeManagedFile(name, st); err != nil {
 			return err
 		}
 	}
@@ -308,9 +358,8 @@ func (a *App) setService(name string, enabled bool) error {
 			return restartUnit("wg-quick@wg0.service")
 		}
 		return stopUnit("wg-quick@wg0.service")
-	default:
-		return fmt.Errorf("unknown service %q", name)
 	}
+	return fmt.Errorf("unknown service %q", name)
 }
 
 func isActive(unit string) bool {

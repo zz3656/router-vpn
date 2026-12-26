@@ -30,7 +30,7 @@ func TestEnsureServiceSecretsL2TP(t *testing.T) {
 	defer func() { statePath = oldState }()
 
 	a := &App{State: State{Schema: 11, PublicHost: "203.0.113.10"}}
-	if err := a.ensureServiceSecretsLocked("l2tp"); err != nil {
+	if err := a.ensureServiceSecrets("l2tp"); err != nil {
 		t.Fatalf("ensure l2tp: %v", err)
 	}
 	psk := a.State.L2TPPSK
@@ -38,7 +38,7 @@ func TestEnsureServiceSecretsL2TP(t *testing.T) {
 		t.Fatalf("L2TPPSK not generated: %q", psk)
 	}
 	// Second call must keep the existing PSK.
-	if err := a.ensureServiceSecretsLocked("l2tp"); err != nil {
+	if err := a.ensureServiceSecrets("l2tp"); err != nil {
 		t.Fatalf("ensure l2tp again: %v", err)
 	}
 	if a.State.L2TPPSK != psk {

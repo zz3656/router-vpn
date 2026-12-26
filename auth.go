@@ -538,10 +538,11 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s, _ := a.currentSession(r)
+	// 全程不写 HTTP 响应：慢客户端会把 a.mu 拖住（Phase 3b）。
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if !adminPasswordMatches(a.State, req.OldPassword) {
 		a.appendEventLockedC("warn", "auth", "修改管理员密码失败", "user="+a.State.AdminUser+" remote="+clientIP(r))
+		a.mu.Unlock()
 		writeAPIError(w, http.StatusBadRequest, "auth.wrong_password", "当前密码错误")
 		return
 	}
@@ -550,6 +551,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	a.State.InitialPassword = false
 	if err := a.saveLocked(); err != nil {
 		a.State.AdminPasswordHash, a.State.AdminPassword, a.State.InitialPassword = prevHash, prevPlain, prevInitial
+		a.mu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, "auth.save", "保存失败")
 		return
 	}
@@ -561,6 +563,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		_ = other
 	}
 	a.appendEventLockedC("info", "auth", "管理员修改密码", "user="+a.State.AdminUser+" remote="+clientIP(r))
+	a.mu.Unlock()
 	writeData(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -188,25 +188,45 @@ func (a *App) setServicePort(name string, port int) error {
 		return errBadRequest("service.invalid", "未知服务")
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := validateServicePortFor(a.State, name, port); err != nil {
-		return asBadRequest("service.port", err)
+	curState := a.State
+	cur := map[string]int{"openvpn": openVPNPortOf(curState), "l2tp": l2tpPortOf(curState), "wireguard": wireGuardPortOf(curState)}[name]
+	validateErr := validateServicePortFor(curState, name, port)
+	a.mu.Unlock()
+	if validateErr != nil {
+		return asBadRequest("service.port", validateErr)
 	}
-	cur := map[string]int{"openvpn": openVPNPortOf(a.State), "l2tp": l2tpPortOf(a.State), "wireguard": wireGuardPortOf(a.State)}[name]
 	if port == cur {
 		return nil
 	}
-	oldState := a.State
-	switch name {
-	case "openvpn":
-		a.State.OpenVPNPort = port
-	case "l2tp":
-		a.State.L2TPPort = port
-	case "wireguard":
-		a.State.WireGuardPort = port
-	}
 	plan := planForServiceChange(name, []string{"port"}, a.probeActive(serviceUnits(name)))
-	return a.commitServicePlan(plan, oldState, []string{name, "nat"})
+	var prev int
+	mutate := func(st *State) error {
+		// 等待 applyMu 期间端口可能被别人改过，这里按最新 state 再校验一次。
+		if err := validateServicePortFor(*st, name, port); err != nil {
+			return asBadRequest("service.port", err)
+		}
+		prev = map[string]int{"openvpn": openVPNPortOf(*st), "l2tp": l2tpPortOf(*st), "wireguard": wireGuardPortOf(*st)}[name]
+		switch name {
+		case "openvpn":
+			st.OpenVPNPort = port
+		case "l2tp":
+			st.L2TPPort = port
+		case "wireguard":
+			st.WireGuardPort = port
+		}
+		return nil
+	}
+	revert := func(st *State) {
+		switch name {
+		case "openvpn":
+			st.OpenVPNPort = prev
+		case "l2tp":
+			st.L2TPPort = prev
+		case "wireguard":
+			st.WireGuardPort = prev
+		}
+	}
+	return a.commitServicePlan(plan, []string{name, "nat"}, mutate, revert)
 }
 
 func (a *App) setServicePool(name, start, end string) error {
@@ -215,24 +235,38 @@ func (a *App) setServicePool(name, start, end string) error {
 		return asBadRequest("service.pool", err)
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	curStart, curEnd := poolForService(a.State, name)
+	a.mu.Unlock()
 	if curStart == r.Start && curEnd == r.End {
 		return nil
 	}
-	oldState := a.State
-	switch name {
-	case "openvpn":
-		a.State.OpenVPNPoolStart, a.State.OpenVPNPoolEnd = r.Start, r.End
-	case "l2tp":
-		a.State.L2TPPoolStart, a.State.L2TPPoolEnd = r.Start, r.End
-	case "wireguard":
-		a.State.WGPoolStart, a.State.WGPoolEnd = r.Start, r.End
-	default:
-		return errBadRequest("service.invalid", fmt.Sprintf("未知服务：%s", name))
-	}
 	plan := planForServiceChange(name, []string{"pool"}, a.probeActive(serviceUnits(name)))
-	return a.commitServicePlan(plan, oldState, []string{name, "nat"})
+	var prevStart, prevEnd string
+	mutate := func(st *State) error {
+		switch name {
+		case "openvpn":
+			prevStart, prevEnd = st.OpenVPNPoolStart, st.OpenVPNPoolEnd
+			st.OpenVPNPoolStart, st.OpenVPNPoolEnd = r.Start, r.End
+		case "l2tp":
+			prevStart, prevEnd = st.L2TPPoolStart, st.L2TPPoolEnd
+			st.L2TPPoolStart, st.L2TPPoolEnd = r.Start, r.End
+		case "wireguard":
+			prevStart, prevEnd = st.WGPoolStart, st.WGPoolEnd
+			st.WGPoolStart, st.WGPoolEnd = r.Start, r.End
+		}
+		return nil
+	}
+	revert := func(st *State) {
+		switch name {
+		case "openvpn":
+			st.OpenVPNPoolStart, st.OpenVPNPoolEnd = prevStart, prevEnd
+		case "l2tp":
+			st.L2TPPoolStart, st.L2TPPoolEnd = prevStart, prevEnd
+		case "wireguard":
+			st.WGPoolStart, st.WGPoolEnd = prevStart, prevEnd
+		}
+	}
+	return a.commitServicePlan(plan, []string{name, "nat"}, mutate, revert)
 }
 
 // planForSettingsChange 算出全局设置保存会重写哪些文件、重启哪些守护进程。
@@ -299,28 +333,26 @@ func settingsError(err error) error {
 }
 
 // saveSettings 保存全局设置。dryRun 为真时只返回影响面（计划），不落盘、不写
-// 配置、不重启；真正执行时任何一步失败都会把 state 与配置一起退回原值。
+// 配置、不重启；真正执行时任何一步失败都会把这次改过的字段与配置一起退回原值。
 func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort, panelPort int, dryRun bool) (bool, sysops.Plan, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	oldState := a.State
+	cur := a.snapshot()
 	var changed []string
-	if host != a.State.PublicHost {
+	if host != cur.PublicHost {
 		changed = append(changed, "public_host")
 	}
-	if !sameStrings(dns, a.State.DNS) {
+	if !sameStrings(dns, cur.DNS) {
 		changed = append(changed, "dns")
 	}
-	if ovpnPort != openVPNPortOf(a.State) {
+	if ovpnPort != openVPNPortOf(cur) {
 		changed = append(changed, "openvpn_port")
 	}
-	if l2tpPort != l2tpPortOf(a.State) {
+	if l2tpPort != l2tpPortOf(cur) {
 		changed = append(changed, "l2tp_port")
 	}
-	if wgPort != wireGuardPortOf(a.State) {
+	if wgPort != wireGuardPortOf(cur) {
 		changed = append(changed, "wireguard_port")
 	}
-	panelChanged := panelPort != panelPortOf(a.State)
+	panelChanged := panelPort != panelPortOf(cur)
 	if panelChanged {
 		changed = append(changed, "panel_port")
 	}
@@ -328,27 +360,41 @@ func (a *App) saveSettings(host string, dns []string, ovpnPort, l2tpPort, wgPort
 	if dryRun {
 		return panelChanged, plan, nil
 	}
+	kinds := []string{"openvpn", "l2tp", "wireguard", "nat"}
 	if len(changed) == 0 {
 		// 值没变也重写一遍配置：修复上一次部分失败留下的漂移。幂等，不重启服务。
-		if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-			return false, plan, nil
-		}
-		if err := a.writeAllManagedFiles(a.State); err != nil {
+		if err := a.rewriteManagedFiles(kinds); err != nil {
 			return false, plan, asInternal("settings.config", err)
 		}
 		return false, plan, nil
 	}
-	a.State.PublicHost = host
-	a.State.DNS = append([]string(nil), dns...)
-	a.State.OpenVPNPort = ovpnPort
-	a.State.L2TPPort = l2tpPort
-	a.State.WireGuardPort = wgPort
-	a.State.PanelPort = panelPort
-	kinds := []string{"openvpn", "l2tp", "wireguard", "nat"}
-	if err := a.commitServicePlan(plan, oldState, kinds); err != nil {
+	var prev State
+	mutate := func(st *State) error {
+		prev = State{
+			PublicHost: st.PublicHost, DNS: st.DNS,
+			OpenVPNPort: st.OpenVPNPort, L2TPPort: st.L2TPPort,
+			WireGuardPort: st.WireGuardPort, PanelPort: st.PanelPort,
+		}
+		st.PublicHost = host
+		st.DNS = append([]string(nil), dns...)
+		st.OpenVPNPort = ovpnPort
+		st.L2TPPort = l2tpPort
+		st.WireGuardPort = wgPort
+		st.PanelPort = panelPort
+		return nil
+	}
+	revert := func(st *State) {
+		st.PublicHost = prev.PublicHost
+		st.DNS = prev.DNS
+		st.OpenVPNPort = prev.OpenVPNPort
+		st.L2TPPort = prev.L2TPPort
+		st.WireGuardPort = prev.WireGuardPort
+		st.PanelPort = prev.PanelPort
+	}
+	if err := a.commitServicePlan(plan, kinds, mutate, revert); err != nil {
 		return false, plan, settingsError(err)
 	}
-	a.appendEventLockedC("info", "settings", fmt.Sprintf("更新全局设置：公网地址=%s，OpenVPN 端口=%d，L2TP 端口=%d，WireGuard 端口=%d，面板端口=%d，DNS=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")), fmt.Sprintf("public_host=%s openvpn_port=%d l2tp_port=%d wireguard_port=%d panel_port=%d dns=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")))
+	a.appendEventC("info", "settings", fmt.Sprintf("更新全局设置：公网地址=%s，OpenVPN 端口=%d，L2TP 端口=%d，WireGuard 端口=%d，面板端口=%d，DNS=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")), fmt.Sprintf("public_host=%s openvpn_port=%d l2tp_port=%d wireguard_port=%d panel_port=%d dns=%s", host, ovpnPort, l2tpPort, wgPort, panelPort, strings.Join(dns, ", ")))
 	return panelChanged, plan, nil
 }
 
