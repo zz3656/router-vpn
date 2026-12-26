@@ -104,8 +104,10 @@
 
     // 用户页「复制」弹窗：爱快填写项（整段）为主按钮，另起一行放逐项单值复制按钮
     // （静态密钥 / CA 证书 / 客户端证书 / 客户端私钥，点一下直接复制）。其它协议的
-    // 复制项（L2TP 连接信息 / WireGuard 配置）如有也列在下面。resolve 选择项或 null。
-    function authCopyDialog(items) {
+    // 复制项（L2TP 连接信息 / WireGuard 配置）如有也列在下面。
+    // 点任意按钮只复制、不关弹窗（要连抄几个字段不用反复打开）；弹窗由「关闭」/Esc/点遮罩关闭，
+    // 关闭时 Promise resolve。onPick(pick) 返回 Promise<boolean>（是否复制成功），成功时按钮短暂显示「已复制」。
+    function authCopyDialog(items, onPick) {
       return new Promise((resolve) => {
         const dialog = document.createElement('dialog');
         dialog.className = 'dialog auth-copy-dialog';
@@ -116,23 +118,34 @@
         form.appendChild(h2);
         const list = document.createElement('div');
         list.className = 'auth-copy-list';
-        const addButton = (label, cls, onPick) => {
+        const wireCopy = (btn, originalLabel, pick) => {
+          let timer = null;
+          btn.addEventListener('click', async () => {
+            const ok = await onPick(pick);
+            if (!ok) return;
+            btn.classList.add('is-copied');
+            btn.textContent = originalLabel + ' ✓';
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => { btn.classList.remove('is-copied'); btn.textContent = originalLabel; }, 1200);
+          });
+        };
+        const addButton = (label, cls, pick) => {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = cls || '';
           btn.textContent = label;
-          btn.addEventListener('click', () => { dialog.close(); resolve(onPick()); });
+          wireCopy(btn, label, pick);
           list.appendChild(btn);
           return btn;
         };
         const openvpn = items.find((i) => i.protocol === 'openvpn') || null;
         if (openvpn) {
-          addButton(openvpn.label, 'auth-copy-item', () => ({ label: openvpn.label, text: openvpn.text, hint: openvpn.hint }));
+          addButton(openvpn.label, 'auth-copy-item', { label: openvpn.label, text: openvpn.text, hint: openvpn.hint });
           const fields = openvpn.fields || [];
           if (fields.length) {
             const caption = document.createElement('div');
             caption.className = 'subtle auth-copy-caption';
-            caption.textContent = '也可以只复制单项（点一下直接复制）：';
+            caption.textContent = '也可以只复制单项（点一下直接复制，可连续复制）：';
             list.appendChild(caption);
             const row = document.createElement('div');
             row.className = 'auth-copy-fields';
@@ -141,14 +154,14 @@
               btn.type = 'button';
               btn.textContent = f.label;
               btn.title = '复制' + f.label;
-              btn.addEventListener('click', () => { dialog.close(); resolve({ label: f.label, text: f.value }); });
+              wireCopy(btn, f.label, { label: f.label, text: f.value });
               row.appendChild(btn);
             });
             list.appendChild(row);
           }
         }
         items.filter((i) => i !== openvpn).forEach((it) => {
-          addButton(it.label, 'auth-copy-item', () => ({ label: it.label, text: it.text, hint: it.hint }));
+          addButton(it.label, 'auth-copy-item', { label: it.label, text: it.text, hint: it.hint });
         });
         form.appendChild(list);
         const actions = document.createElement('div');
@@ -156,12 +169,13 @@
         const cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'choose-cancel';
-        cancel.textContent = '取消';
-        cancel.addEventListener('click', () => { dialog.close(); resolve(null); });
+        cancel.textContent = '关闭';
+        cancel.addEventListener('click', () => dialog.close());
         actions.appendChild(cancel);
         form.appendChild(actions);
         dialog.appendChild(form);
-        dialog.addEventListener('close', () => { dialog.remove(); resolve(null); });
+        dialog.addEventListener('click', (ev) => { if (ev.target === dialog) dialog.close(); });
+        dialog.addEventListener('close', () => { dialog.remove(); resolve(); });
         document.body.appendChild(dialog);
         dialog.showModal();
       });
@@ -173,16 +187,20 @@
         const data = await api('/api/users/' + encodeURIComponent(username) + '/authinfo');
         const items = (data && data.items) || [];
         if (!items.length) { showToast('该用户没有开通可复制的协议', 'error'); return; }
-        let pick = items.length > 1 || (items[0].fields || []).length
-          ? await authCopyDialog(items)
-          : { label: items[0].label, text: items[0].text, hint: items[0].hint };
-        if (!pick) return;
-        const ok = await copyText(pick.text);
-        if (ok) {
-          showToast(pick.label + ' 已复制' + (pick.hint ? ' · ' + pick.hint : ''), 'success');
+        const copyOne = async (pick) => {
+          const ok = await copyText(pick.text);
+          if (ok) {
+            showToast(pick.label + ' 已复制' + (pick.hint ? ' · ' + pick.hint : ''), 'success');
+          } else {
+            showToast('自动复制失败，已弹出手动复制窗口', 'error');
+            showTextDialog(pick.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', pick.text);
+          }
+          return ok;
+        };
+        if (items.length > 1 || (items[0].fields || []).length) {
+          await authCopyDialog(items, copyOne);
         } else {
-          showToast('自动复制失败，已弹出手动复制窗口', 'error');
-          showTextDialog(pick.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', pick.text);
+          await copyOne({ label: items[0].label, text: items[0].text, hint: items[0].hint });
         }
       } catch (err) {
         showToast(err.message, 'error');
