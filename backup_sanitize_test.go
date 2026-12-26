@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -74,15 +75,22 @@ func TestSanitizeBackupFilesScrubsExistingSnapshots(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(raw), "snap-pass") || strings.Contains(string(raw), `"admin_password"`) {
-			t.Fatalf("%s still has plaintext: %s", p, raw)
+			t.Fatalf("%s still has plaintext", p)
+		}
+		if !bytes.HasPrefix(raw, []byte(stateCipherMagic)) {
+			t.Fatalf("%s should be encrypted after sanitize: %q", p, raw[:min(len(raw), 16)])
+		}
+		plain, err := decodeStateBytes(raw)
+		if err != nil {
+			t.Fatalf("%s decrypt: %v", p, err)
 		}
 		var parsed map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &parsed); err != nil {
+		if err := json.Unmarshal(plain, &parsed); err != nil {
 			t.Fatalf("%s invalid JSON: %v", p, err)
 		}
 		var gotHash string
 		if err := json.Unmarshal(parsed["admin_password_hash"], &gotHash); err != nil || !verifyAdminPasswordHash("snap-pass", gotHash) {
-			t.Fatalf("%s hash wrong: %s", p, raw)
+			t.Fatalf("%s hash wrong: %s", p, plain)
 		}
 	}
 	// running twice must not rehash

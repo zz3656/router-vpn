@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -99,7 +98,7 @@ func TestConcurrentServiceCommitsAreSerialized(t *testing.T) {
 	if ports[0] == ports[1] || ports[0] == ports[2] || ports[1] == ports[2] {
 		t.Fatalf("并发保存写出了冲突端口：%v", ports)
 	}
-	raw, err := os.ReadFile(statePath)
+	raw, err := decodeStateFile()
 	if err != nil {
 		t.Fatalf("读取 state.json：%v", err)
 	}
@@ -254,7 +253,7 @@ func TestConcurrentUserUpdatesAreSerialized(t *testing.T) {
 	wg.Wait()
 
 	mem := a.snapshot()
-	raw, err := os.ReadFile(statePath)
+	raw, err := decodeStateFile()
 	if err != nil {
 		t.Fatalf("读取 state.json：%v", err)
 	}

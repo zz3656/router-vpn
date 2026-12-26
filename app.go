@@ -94,7 +94,11 @@ func (a *App) invalidateCaches() {
 	atomic.AddUint64(&a.problemsCacheGen, 1)
 }
 func loadApp() (*App, error) {
-	data, err := os.ReadFile(statePath)
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		return nil, err
+	}
+	data, encrypted, err := decryptStateBytes(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +136,12 @@ func loadApp() (*App, error) {
 			if err := writeWireGuardConfig(st); err != nil {
 				log.Printf("state migration WireGuard config warning: %v", err)
 			}
+		}
+	}
+	if !encrypted {
+		// 旧版明文 state：启动时顺手迁移成加密存储（不涉及配置改写）。
+		if err := a.saveLocked(); err != nil {
+			log.Printf("state encrypt save warning: %v", err)
 		}
 	}
 	sanitizeBackupFiles()

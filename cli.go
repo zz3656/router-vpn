@@ -54,8 +54,15 @@ func main() {
 		if err := resetLedger(); err != nil {
 			log.Fatalf("ledger reset failed: %v", err)
 		}
+	case "reset-password":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: router-vpn reset-password <new-password>")
+			os.Exit(2)
+		}
+		runLocked("reset-password", func() error { return resetAdminPassword(os.Args[2]) })
+		fmt.Println("管理员口令已重设；请重启 panel 后使用新口令登录")
 	default:
-		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>|snapshot|restore <snapshot-dir>|ledger-reset]")
+		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>|snapshot|restore <snapshot-dir>|ledger-reset|reset-password <new-password>]")
 		os.Exit(2)
 	}
 }

@@ -19,23 +19,46 @@ func (a *App) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(statePath), 0700); err != nil {
 		return err
 	}
+	enc, err := encryptStateBytes(append(data, '\n'))
+	if err != nil {
+		return err
+	}
 	// Keep the previous state.json as state.json.bak so a bad write (or a
 	// migration) can always be rolled back, and keep one snapshot per day.
 	// This happens before the new file is published, so .bak always holds the
-	// last state that was actually on disk.
+	// last state that was actually on disk. 备份同样只写密文（Phase 4h）。
 	if old, err := os.ReadFile(statePath); err == nil && len(old) > 0 {
-		// Sanitize before persisting so a legacy state carrying a plaintext
-		// admin_password never leaks into .bak or the daily snapshot.
-		safeOld := sanitizeStateForBackup(old)
-		writeStateFile(statePath+".bak", safeOld)
-		rotateStateSnapshots(safeOld)
+		if safeOld := secureBackupBytes(old); len(safeOld) > 0 {
+			writeStateFile(statePath+".bak", safeOld)
+			rotateStateSnapshots(safeOld)
+		}
 	}
-	return store.WriteFileAtomic(statePath, append(data, '\n'), store.FilePerm)
+	return store.WriteFileAtomic(statePath, enc, store.FilePerm)
+}
+
+// secureBackupBytes 把一份 state 备份内容处理成安全形态：旧版明文先脱敏
+// （admin_password 转哈希）再加密；已经是密文的原样返回；解密不了（换了密钥的
+// 旧备份）返回 nil，调用方跳过重写。宁可不写备份，也不把明文秘密落到 .bak 与
+// 每日快照里。
+func secureBackupBytes(raw []byte) []byte {
+	plain, encrypted, err := decryptStateBytes(raw)
+	if err != nil {
+		return nil
+	}
+	safe := sanitizeStateForBackup(plain)
+	if encrypted && bytes.Equal(safe, plain) {
+		return raw
+	}
+	enc, err := encryptStateBytes(safe)
+	if err != nil {
+		return nil
+	}
+	return enc
 }
 
 // writeStateFile writes data atomically (tmp + fsync + rename) with 0600.
 func writeStateFile(path string, data []byte) {
-	_ = store.WriteFileAtomic(path, append(append([]byte(nil), data...), '\n'), store.FilePerm)
+	_ = store.WriteFileAtomic(path, data, store.FilePerm)
 }
 
 // rotateStateSnapshots keeps one copy of state.json per day under
@@ -109,8 +132,8 @@ func sanitizeStateForBackup(raw []byte) []byte {
 	return out
 }
 
-// sanitizeBackupFiles scrubs plaintext admin passwords from existing backups
-// (.bak and daily snapshots) left behind by versions before the hash migration.
+// sanitizeBackupFiles 把旧版本留下的明文备份（.bak 与每日快照）改成安全形态：
+// 脱敏 admin_password 后再加密（Phase 4h）。已加密的备份原样保留。
 func sanitizeBackupFiles() {
 	dir := filepath.Dir(statePath)
 	paths := []string{statePath + ".bak"}
@@ -124,11 +147,10 @@ func sanitizeBackupFiles() {
 	}
 	for _, p := range paths {
 		raw, err := os.ReadFile(p)
-		if err != nil || !bytes.Contains(raw, []byte(`"admin_password"`)) {
+		if err != nil || len(raw) == 0 {
 			continue
 		}
-		safe := sanitizeStateForBackup(raw)
-		if !bytes.Equal(safe, raw) {
+		if safe := secureBackupBytes(raw); len(safe) > 0 && !bytes.Equal(safe, raw) {
 			writeStateFile(p, safe)
 		}
 	}

@@ -344,7 +344,7 @@ func TestCommitServicePlanRollsBackWhenConfigWriteFails(t *testing.T) {
 	if a.State.L2TPPort != 1701 {
 		t.Fatalf("内存 state 未回滚：%d", a.State.L2TPPort)
 	}
-	raw, rerr := os.ReadFile(statePath)
+	raw, rerr := decodeStateFile()
 	if rerr != nil {
 		t.Fatalf("读取 state.json：%v", rerr)
 	}

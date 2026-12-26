@@ -29,7 +29,7 @@ func authFile(path string) bool {
 	if throttle && authThrottleBlocked(username) {
 		return false
 	}
-	stateBytes, err := os.ReadFile(statePath)
+	stateBytes, err := decodeStateFile()
 	if err != nil {
 		return false
 	}
