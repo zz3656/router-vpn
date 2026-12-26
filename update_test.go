@@ -223,3 +223,26 @@ func TestUpdateRequiresDigestAndHTTPS(t *testing.T) {
 		t.Fatal("合法更新没有写入二进制")
 	}
 }
+
+func TestSameLocalDay(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.Local)
+	same := time.Date(2026, 5, 10, 0, 0, 1, 0, time.Local)
+	prev := time.Date(2026, 5, 9, 23, 59, 59, 0, time.Local)
+	next := time.Date(2026, 5, 11, 0, 0, 0, 0, time.Local)
+	if !sameLocalDay(same.Format(time.RFC3339), now) {
+		t.Error("same local day should match")
+	}
+	if sameLocalDay(prev.Format(time.RFC3339), now) || sameLocalDay(next.Format(time.RFC3339), now) {
+		t.Error("different local day must not match")
+	}
+	// 同一时刻换用其它时区书写，按本地日期比较仍算同一天。
+	other := same.In(time.FixedZone("UTC-11", -11*3600)).Format(time.RFC3339)
+	if !sameLocalDay(other, now) {
+		t.Errorf("timezone-shifted instant %s should match", other)
+	}
+	for _, bad := range []string{"", "not-a-time", "2026-05-10"} {
+		if sameLocalDay(bad, now) {
+			t.Errorf("invalid time %q must be false", bad)
+		}
+	}
+}

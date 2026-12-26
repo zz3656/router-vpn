@@ -264,3 +264,26 @@ func TestProblemsCacheHonorsGeneration(t *testing.T) {
 		t.Error("invalidateCaches should bump problems generation")
 	}
 }
+
+func TestEffectiveEnabledServices(t *testing.T) {
+	// 旧状态没有该字段：所有协议视为启用。
+	for _, legacy := range []map[string]bool{nil, map[string]bool{}} {
+		all := effectiveEnabledServices(legacy)
+		if len(all) != len(allServiceKeys) {
+			t.Fatalf("legacy map should enable all: %v", all)
+		}
+		for _, k := range allServiceKeys {
+			if !all[k] || !serviceEnabledIn(legacy, k) {
+				t.Errorf("legacy map should treat %s as enabled", k)
+			}
+		}
+	}
+	partial := map[string]bool{"openvpn": false, "l2tp": true}
+	got := effectiveEnabledServices(partial)
+	if got["openvpn"] || !got["l2tp"] || !got["wireguard"] {
+		t.Fatalf("partial map = %v", got)
+	}
+	if serviceEnabledIn(partial, "openvpn") || !serviceEnabledIn(partial, "l2tp") || !serviceEnabledIn(partial, "wireguard") {
+		t.Fatal("serviceEnabledIn must mirror effectiveEnabledServices")
+	}
+}

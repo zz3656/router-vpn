@@ -52,3 +52,19 @@ func TestPickStaleL2TPInterfaces(t *testing.T) {
 		t.Fatalf("stale = %v, want %v", got, want)
 	}
 }
+
+func TestIKEPeerSetParsesEstablishedPeers(t *testing.T) {
+	out := `	ikuai[1]: ESTABLISHED 3 seconds ago, 172.16.0.2[ikuai]...203.0.113.5[203.0.113.5]
+	peer2[2]: CONNECTING, 172.16.0.2[peer2]...198.51.100.7[198.51.100.7]
+	peer3[3]: ESTABLISHED 1 second ago, 172.16.0.2[peer3]...not-an-ip[not-an-ip]
+	peer4[4]: ESTABLISHED 1 second ago, 172.16.0.2[peer4]...2001:db8::9[2001:db8::9]
+	IKEv1, ESTABLISHED without ellipsis
+`
+	got := ikePeerSet(out)
+	if len(got) != 2 || !got["203.0.113.5"] || !got["2001:db8::9"] {
+		t.Fatalf("ikePeerSet = %v", got)
+	}
+	if peers := ikePeerSet(""); len(peers) != 0 {
+		t.Fatalf("empty output should have no peers, got %v", peers)
+	}
+}
