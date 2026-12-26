@@ -16,6 +16,7 @@
           <span id="health-users">${S.users.length} 个用户</span>
           <a class="link" href="#/connections" id="health-sessions">${activeSessions.length} 个在线会话</a>
           <button type="button" class="btn" id="open-history-btn">历史趋势</button>
+          ${refreshControlsHtml()}
         </div>
       </section>
       ${renderResourcesSection()}
