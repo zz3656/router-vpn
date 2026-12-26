@@ -9,13 +9,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"router-vpn/internal/sysops"
 )
 
 func writeWireGuardConfig(st State) error {
 	if err := os.MkdirAll("/etc/wireguard", 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(wireGuardConf, []byte(wireGuardConfigText(st)), 0600)
+	return sysops.WriteConfig(wireGuardConf, []byte(wireGuardConfigText(st)), 0600)
 }
 
 func wireGuardConfigText(st State) string {

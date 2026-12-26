@@ -38,19 +38,52 @@
 | 500 | `internal` |
 | 502 / 503 | `bad_gateway` / `unavailable` |
 
-显式业务码按前缀分组（当前共 95 个）：
+显式业务码按前缀分组（当前共 96 个）：
 
 - `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `bad_json` `save`
 - `user.*`：`invalid_username` `invalid_password` `exists` `not_found` `empty_patch` `note` `l2tp_psk` `l2tp_psk_required` `pool` `pool_full` `bandwidth` `cycle` `quota` `price` `max_sessions` `billing_rule` `service_disabled` `services` `save` `apply_files` `openvpn_config` `wg_key`
 - `billing.*`：`amount` `note` `insufficient_balance` `save`
 - `billing_rule.*`：`exists` `in_use` `not_found` `invalid` `id` `save`
 - `service.*`：`not_found` `invalid_action` `missing_action` `missing_enabled` `port` `pool` `lzo_unsupported` `advanced` `invalid` `apply` `autostart` `config` `restart` `rollback` `save` `wg_key`
-- `settings.*`：`invalid_host` `dns` `invalid_port` `config` `restart` `save`
+- `settings.*`：`invalid_host` `dns` `invalid_port` `config` `restart` `rollback` `save`
 - `session.*`：`missing_id` `invalid_id` `missing_key` `not_found` `not_ppp` `unsupported_protocol` `terminate_failed` `bad_json`
 - `setup.*`：`bad_json` `step_password` `step_services` `password` `services` `apply` `save` `done`
 - `entry.*`：`bad_json` `generate` `invalid_path` `save`
 - `update.*`：`check_failed` `no_release` `version_changed` `in_progress` `apply_failed` `env`
 - 其它：`bad_json`（请求体不是合法 JSON） `ca.missing` `history.unavailable` `system.unavailable` `internal`
+
+## 变更预览（`dry_run`）与计划
+
+会改系统配置的三个写接口都接受请求体字段 `dry_run: true`：只做校验并返回「计划」，**不落盘 state、不重写 `/etc` 配置、不重启任何单元、不写事件**。真正执行走的是同一份计划，所以预览里说会断线的操作，执行时一定断线，反之亦然。`POST /api/services/{name}` 的**每个** `action`（`start` / `stop` / `restart` / `port` / `pool` / `lzo` / `autostart`）都遵守这条：带 `dry_run` 就绝不执行。
+
+| 接口 | 预览响应（`data` 内） |
+|---|---|
+| `PUT /api/services/{name}/advanced` | `{ok, dry_run, changed, plan}` |
+| `PUT /api/settings` | `{ok, dry_run, plan}` |
+| `POST /api/services/{name}` | `{ok, dry_run, plan}` |
+
+非预览响应里，`PUT …/advanced` 与 `PUT /api/settings` 同样带 `plan`（前者另带 `values`，后者另带 `panel_port` 与 `restarting`）。`POST /api/services/{name}` 只有 `start` / `stop` / `restart` 的真实响应带 `plan`；`port` / `pool` / `lzo` / `autostart` 的真实响应仍是原来的 `{ok, …}`，要影响面请先发一次 `dry_run`。
+
+计划形状（`internal/sysops`）：
+
+```json
+{
+  "files": ["/opt/router-vpn/nat.sh", "/etc/router-vpn/openvpn/server.conf"],
+  "steps": [
+    {"unit": "router-vpn-nat.service", "action": "restart", "best_effort": true, "note": "重载 NAT 与防火墙规则"},
+    {"unit": "router-vpn-openvpn.service", "action": "restart", "drops_sessions": true, "note": "OpenVPN 客户端会断开并自动重连"}
+  ],
+  "notes": ["面板将在新端口 28472 上重启，当前页面会断开"]
+}
+```
+
+- `files`：会被重写的受管配置（原子写；任一份写失败，整次保存连同 state 一起回滚）。
+- `steps[].action`：`reload`（在线同步，不断线）/ `restart` / `start` / `stop` / `enable` / `disable`。
+- `steps[].drops_sessions`：这一步会不会断开现有客户端——**判断「会不会断线」只看这个字段**，前端 `pure.js` 的 `planSummary()` 是唯一的文案来源。
+- `steps[].best_effort`：失败只记日志、不回滚（NAT 重载）。
+- `notes`：不对应任何单元、但用户需要知道的影响（面板换端口等）。
+
+失败与回滚：写配置失败 → `service.config`；重启失败 → `service.restart`；重启后 10 秒内单元没起来 → 409 `service.rollback`（state 与配置都已退回原值）。开机自启开关失败 → `service.autostart`（不回滚已经生效的配置）。`PUT /api/settings` 把这四个码映射成 `settings.*`（含 `settings.rollback`）。
 
 ## 路由表
 
@@ -70,7 +103,7 @@
 | GET | `/api/sessions` | `{sessions}` | |
 | POST | `/api/sessions/close` | `{ok}` | |
 | GET | `/api/events?limit=&category=` | `{events}` | |
-| GET / PUT | `/api/settings` | 设置 | 不含 `l2tp_psk` |
+| GET / PUT | `/api/settings` | 设置 | 不含 `l2tp_psk`；PUT 支持 `dry_run`，返回 `plan` |
 | GET | `/api/settings/l2tp-psk` | `{l2tp_psk}` | 按需读取，写审计事件 |
 | GET / POST | `/api/users` | `{users}` / `{user}` | 脱敏 DTO |
 | DELETE | `/api/users/{name}` | 204 空体 | |
@@ -85,9 +118,9 @@
 | GET | `/api/usage` | `{timezone, now, ledger_trusted, items}` | |
 | GET / POST | `/api/billing/rules` | `{rules}` / `{rule, assigned_count}` | |
 | GET / PUT / PATCH / DELETE | `/api/billing/rules/{id}` | `{rule}` / `{rule, updated_users}` / 204 | |
-| POST | `/api/services/{openvpn,l2tp,wireguard}` | `{ok, …}` | 动作在请求体 `action` 里 |
-| GET / PUT | `/api/services/{name}/advanced` | 高级配置 | |
-| POST | `/api/services/wireguard/rotate-key` | `{ok, wg_server_public_key}` | |
+| POST | `/api/services/{openvpn,l2tp,wireguard}` | `{ok, plan}` | 动作在请求体 `action` 里；支持 `dry_run` |
+| GET / PUT | `/api/services/{name}/advanced` | 高级配置 | PUT 支持 `dry_run`，返回 `changed` 与 `plan` |
+| POST | `/api/services/wireguard/rotate-key` | `{ok, wg_server_public_key}` | 新密钥起不来时回滚并返回 409 `service.rollback` |
 | GET | `/api/setup` | 向导状态 | |
 | POST | `/api/setup/password` | `{ok}` | |
 | POST | `/api/setup/services` | `{ok, enabled_services}` | |

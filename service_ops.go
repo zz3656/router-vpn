@@ -1,13 +1,20 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"router-vpn/internal/sysops"
 )
+
+// natUnit 是面板自己管的 NAT/转发 oneshot 单元：重启它只是重跑 nat.sh（幂等地
+// 补 iptables/ufw 规则），不影响任何现有隧道，所以计划里把它标成尽力而为。
+const natUnit = "router-vpn-nat.service"
 
 // serviceProvisioned reports whether a protocol's server secrets/configs have
 // already been generated. Installation only prepares the panel; each protocol
@@ -70,6 +77,160 @@ func (a *App) ensureServiceSecretsLocked(name string) error {
 	return nil
 }
 
+// managedFiles 返回一次保存里某个协议会被重写的受管配置（含 NAT 脚本）。预览
+// （dry-run）用它告诉运维「会动哪些文件」。
+func managedFiles(name string) []string {
+	files := []string{filepath.Join(baseDir, "nat.sh")}
+	switch name {
+	case "openvpn":
+		files = append(files, filepath.Join(openVPNDir, "ca-bundle.crt"), openVPNServer)
+	case "l2tp":
+		files = append(files, ipsecConf, ipsecSecrets, l2tpSecrets, xl2tpdConf, pppOptions, pppChapSecrets, pppUpHook, pppDownHook)
+	case "wireguard":
+		files = append(files, wireGuardConf)
+	}
+	return files
+}
+
+// writeManagedFile 重写一份受管配置：kind 是 openvpn / l2tp / wireguard / nat。
+// 所有改配置的路径都走这里，单测用 applyFilesHook 注入写入失败来验证回滚。
+func (a *App) writeManagedFile(kind string, st State) error {
+	if a.applyFilesHook != nil {
+		return a.applyFilesHook(kind, st)
+	}
+	switch kind {
+	case "openvpn":
+		return writeOpenVPNServerConfig(st)
+	case "l2tp":
+		return writeL2TPConfigs(st)
+	case "wireguard":
+		return writeWireGuardConfig(st)
+	case "nat":
+		return writeNATScript(st)
+	}
+	return fmt.Errorf("未知配置类型 %q", kind)
+}
+
+// writeAllManagedFiles 重写三个协议的配置与 NAT 脚本（全局设置用）。
+func (a *App) writeAllManagedFiles(st State) error {
+	for _, kind := range []string{"openvpn", "l2tp", "wireguard", "nat"} {
+		if err := a.writeManagedFile(kind, st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// activeUnits 探测单元当前是否在跑（只读），用于生成计划与决定回滚范围。
+func activeUnits(units []string) map[string]bool {
+	out := make(map[string]bool, len(units))
+	for _, u := range units {
+		out[u] = isActive(u)
+	}
+	return out
+}
+
+// probeActive 探测单元活跃状态；测试（skipApplyFiles）下不去碰 systemctl。
+func (a *App) probeActive(units []string) map[string]bool {
+	if a.skipApplyFiles {
+		return map[string]bool{}
+	}
+	return activeUnits(units)
+}
+
+// probeAutostart 探测协议单元是否已设开机自启；测试下同样不去碰 systemctl。
+func (a *App) probeAutostart(name string) bool {
+	if a.skipApplyFiles {
+		return false
+	}
+	return isActiveUnitEnabled(name)
+}
+
+// allServiceUnits 返回三个协议的全部 systemd 单元。
+func allServiceUnits() []string {
+	out := []string{}
+	for _, name := range allServiceKeys {
+		out = append(out, serviceUnits(name)...)
+	}
+	return out
+}
+
+// managedFilesAll 返回全局设置保存会重写的全部受管配置（去重）。
+func managedFilesAll() []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, name := range allServiceKeys {
+		for _, f := range managedFiles(name) {
+			if !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// commitServicePlan 落盘 state → 重写 kinds 里的受管配置 → 执行计划 → 等待被重启
+// 的单元 active。任何一步失败都把 state 与配置一起退回 oldState 并按旧配置把服务
+// 拉起来，运维不会看到「state 已改、配置没改」或「配置已改、服务起不来」的现场。
+//
+// 调用方必须持有 a.mu，且 a.State 已经是新值。
+func (a *App) commitServicePlan(plan sysops.Plan, oldState State, kinds []string) error {
+	if err := a.saveLocked(); err != nil {
+		a.State = oldState
+		return asInternal("service.save", err)
+	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return nil
+	}
+	for _, kind := range kinds {
+		if err := a.writeManagedFile(kind, a.State); err != nil {
+			a.rollbackService(oldState, kinds, nil)
+			return asInternal("service.config", err)
+		}
+	}
+	if err := plan.Apply(); err != nil {
+		var se *sysops.StepError
+		if errors.As(err, &se) && (se.Step.Action == sysops.ActionEnable || se.Step.Action == sysops.ActionDisable) {
+			// 开机自启只是 systemd 开关：配置与重启都已生效，不因为它失败而整体回滚。
+			return asInternal("service.autostart", se.Err)
+		}
+		a.rollbackService(oldState, kinds, plan.RestartedUnits())
+		return asInternal("service.restart", err)
+	}
+	if units := plan.RestartedUnits(); len(units) > 0 && !sysops.WaitActive(units, 10*time.Second) {
+		a.rollbackService(oldState, kinds, units)
+		sysops.WaitActive(units, 3*time.Second)
+		return errConflict("service.rollback", "保存后服务未能正常启动，已自动回滚到原配置（请检查各字段组合是否兼容）")
+	}
+	return nil
+}
+
+// rollbackService 把 state 与受管配置一起退回 old，并按 restartUnits 重新拉起
+// 守护进程——只拉起计划里真正重启过的单元，避免把本来停着的服务顺手启动
+// （旧的回滚路径会把该协议的全部单元都重启一遍）。
+// 调用方必须持有 a.mu。
+func (a *App) rollbackService(old State, kinds []string, restartUnits []string) {
+	a.State = old
+	if err := a.saveLocked(); err != nil {
+		log.Printf("回滚 state 失败: %v", err)
+	}
+	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
+		return
+	}
+	for _, k := range kinds {
+		if err := a.writeManagedFile(k, old); err != nil {
+			log.Printf("回滚 %s 配置失败: %v", k, err)
+		}
+	}
+	_ = runSystemctl("restart", natUnit)
+	for _, u := range restartUnits {
+		if err := restartUnit(u); err != nil {
+			log.Printf("回滚重启 %s 失败: %v", u, err)
+		}
+	}
+}
+
 func (a *App) setOpenVPNLZO(enabled bool) error {
 	defer a.invalidateCaches()
 	a.mu.Lock()
@@ -77,38 +238,17 @@ func (a *App) setOpenVPNLZO(enabled bool) error {
 	if openVPNLZOOf(a.State) == enabled {
 		return nil
 	}
-	old := a.State.OpenVPNLZO
+	old := a.State
 	v := enabled
 	a.State.OpenVPNLZO = &v
-	if err := a.saveLocked(); err != nil {
-		a.State.OpenVPNLZO = old
-		return err
-	}
-	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
-		return nil
-	}
-	if err := writeOpenVPNServerConfig(a.State); err != nil {
-		a.State.OpenVPNLZO = old
-		_ = a.saveLocked()
-		return err
-	}
-	if isActive("router-vpn-openvpn.service") {
-		return restartUnit("router-vpn-openvpn.service")
-	}
-	return nil
+	plan := planForServiceChange("openvpn", []string{"lzo"}, a.probeActive(serviceUnits("openvpn")))
+	return a.commitServicePlan(plan, old, []string{"openvpn", "nat"})
 }
 
 func (a *App) setServiceAutostart(name string, enabled bool) error {
 	defer a.invalidateCaches()
-	var units []string
-	switch name {
-	case "openvpn":
-		units = []string{"router-vpn-openvpn.service"}
-	case "l2tp":
-		units = []string{"strongswan-starter.service", "xl2tpd.service"}
-	case "wireguard":
-		units = []string{"wg-quick@wg0.service"}
-	default:
+	units := serviceUnits(name)
+	if len(units) == 0 {
 		return fmt.Errorf("unknown service %q", name)
 	}
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
@@ -140,27 +280,21 @@ func (a *App) setService(name string, enabled bool) error {
 	if a.skipApplyFiles || os.Getenv("ROUTER_VPN_PREVIEW") == "1" {
 		return nil
 	}
+	if provisioned {
+		if err := a.writeManagedFile(name, a.State); err != nil {
+			return err
+		}
+	}
+	if err := runSystemctl("restart", natUnit); err != nil {
+		log.Printf("nat service warning: %v", err)
+	}
 	switch name {
 	case "openvpn":
-		if provisioned {
-			if err := writeOpenVPNServerConfig(a.State); err != nil {
-				return err
-			}
-		}
-		if err := runSystemctl("restart", "router-vpn-nat.service"); err != nil {
-			log.Printf("nat service warning: %v", err)
-		}
 		if enabled {
 			return restartUnit("router-vpn-openvpn.service")
 		}
 		return stopUnit("router-vpn-openvpn.service")
 	case "l2tp":
-		if provisioned {
-			if err := writeL2TPConfigs(a.State); err != nil {
-				return err
-			}
-		}
-		_ = runSystemctl("restart", "router-vpn-nat.service")
 		if enabled {
 			if err := restartUnit("strongswan-starter.service"); err != nil {
 				return err
@@ -170,14 +304,6 @@ func (a *App) setService(name string, enabled bool) error {
 		_ = stopUnit("xl2tpd.service")
 		return stopUnit("strongswan-starter.service")
 	case "wireguard":
-		if provisioned {
-			if err := writeWireGuardConfig(a.State); err != nil {
-				return err
-			}
-		}
-		if err := runSystemctl("restart", "router-vpn-nat.service"); err != nil {
-			log.Printf("nat service warning: %v", err)
-		}
 		if enabled {
 			return restartUnit("wg-quick@wg0.service")
 		}
@@ -188,25 +314,19 @@ func (a *App) setService(name string, enabled bool) error {
 }
 
 func isActive(unit string) bool {
-	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
+	return sysops.UnitActive(unit)
 }
 
 func restartUnit(unit string) error {
-	_ = exec.Command("systemctl", "reset-failed", unit).Run()
-	return runSystemctl("restart", unit)
+	return sysops.RestartUnit(unit)
 }
 
 func stopUnit(unit string) error {
-	return runSystemctl("stop", unit)
+	return sysops.StopUnit(unit)
 }
 
 func runSystemctl(args ...string) error {
-	cmd := exec.Command("systemctl", args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return sysops.Run(args...)
 }
 
 // setUserEnabledFlag records whether the admin considers a protocol enabled

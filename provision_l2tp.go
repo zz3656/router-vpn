@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"router-vpn/internal/sysops"
 )
 
 func l2tpIPSecSecretsText(st State) string {
@@ -30,28 +32,28 @@ func l2tpIPSecSecretsText(st State) string {
 }
 
 func writeL2TPConfigs(st State) error {
-	if err := os.WriteFile(ipsecConf, []byte(l2tpIPSecConfigText(st)), 0644); err != nil {
+	if err := sysops.WriteConfig(ipsecConf, []byte(l2tpIPSecConfigText(st)), 0644); err != nil {
 		return err
 	}
 	secrets := l2tpIPSecSecretsText(st)
-	if err := os.WriteFile(ipsecSecrets, []byte(secrets), 0600); err != nil {
+	if err := sysops.WriteConfig(ipsecSecrets, []byte(secrets), 0600); err != nil {
 		return err
 	}
 	_ = exec.Command("ipsec", "rereadsecrets").Run()
 	l2tpAuth := fmt.Sprintf("* * %s\n", st.L2TPPSK)
-	if err := os.WriteFile(l2tpSecrets, []byte(l2tpAuth), 0600); err != nil {
+	if err := sysops.WriteConfig(l2tpSecrets, []byte(l2tpAuth), 0600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(xl2tpdConf, []byte(xl2tpdConfText(st)), 0644); err != nil {
+	if err := sysops.WriteConfig(xl2tpdConf, []byte(xl2tpdConfText(st)), 0644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(pppOptions, []byte(l2tpPPPOptionsText(st)), 0644); err != nil {
+	if err := sysops.WriteConfig(pppOptions, []byte(l2tpPPPOptionsText(st)), 0644); err != nil {
 		return err
 	}
 	if err := writePPPUpHook(); err != nil {
 		return err
 	}
-	return os.WriteFile(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
+	return sysops.WriteConfig(pppChapSecrets, []byte(l2tpChapSecretsText(st)), 0600)
 }
 
 func xl2tpdConfText(st State) string {
@@ -167,16 +169,17 @@ connect-delay 5000
 }
 
 func writePPPUpHook() error {
+	// /etc/ppp/ip-up.d 必须保持 0755：pppd 以非 root 身份跑 hook 目录里的脚本。
 	if err := os.MkdirAll(filepath.Dir(pppUpHook), 0755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(pppUpHook, []byte(pppUpHookText()), 0755); err != nil {
+	if err := sysops.WriteConfig(pppUpHook, []byte(pppUpHookText()), 0755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(pppDownHook), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(pppDownHook, []byte(pppDownHookText()), 0755)
+	return sysops.WriteConfig(pppDownHook, []byte(pppDownHookText()), 0755)
 }
 
 func pppUpHookText() string {
