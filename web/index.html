@@ -19,7 +19,7 @@
     <div class="mobile-more-shell">
       <div class="mobile-more-head">
         <h2 id="mobile-more-title">更多</h2>
-        <button type="button" id="mobile-more-close" aria-label="关闭更多导航">关闭</button>
+        <button type="button" class="btn-sm" id="mobile-more-close" aria-label="关闭更多导航">关闭</button>
       </div>
       <div class="mobile-more-list">
         <a class="nav-item" href="#/billing" data-nav="billing">
@@ -272,7 +272,7 @@
             <button type="button" id="totp-copy-uri">复制</button>
           </div>
         </div>
-        <div class="field">
+        <div class="field field-sm">
           <label for="totp-code">验证码</label>
           <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码">
         </div>
@@ -283,7 +283,7 @@
           <label for="totp-disable-password">当前密码</label>
           <input id="totp-disable-password" type="password" autocomplete="current-password">
         </div>
-        <div class="field">
+        <div class="field field-sm">
           <label for="totp-disable-code">验证码</label>
           <input id="totp-disable-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码">
         </div>
@@ -300,7 +300,7 @@
     <div class="command-shell">
       <div class="section-head">
         <h2 id="command-title">快捷搜索</h2>
-        <button type="button" id="command-close" aria-label="关闭搜索">关闭</button>
+        <button type="button" id="command-close" class="btn-sm" aria-label="关闭搜索">关闭</button>
       </div>
       <div class="field"><label for="command-input" class="sr-only">搜索页面、用户或操作</label><input id="command-input" type="search" placeholder="搜索页面、用户或操作…（Ctrl+K）" autocomplete="off"></div>
       <div id="command-results" class="command-results" role="listbox" aria-label="搜索结果"></div>
@@ -322,7 +322,7 @@
           <button type="button" data-history-range="24h" aria-pressed="false">24 小时</button>
           <button type="button" data-history-range="7d" aria-pressed="false">7 天</button>
         </div>
-        <button type="button" id="history-close" aria-label="关闭历史趋势">关闭</button>
+        <button type="button" id="history-close" class="modal-close" aria-label="关闭历史趋势">✕</button>
       </div>
       <p class="form-error" id="history-error" role="alert"></p>
       <div class="history-grid" id="history-grid"></div>

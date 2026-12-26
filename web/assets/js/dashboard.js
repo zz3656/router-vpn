@@ -246,7 +246,9 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
     }
 
     function cssColor(name, fallback) {
-      const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      // 调用方可能传 'var(--accent)' 这样的 CSS 变量引用，先剥掉 var() 外壳再读取。
+      const token = String(name || '').trim().replace(/^var\(\s*(--[^)\s]+)\s*\)$/, '$1');
+      const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
       return value || fallback;
     }
 

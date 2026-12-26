@@ -58,20 +58,22 @@ function renderAddWizard() {
     const l2tp = w.services.includes('l2tp');
     panel = `<div class="drawer-section">
         <h3>填写接入凭据</h3>
-        <div class="field"><label for="wizard-username">用户名</label><input id="wizard-username" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(w.username)}"></div>
-        <div class="field"><label for="wizard-password">密码</label><div class="password-input-line"><input id="wizard-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(w.password)}"></div></div>
-        ${l2tp ? `<div class="field"><label for="wizard-psk">L2TP 预共享密钥</label><div class="password-input-line"><input id="wizard-psk" type="password" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(w.psk)}"><button type="button" id="wizard-psk-toggle">显示</button></div><div class="subtle">已选择 L2TP/IPsec，该用户的 L2TP 拨号需使用这个预共享密钥。</div></div>` : '<div class="subtle">所选协议无需再填其他凭据：OpenVPN 会自动生成独立 CA 与客户端证书，WireGuard 会自动生成密钥。</div>'}
-        <div class="actions-inline"><button type="button" id="wizard-random" class="primary">随机生成</button><span class="subtle">一次生成用户名、密码${l2tp ? '和 PSK' : ''}。</span></div>
+        <div class="field-row">
+          <div class="field"><label for="wizard-username">用户名</label><input id="wizard-username" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(w.username)}"></div>
+          <div class="field"><label for="wizard-password">密码</label><div class="password-input-line"><input id="wizard-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(w.password)}"></div></div>
+        </div>
+        ${l2tp ? `<div class="field field-md"><label for="wizard-psk">L2TP 预共享密钥</label><div class="password-input-line"><input id="wizard-psk" type="password" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(w.psk)}"><button type="button" id="wizard-psk-toggle">显示</button></div><div class="subtle">已选择 L2TP/IPsec，该用户的 L2TP 拨号需使用这个预共享密钥。</div></div>` : '<div class="subtle">所选协议无需再填其他凭据：OpenVPN 会自动生成独立 CA 与客户端证书，WireGuard 会自动生成密钥。</div>'}
+        <div class="actions-inline"><button type="button" id="wizard-random">随机生成</button><span class="subtle">一次生成用户名、密码${l2tp ? '和 PSK' : ''}。</span></div>
       </div>`;
   } else {
     panel = `<div class="drawer-section">
         <h3>计费与限制</h3>
-        <div class="field"><label for="wizard-rule">计费规则</label><select id="wizard-rule">${billingRuleOptions(w.ruleId, '不套用规则（不限量 / 自定义）')}</select>
+        <div class="field field-md"><label for="wizard-rule">计费规则</label><select id="wizard-rule">${billingRuleOptions(w.ruleId, '不套用规则（不限量 / 自定义）')}</select>
           <div class="subtle" id="wizard-rule-summary"></div>
           ${(S.billingRules || []).length ? '' : '<div class="subtle">还没有计费规则，可先到“计费”页创建。</div>'}
         </div>
-        <div class="field"><label for="wizard-max-sessions">最大同时拨号数</label><input id="wizard-max-sessions" type="number" min="0" max="100" step="1" value="${esc(w.maxSessions)}"><span class="field-hint">OpenVPN + L2TP，0 = 不限制；新账号默认 1。同时在线超过此数量时自动断开较早建立的会话。</span></div>
-        <div class="field"><label for="wizard-note">备注</label><input id="wizard-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明" value="${esc(w.note)}"></div>
+        <div class="field field-sm"><label for="wizard-max-sessions">最大同时拨号数</label><input id="wizard-max-sessions" type="number" min="0" max="100" step="1" value="${esc(w.maxSessions)}"><span class="field-hint">OpenVPN + L2TP，0 = 不限制；新账号默认 1。同时在线超过此数量时自动断开较早建立的会话。</span></div>
+        <div class="field field-md"><label for="wizard-note">备注</label><input id="wizard-note" maxlength="100" autocomplete="off" placeholder="可选，例如：客户姓名 / 用途 / 到期说明" value="${esc(w.note)}"></div>
         <div class="notice" id="wizard-summary" aria-live="polite"></div>
       </div>`;
   }

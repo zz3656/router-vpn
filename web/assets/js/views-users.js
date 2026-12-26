@@ -23,7 +23,6 @@ function renderUsers() {
   return `${userChips}
     <div class="toolbar">
       <div class="search"><input id="user-search" type="search" placeholder="搜索用户名、备注或隧道 IP" value="${esc(S.userQuery)}" aria-label="搜索用户"></div>
-      <button class="primary" type="button" id="add-user-btn">添加用户</button>
       <select id="bulk-action" aria-label="批量操作用户" title="先勾选用户，再选择批量操作" disabled>
         <option value="" selected>批量操作</option>
         <option value="enable">启用</option>
@@ -31,6 +30,7 @@ function renderUsers() {
         <option value="delete">删除</option>
       </select>
       <span class="count" id="users-count">${count} 个用户</span>
+      <button class="primary" type="button" id="add-user-btn">添加用户</button>
     </div>
     <div class="panel table-wrap"><table class="users-table">
       <thead><tr><th class="col-select"><input type="checkbox" id="users-select-all" aria-label="选择当前筛选下的全部用户"></th><th>用户名</th><th>状态</th><th>L2TP / IPsec IP</th><th>WireGuard IP</th><th>本期流量</th><th></th></tr></thead>
@@ -76,7 +76,7 @@ function userRows() {
       <td data-label="L2TP IP">${l2tpAllowed ? (liveL2TPSession && liveL2TPSession.tunnel_ip ? `<code>${esc(liveL2TPSession.tunnel_ip)}</code>` : '<span class="muted">动态分配</span>') : '<span class="muted">未开通</span>'}</td>
       <td data-label="WireGuard IP">${wgAllowed ? `<code>${esc(u.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</td>
       <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
-      <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}" title="复制接入信息：爱快填写项 / 单项凭据（静态密钥、CA、客户端证书、私钥）">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
+      <td data-label="操作"><div class="row-actions"><button type="button" data-copy-auth="${esc(u.username)}" title="复制接入信息：爱快填写项 / 单项凭据（静态密钥、CA、客户端证书、私钥）">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
     </tr>`;
   }).join('');
 }

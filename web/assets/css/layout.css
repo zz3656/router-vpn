@@ -1,8 +1,8 @@
 /* RouterVPN · Signal Desk layout shell */
 button, input, select, textarea { font: inherit; }
 button, .btn {
-  min-height: 44px;
-  padding: 0 14px;
+  min-height: var(--control-h);
+  padding: 0 var(--control-px);
   border: 1px solid var(--field-border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -14,6 +14,7 @@ button, .btn {
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
+  font-size: var(--control-font);
   font-weight: 550;
   transition: background .16s ease-out, border-color .16s ease-out, color .16s ease-out;
 }
@@ -22,19 +23,21 @@ button.primary, .btn.primary { background: var(--primary-bg); border-color: var(
 button.primary:hover, .btn.primary:hover { background: var(--primary-bg-hover); border-color: var(--primary-bg-hover); }
 button.danger, .btn.danger { color: var(--red); }
 button.danger:hover, .btn.danger:hover { background: var(--red-soft); border-color: var(--red-border); }
-button:disabled { opacity: .52; cursor: default; }
-.btn-sm { padding: 0 12px; font-size: 13px; }
+button:disabled, .btn:disabled { opacity: .52; cursor: default; }
+.btn-sm { min-height: var(--control-h-sm); padding: 0 var(--control-px-sm); font-size: var(--control-font-sm); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:not([type="checkbox"]):not([type="radio"]), select, textarea {
-  min-height: 44px;
+  min-height: var(--control-h);
   border: 1px solid var(--field-border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--ink);
   padding: 0 12px;
   min-width: 0;
+  max-width: 100%;
+  font-size: var(--control-font);
 }
-textarea { padding: 10px 12px; resize: vertical; }
+textarea { min-height: 76px; padding: 10px 12px; resize: vertical; }
 input::placeholder { color: var(--placeholder); opacity: 1; }
 input[type="checkbox"] {
   appearance: none;
@@ -150,11 +153,11 @@ code, .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numer
 .topbar-actions { display: flex; align-items: center; gap: 6px; position: relative; }
 .topbar-tools { display: flex; align-items: center; gap: 2px; }
 .topbar-tools button {
-  min-height: 44px;
+  min-height: var(--control-h-sm);
   padding: 0 10px;
   border-color: transparent;
   background: transparent;
-  font-size: 13px;
+  font-size: var(--control-font-sm);
   color: var(--muted);
 }
 .topbar-tools button:hover { background: var(--nav-hover); border-color: transparent; color: var(--ink); }
@@ -163,20 +166,20 @@ code, .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numer
 #command-btn, #refresh-btn { display: inline-flex; align-items: center; gap: 6px; }
 #command-btn svg, #refresh-btn svg { width: 16px; height: 16px; }
 .refresh-controls { display: flex; align-items: center; gap: 2px; margin-left: 2px; padding-left: 6px; border-left: 1px solid var(--line); }
-.refresh-switch { min-height: 44px; padding: 0 4px; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.refresh-switch { min-height: var(--control-h-sm); padding: 0 4px; gap: 6px; color: var(--muted); font-size: var(--control-font-sm); font-weight: 500; }
 .refresh-switch:hover { color: var(--ink); }
 .refresh-switch .switch-track { width: 36px; height: 20px; flex-basis: 36px; }
 .refresh-switch .switch-track::after { width: 14px; height: 14px; top: 3px; left: 3px; }
 .refresh-switch input:checked + .switch-track::after { transform: translateX(16px); }
 .refresh-switch-label { white-space: nowrap; }
-.refresh-controls select { min-height: 44px; min-width: 72px; padding-left: 8px; padding-right: 26px; border-color: transparent; background-color: transparent; color: var(--muted); font-size: 13px; background-position: right 7px center; background-size: 11px 11px; }
+.refresh-controls select { min-height: var(--control-h-sm); min-width: 72px; padding-left: 8px; padding-right: 26px; border-color: transparent; background-color: transparent; color: var(--muted); font-size: var(--control-font-sm); background-position: right 7px center; background-size: 11px 11px; }
 .refresh-controls select:hover { border-color: transparent; background-color: var(--nav-hover); color: var(--ink); }
 .refresh-controls select:focus { background-color: var(--surface); color: var(--ink); }
 .refresh-controls select:disabled { background-color: transparent; opacity: .45; }
 #theme-btn svg { width: 16px; height: 16px; }
 .theme-label { color: var(--muted); font-size: 13px; }
 .account { position: relative; }
-.account-btn { padding: 0 10px; gap: 8px; background: transparent; border-color: transparent; min-height: 44px; }
+.account-btn { padding: 0 10px; gap: 8px; background: transparent; border-color: transparent; min-height: var(--control-h-sm); }
 .account-btn:hover { background: var(--account-hover); border-color: transparent; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--avatar-bg); color: var(--avatar-ink); font-size: 12px; font-weight: 700; }
 .account-menu {
@@ -188,7 +191,7 @@ code, .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numer
   box-shadow: var(--shadow-menu);
   z-index: 80;
 }
-.account-menu button { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; }
+.account-menu button { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; min-height: var(--control-h-sm); }
 .account-menu button:hover { background: var(--surface-2); border-color: transparent; }
 .content { width: 100%; max-width: 1180px; margin: 0 auto; padding: 20px 32px 72px; }
 
@@ -219,6 +222,7 @@ code, .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numer
 .protocol-pill .dot { width: 7px; height: 7px; }
 .health-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
 .health-meta code { color: var(--ink); }
+.health-rail .btn, .health-meta > button { min-height: var(--control-h-sm); padding: 0 12px; font-size: var(--control-font-sm); }
 
 .summary-strip {
   display: grid;
@@ -266,7 +270,7 @@ a.summary-item:hover .label, a.summary-item:focus-visible .label { color: var(--
 .monitor-title { font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .monitor-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .traffic-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.traffic-tools select { min-width: 145px; min-height: 44px; }
+.traffic-tools select { min-width: 145px; min-height: var(--control-h); }
 .traffic-legend { display: inline-flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .traffic-legend b, .connections-legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .legend-swatch { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
@@ -317,8 +321,8 @@ a.summary-item:hover .label, a.summary-item:focus-visible .label { color: var(--
 .section-head .subtle { margin-top: 0; }
 .link { color: var(--accent); text-decoration: none; font-weight: 550; }
 .link:hover { text-decoration: underline; }
-.link-btn { border: 0; background: none; padding: 6px 0; min-height: 0; color: var(--accent); cursor: pointer; font: inherit; font-weight: 550; }
-.link-btn:hover { text-decoration: underline; }
+.link-btn { border: 0; background: none; padding: 0 2px; min-height: var(--control-h-sm); display: inline-flex; align-items: center; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--control-font-sm); font-weight: 550; border-radius: var(--radius-xs); }
+.link-btn:hover { text-decoration: underline; background: none; border-color: transparent; }
 .link-btn.danger { color: var(--red); }
 .link-btn:disabled { opacity: .5; cursor: default; }
 

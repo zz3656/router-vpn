@@ -72,7 +72,7 @@ function renderUserDrawer(user) {
           <div class="service-checks">${serviceChecksHtml(allowed, 'user-service')}</div>
           <span class="field-hint">至少选择一项。当前开通：${allowed.map((svc) => VPN_SERVICE_LABELS[svc]).join('、')}。未勾选的服务会从认证/对端配置移除，正在使用的该协议会话会被断开。</span>
         </div>
-        <div class="field"><label for="user-max-sessions">最大同时拨号数</label><input id="user-max-sessions" type="number" min="0" max="100" step="1" value="${Number(user.max_sessions || 0)}"><span class="field-hint">OpenVPN + L2TP，0 = 不限制。超过上限时系统自动断开较早建立的会话；旧账号未设置时保持原有默认。</span></div>
+        <div class="field field-sm"><label for="user-max-sessions">最大同时拨号数</label><input id="user-max-sessions" type="number" min="0" max="100" step="1" value="${Number(user.max_sessions || 0)}"><span class="field-hint">OpenVPN + L2TP，0 = 不限制。超过上限时系统自动断开较早建立的会话；旧账号未设置时保持原有默认。</span></div>
       </div>
       <div class="drawer-section">
         <h3>备注</h3>
@@ -90,18 +90,18 @@ function renderUserDrawer(user) {
           <div class="subtle">本期 ↓ ${fmtBytes(uu.rx_bytes || 0)} · ↑ ${fmtBytes(uu.tx_bytes || 0)}</div>
           ${disabledText ? `<div class="subtle danger-text" style="margin-top:4px">${esc(disabledText)}</div>` : ''}
         </div>
-        <div class="field"><label for="bill-rule-id">套用计费规则</label>
+        <div class="field field-md"><label for="bill-rule-id">套用计费规则</label>
           <select id="bill-rule-id">${billingRuleOptions(ruleId, ruleId ? '自定义（取消套用规则）' : '自定义（不套用规则）')}</select>
           <div class="subtle" id="bill-rule-summary">${esc(ruleSummary)}</div>
         </div>
         <div class="field-row">
           <div class="field"><label for="bill-cycle-mode">套餐类型 / 周期</label><select id="bill-cycle-mode"${ruleLocked}>${billingCycleOptions(cycleMode)}</select></div>
-          <div class="field" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}><span class="field-hint">1-366</span></div>
+          <div class="field field-sm" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}><span class="field-hint">1-366</span></div>
         </div>
-        <div class="field" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"${ruleLocked}><span class="field-hint">留空自动设为今天</span></div>
+        <div class="field field-sm" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"${ruleLocked}><span class="field-hint">留空自动设为今天</span></div>
         <div class="field-row">
-          <div class="field"><label for="bill-quota">每周期流量配额</label><input id="bill-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"${ruleLocked}><span class="field-hint">GiB，0 = 不限量</span></div>
-          <div class="field"><label for="bill-price">流量单价</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}><span class="field-hint">元/GiB，0 = 不按金额扣费</span></div>
+          <div class="field field-sm"><label for="bill-quota">每周期流量配额</label><input id="bill-quota" type="number" min="0" step="0.01" value="${esc(quotaGB)}"${ruleLocked}><span class="field-hint">GiB，0 = 不限量</span></div>
+          <div class="field field-sm"><label for="bill-price">流量单价</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}><span class="field-hint">元/GiB，0 = 不按金额扣费</span></div>
         </div>
         <div class="field-row">
           <div class="field"><label for="bill-upload">上行限制</label><div class="unit-input"><input id="bill-upload" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(uploadKbps))}"${ruleLocked}><select id="bill-upload-unit" data-prev-unit="mbps" aria-label="上行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
@@ -113,9 +113,8 @@ function renderUserDrawer(user) {
         <h3>预付费余额与充值</h3>
         <div class="usage-summary">
           <div>预付费余额：<strong>${fmtMoney(balanceCents)}</strong></div>
-          <form id="recharge-form" class="field-row" style="margin-top:8px">
-            <div class="field"><label for="recharge-amount">管理员手工充值</label><input id="recharge-amount" type="number" min="0.01" step="0.01" placeholder="例如 50"><span class="field-hint">元</span></div>
-            <div class="field setup-field-auto"><label>&nbsp;</label><button type="submit">立即充值</button></div>
+          <form id="recharge-form" style="margin-top:8px">
+            <div class="field field-md"><label for="recharge-amount">管理员手工充值</label><div class="input-with-action"><input id="recharge-amount" type="number" min="0.01" step="0.01" placeholder="例如 50"><button type="submit">立即充值</button></div><span class="field-hint">单位：元</span></div>
           </form>
           <p class="form-error" id="recharge-error" role="alert"></p>
           <div class="subtle">充值立即生效，不属于“保存更改”。</div>
@@ -127,22 +126,16 @@ function renderUserDrawer(user) {
         <h3>账号凭据</h3>
         <div class="field"><label>当前密码</label><div class="password-line">
           <code class="password-value" id="user-password">••••••••</code>
-          <button type="button" id="toggle-password">显示</button>
-          <button type="button" id="copy-password">复制</button>
+          <button type="button" class="btn-sm" id="toggle-password">显示</button>
+          <button type="button" class="btn-sm" id="copy-password">复制</button>
         </div><div class="subtle">凭据按需读取：点“显示”或“复制”时才向服务端索取，并记入审计日志。</div></div>
-        <div class="field-row">
-          <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password" title="随机生成密码">随机</button></div></div>
-          <div class="field setup-field-auto"><label>&nbsp;</label><button type="button" id="reset-password-submit" class="primary">重置密码</button></div>
-        </div>
+        <div class="field field-md"><label for="reset-password-input">设置新密码</label><div class="input-with-action"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password" title="随机生成密码">随机</button><button type="button" id="reset-password-submit">重置密码</button></div></div>
         <div class="field"><label>L2TP 预共享密钥</label><div class="password-line">
           <code class="password-value" id="user-l2tp-psk">••••••••</code>
-          <button type="button" id="toggle-l2tp-psk">显示</button>
-          <button type="button" id="copy-l2tp-psk">复制</button>
+          <button type="button" class="btn-sm" id="toggle-l2tp-psk">显示</button>
+          <button type="button" class="btn-sm" id="copy-l2tp-psk">复制</button>
         </div><div class="subtle" id="user-l2tp-psk-note">${l2tpAllowed ? (user.has_l2tp_psk ? '该用户独立的 L2TP/IPsec 预共享密钥。' : '该账号没有个人 PSK，拨号时使用全局兼容 PSK。') : '未开通 L2TP，此密钥暂不生效。'}</div></div>
-        <div class="field-row">
-          <div class="field"><label for="reset-l2tp-psk-input">设置新 L2TP PSK</label><div class="password-input-line"><input id="reset-l2tp-psk-input" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" required><button type="button" id="reset-random-l2tp-psk" title="随机生成 L2TP 预共享密钥">随机</button></div></div>
-          <div class="field setup-field-auto"><label>&nbsp;</label><button type="button" id="reset-l2tp-psk-submit" class="primary">重置 PSK</button></div>
-        </div>
+        <div class="field field-md"><label for="reset-l2tp-psk-input">设置新 L2TP PSK</label><div class="input-with-action"><input id="reset-l2tp-psk-input" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" required><button type="button" id="reset-random-l2tp-psk" title="随机生成 L2TP 预共享密钥">随机</button><button type="button" id="reset-l2tp-psk-submit">重置 PSK</button></div></div>
         <p class="form-error" id="drawer-error" role="alert"></p>
         <div class="subtle">重置凭据立即生效并与“保存更改”无关，请确认后再操作。</div>
       </div>
@@ -158,7 +151,7 @@ function renderUserDrawer(user) {
       </div>
       <div class="drawer-section">
         <h3>复制接入信息</h3>
-        <div class="actions-inline"><button type="button" id="copy-auth-info" class="primary">复制接入信息…</button></div>
+        <div class="actions-inline"><button type="button" id="copy-auth-info">复制接入信息…</button></div>
         <div class="subtle">爱快 → 复制「爱快填写项」逐字段粘贴，或单独复制静态密钥 / CA 证书 / 客户端证书 / 客户端私钥；标准 OpenVPN/WireGuard 客户端 → 下方直接下载 .ovpn / .conf 导入。</div>
       </div>
       ${openAllowed ? `<div class="drawer-section" id="ikuai-guide-section">
@@ -180,7 +173,7 @@ function renderUserDrawer(user) {
           <span class="field-hint">客户端凭它拉取配置，不需要登录面板。</span>
         </div>
         <div class="actions-inline">
-          <button type="button" id="sub-rotate-btn" class="primary">${user.has_subscription ? '重新生成' : '生成订阅链接'}</button>
+          <button type="button" id="sub-rotate-btn">${user.has_subscription ? '重新生成' : '生成订阅链接'}</button>
           ${user.has_subscription ? '<button type="button" id="sub-revoke-btn">吊销</button>' : ''}
         </div>
         <div class="subtle">订阅内容是该用户的 OpenVPN / WireGuard 配置与 L2TP 参数；令牌只在生成时显示一次，重新生成或吊销后旧链接立即失效。</div>
@@ -189,10 +182,14 @@ function renderUserDrawer(user) {
         <h3>路由器配置提示</h3>
         <div class="notice">OpenVPN 默认账号密码 + 客户端证书认证（每个用户独立 CA 与客户端证书）：CA、客户端证书、私钥以及 TLS 静态密钥（默认 tls-auth，可在「高级配置」改为 tls-crypt 或关闭）都已内嵌在 .ovpn 里，直接导入即可；爱快客户端至少添加路由 <code>10.8.0.0/24</code>，手动配置时需填 CA（全局服务端 CA）、客户端证书、客户端私钥和 TLS 静态密钥。爱快用「静态密钥(tls-auth/tls-crypt)」模式时不发送账号密码，须在「高级配置」把客户端认证方式设为「仅客户端证书」；tls-crypt 加密整个控制通道，可规避家宽 DPI 按协议指纹封端口。L2TP 使用 PSK + 账号密码。爱快免费版不支持 WireGuard 客户端。</div>
       </div>
-      <div class="drawer-section drawer-danger-zone">
-        <h3>危险操作</h3>
-        <div class="subtle">删除后该用户的凭据、配置与在线会话将立即失效，且不可恢复。</div>
-        <button type="button" class="danger" id="delete-user-btn">删除用户</button>
+      <div class="drawer-section">
+        <div class="danger-zone bare">
+          <div class="danger-zone-copy">
+            <h3>危险操作</h3>
+            <div class="subtle">删除后该用户的凭据、配置与在线会话将立即失效，且不可恢复。</div>
+          </div>
+          <button type="button" class="danger" id="delete-user-btn">删除用户</button>
+        </div>
       </div>
     </div>
     <div class="drawer-save-bar" id="drawer-save-bar">

@@ -39,9 +39,11 @@ import { confirmDialog } from './dialogs.js';
       return `<section class="section">
         <div class="section-head"><h2>协议服务</h2><span class="subtle">启停/重启立即生效；端口、地址池与协议高级参数在「高级配置」里保存后生效</span></div>
         <div class="stack" data-service-settings id="service-stack">${serviceCardsHtml(services)}</div>
-        <div class="drawer-section drawer-danger-zone">
-          <h3>危险操作</h3>
-          <div class="subtle">重启全部 VPN 会中断所有服务上的在线会话，仅在异常时使用。</div>
+        <div class="danger-zone">
+          <div class="danger-zone-copy">
+            <h3>危险操作</h3>
+            <div class="subtle">重启全部 VPN 会中断所有服务上的在线会话，仅在异常时使用。</div>
+          </div>
           <button type="button" class="danger" id="restart-all-vpn">重启全部 VPN</button>
         </div>
       </section>`;
@@ -107,19 +109,17 @@ import { confirmDialog } from './dialogs.js';
             ${opt('none', 'none（仅账号密码，兼容爱快默认）', v.verify_client_cert, 'require')}
           </select></div>
         </div>
-        <div class="field-row">
-          <div class="field"><label for="adv-auth-mode">客户端认证方式</label><select id="adv-auth-mode">
-            ${opt('user-pass', '账号密码 + 证书（默认）', v.auth_mode, 'user-pass')}
-            ${opt('cert-only', '仅客户端证书（爱快静态密钥防封需选）', v.auth_mode, 'user-pass')}
-          </select></div>
-        </div>
+        <div class="field field-md"><label for="adv-auth-mode">客户端认证方式</label><select id="adv-auth-mode">
+          ${opt('user-pass', '账号密码 + 证书（默认）', v.auth_mode, 'user-pass')}
+          ${opt('cert-only', '仅客户端证书（爱快静态密钥防封需选）', v.auth_mode, 'user-pass')}
+        </select></div>
         <div class="notice">爱快「静态密钥(tls-auth/tls-crypt)」模式不发送账号密码，须选「仅客户端证书」，服务端按证书 CN 识别用户，此时证书校验强制 require；「账号认证」(TLS 关闭) 才用账号密码。tls-crypt 加密整个控制通道，可规避家宽 DPI 按协议指纹封端口。</div>
         <div class="notice">客户端配置（下载的 .ovpn 与“一键复制认证信息”）会按这里同步生成；改了协议 / 加密 / TLS 方式 / 证书校验 / 认证方式后，旧客户端需重新下载配置。</div>
         <div class="ikuai-compat" id="adv-ikuai-preview" aria-live="polite"></div>
       </div>
       <div class="drawer-section">
         <h3>加密与 TLS</h3>
-        <div class="field"><label for="adv-cipher">加密算法</label><select id="adv-cipher">${cipherOptions}</select>
+        <div class="field field-md"><label for="adv-cipher">加密算法</label><select id="adv-cipher">${cipherOptions}</select>
           <span class="field-hint">服务端只提供选中的这一种（data-ciphers），客户端必须选同一算法；爱快客户端在「加密算法」下拉里选同名算法。</span></div>
         <div class="field-row">
           <div class="field"><label for="adv-auth-digest">认证摘要</label><select id="adv-auth-digest">
@@ -136,19 +136,19 @@ import { confirmDialog } from './dialogs.js';
       <div class="drawer-section">
         <h3>MTU 与保活</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-mtu">tun MTU</label><input id="adv-mtu" type="number" min="1400" max="1500" step="1" value="${v.tun_mtu > 0 ? esc(String(v.tun_mtu)) : ''}"><span class="field-hint">1400–1500，留空 = 1500</span></div>
-          <div class="field"><label for="adv-reneg">重协商间隔</label><input id="adv-reneg" type="number" min="0" max="86400" step="1" value="${esc(String(v.reneg_sec || 0))}"><span class="field-hint">秒，0 = 关闭</span></div>
+          <div class="field field-sm"><label for="adv-mtu">tun MTU</label><input id="adv-mtu" type="number" min="1400" max="1500" step="1" value="${v.tun_mtu > 0 ? esc(String(v.tun_mtu)) : ''}"><span class="field-hint">1400–1500，留空 = 1500</span></div>
+          <div class="field field-sm"><label for="adv-reneg">重协商间隔</label><input id="adv-reneg" type="number" min="0" max="86400" step="1" value="${esc(String(v.reneg_sec || 0))}"><span class="field-hint">秒，0 = 关闭</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-ping">keepalive ping</label><input id="adv-ping" type="number" min="1" max="120" step="1" value="${esc(String(v.keepalive_ping || 5))}"><span class="field-hint">秒</span></div>
-          <div class="field"><label for="adv-timeout">keepalive 超时</label><input id="adv-timeout" type="number" min="15" max="3600" step="1" value="${esc(String(v.keepalive_timeout || 180))}"><span class="field-hint">秒</span></div>
+          <div class="field field-sm"><label for="adv-ping">keepalive ping</label><input id="adv-ping" type="number" min="1" max="120" step="1" value="${esc(String(v.keepalive_ping || 5))}"><span class="field-hint">秒</span></div>
+          <div class="field field-sm"><label for="adv-timeout">keepalive 超时</label><input id="adv-timeout" type="number" min="15" max="3600" step="1" value="${esc(String(v.keepalive_timeout || 180))}"><span class="field-hint">秒</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-max-clients">最大客户端数</label><input id="adv-max-clients" type="number" min="0" max="4096" step="1" value="${esc(String(v.max_clients || 0))}"><span class="field-hint">0 = 不限</span></div>
+          <div class="field field-sm"><label for="adv-max-clients">最大客户端数</label><input id="adv-max-clients" type="number" min="0" max="4096" step="1" value="${esc(String(v.max_clients || 0))}"><span class="field-hint">0 = 不限</span></div>
           <div class="field"><label>连接限制</label>
-            <div class="service-checks">
-              <label class="service-check"><input type="checkbox" id="adv-client-to-client" ${v.client_to_client ? 'checked' : ''}><span>允许客户端互通</span></label>
-              <label class="service-check"><input type="checkbox" id="adv-single-login" ${v.disable_duplicate_cn ? 'checked' : ''}><span>禁止同一账号多设备同时连接</span></label>
+            <div class="switch-group">
+              <label class="switch"><input type="checkbox" id="adv-client-to-client" ${v.client_to_client ? 'checked' : ''}><span class="switch-track"></span><span>允许客户端互通</span></label>
+              <label class="switch"><input type="checkbox" id="adv-single-login" ${v.disable_duplicate_cn ? 'checked' : ''}><span class="switch-track"></span><span>禁止同一账号多设备同时连接</span></label>
             </div>
           </div>
         </div>
@@ -175,8 +175,8 @@ import { confirmDialog } from './dialogs.js';
       return `<div class="drawer-section">
         <h3>L2TP / IPsec 参数</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-mtu">MTU</label><input id="adv-l2tp-mtu" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mtu || 1400))}"><span class="field-hint">1000–1500</span></div>
-          <div class="field"><label for="adv-l2tp-mru">MRU</label><input id="adv-l2tp-mru" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mru || 1400))}"><span class="field-hint">1000–1500</span></div>
+          <div class="field field-sm"><label for="adv-l2tp-mtu">MTU</label><input id="adv-l2tp-mtu" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mtu || 1400))}"><span class="field-hint">1000–1500</span></div>
+          <div class="field field-sm"><label for="adv-l2tp-mru">MRU</label><input id="adv-l2tp-mru" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mru || 1400))}"><span class="field-hint">1000–1500</span></div>
         </div>
         <div class="field-row">
           <div class="field"><label for="adv-l2tp-dns1">首选 DNS</label><input id="adv-l2tp-dns1" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 114.114.114.114" value="${esc(dns[0] || '')}"><span class="field-hint">留空 = 使用「设置」页的 DNS</span></div>
@@ -190,17 +190,15 @@ import { confirmDialog } from './dialogs.js';
       </div>
       <div class="drawer-section">
         <h3>认证与保活</h3>
-        <div class="field-row">
-          <div class="field"><label>PPP 认证方式</label>
-            <div class="service-checks">
-              <label class="service-check"><input type="checkbox" id="adv-l2tp-chap" ${v.disable_chap ? '' : 'checked'}><span>允许 CHAP</span></label>
-              <label class="service-check"><input type="checkbox" id="adv-l2tp-mschapv2" ${v.disable_mschapv2 ? '' : 'checked'}><span>允许 MSCHAPv2</span></label>
-            </div>
+        <div class="field"><label>PPP 认证方式</label>
+          <div class="service-checks">
+            <label class="service-check"><input type="checkbox" id="adv-l2tp-chap" ${v.disable_chap ? '' : 'checked'}><span>允许 CHAP</span></label>
+            <label class="service-check"><input type="checkbox" id="adv-l2tp-mschapv2" ${v.disable_mschapv2 ? '' : 'checked'}><span>允许 MSCHAPv2</span></label>
           </div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-echo-iv">LCP echo 间隔</label><input id="adv-l2tp-echo-iv" type="number" min="1" max="120" step="1" value="${esc(String(v.lcp_echo_interval || 10))}"><span class="field-hint">秒</span></div>
-          <div class="field"><label for="adv-l2tp-echo-fail">LCP echo 失败上限</label><input id="adv-l2tp-echo-fail" type="number" min="0" max="10" step="1" value="${esc(String(v.lcp_echo_failure || 0))}"><span class="field-hint">0 = 永不掉线</span></div>
+          <div class="field field-sm"><label for="adv-l2tp-echo-iv">LCP echo 间隔</label><input id="adv-l2tp-echo-iv" type="number" min="1" max="120" step="1" value="${esc(String(v.lcp_echo_interval || 10))}"><span class="field-hint">秒</span></div>
+          <div class="field field-sm"><label for="adv-l2tp-echo-fail">LCP echo 失败上限</label><input id="adv-l2tp-echo-fail" type="number" min="0" max="10" step="1" value="${esc(String(v.lcp_echo_failure || 0))}"><span class="field-hint">0 = 永不掉线</span></div>
         </div>
         <div class="subtle">默认 10 / 0（只发探测、永不因它踢客户端）是按爱快客户端调过的抗丢包值；不要改成大于 0 的失败上限，爱快不应答 LCP echo 会被误踢。</div>
       </div>
@@ -225,28 +223,31 @@ import { confirmDialog } from './dialogs.js';
       return `<div class="drawer-section">
         <h3>WireGuard 参数</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-wg-mtu">接口与客户端 MTU</label><input id="adv-wg-mtu" type="number" min="1280" max="1500" step="1" value="${esc(String(v.mtu || 1420))}"><span class="field-hint">1280–1500，默认 1420</span></div>
-          <div class="field"><label for="adv-wg-keepalive">客户端心跳 PersistentKeepalive</label><input id="adv-wg-keepalive" type="number" min="0" max="65535" step="1" value="${esc(String(ka))}"><span class="field-hint">秒，0 = 关闭，默认 10</span></div>
+          <div class="field field-sm"><label for="adv-wg-mtu">接口与客户端 MTU</label><input id="adv-wg-mtu" type="number" min="1280" max="1500" step="1" value="${esc(String(v.mtu || 1420))}"><span class="field-hint">1280–1500，默认 1420</span></div>
+          <div class="field field-sm"><label for="adv-wg-keepalive">客户端心跳 PersistentKeepalive</label><input id="adv-wg-keepalive" type="number" min="0" max="65535" step="1" value="${esc(String(ka))}"><span class="field-hint">秒，0 = 关闭，默认 10</span></div>
         </div>
         <div class="subtle">心跳只影响给客户端导出的配置（PersistentKeepalive）；默认 10 秒与爱快 V4 一致。</div>
       </div>
       <div class="drawer-section">
         <h3>客户端路由与密钥</h3>
-        <div class="field"><label for="adv-wg-mode">客户端允许目标网段</label><select id="adv-wg-mode">
+        <div class="field field-md"><label for="adv-wg-mode">客户端允许目标网段</label><select id="adv-wg-mode">
           ${opt('all', '全部流量（0.0.0.0/0，全局代理）', mode)}
           ${opt('tunnel', '仅隧道网段（10.66.0.0/24，分流）', mode)}
           ${opt('custom', '自定义网段（下方逐行填写）', mode)}
         </select><span class="field-hint">写入客户端配置的 AllowedIPs。</span></div>
         <div class="field" id="adv-wg-allowed-wrap"><label for="adv-wg-allowed">自定义允许目标网段</label><textarea id="adv-wg-allowed" rows="2" placeholder="192.168.10.0/24">${esc((v.allowed_ips || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，仅“自定义”模式生效</span></div>
-        <div class="service-checks"><label class="service-check"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span>使用预共享密钥</span></label></div>
-        <span class="field-hint">PresharedKey，两端须一致。</span>
+        <div class="field"><label class="switch"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span class="switch-track"></span><span>使用预共享密钥</span></label><span class="field-hint">PresharedKey，两端须一致。</span></div>
         <div class="subtle">关闭后服务端与客户端配置都不再带 PresharedKey，仅靠公私钥配对（兼容只用公钥的客户端）。</div>
       </div>
       <div class="drawer-section">
         <h3>服务端密钥</h3>
-        <div class="subtle">当前服务端公钥：<code>${esc((S.status && S.status.wg_server_public_key) || '—')}</code></div>
-        <button type="button" class="danger" id="adv-wg-rotate">重新生成服务端密钥</button>
-        <div class="subtle">生成新密钥对后会重启 WireGuard，所有客户端必须重新下载 / 重新导入配置。</div>
+        <div class="danger-zone bare">
+          <div class="danger-zone-copy">
+            <div class="subtle">当前服务端公钥：<code>${esc((S.status && S.status.wg_server_public_key) || '—')}</code></div>
+            <div class="subtle">生成新密钥对后会重启 WireGuard，所有客户端必须重新下载 / 重新导入配置。</div>
+          </div>
+          <button type="button" class="danger" id="adv-wg-rotate">重新生成服务端密钥</button>
+        </div>
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
@@ -272,22 +273,21 @@ import { confirmDialog } from './dialogs.js';
         <div class="drawer-section">
           <h3>基础</h3>
           <div class="field-row">
-            <div class="field"><label for="service-port-${name}">监听端口</label><div class="password-input-line"><input id="service-port-${name}" data-service-port-input="${name}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${name}" title="随机生成非常用端口">随机</button></div></div>
-            <div class="field"><label>开机启动</label><div class="service-checks"><label class="service-check"><input type="checkbox" id="svc-adv-autostart" ${svc.enabled ? 'checked' : ''}><span>开机自启该服务</span></label></div></div>
+            <div class="field field-sm"><label for="service-port-${name}">监听端口</label><div class="password-input-line"><input id="service-port-${name}" data-service-port-input="${name}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${name}" title="随机生成非常用端口">随机</button></div></div>
+            <div class="field"><label>开机启动</label><label class="switch"><input type="checkbox" id="svc-adv-autostart" ${svc.enabled ? 'checked' : ''}><span class="switch-track"></span><span>开机自启该服务</span></label></div>
           </div>
           <div class="field-row">
             <div class="field"><label for="service-pool-start-${name}">地址池起始 IP</label><input id="service-pool-start-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}"></div>
             <div class="field"><label for="service-pool-end-${name}">地址池结束 IP</label><input id="service-pool-end-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}"></div>
           </div>
-          ${name === 'openvpn' ? `<div class="service-checks"><label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 兼容</span></label></div>
-          <span class="field-hint">migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no。</span>` : ''}
+          ${name === 'openvpn' ? `<div class="field"><label class="switch"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span class="switch-track"></span><span>LZO 兼容</span></label><span class="field-hint">migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no。</span></div>` : ''}
           <div class="subtle">端口、地址池、开机自启、LZO 兼容与协议参数一起保存：写配置 → 重放防火墙端口 → 重启该服务。</div>
         </div>
         ${name === 'openvpn' ? renderOpenVPNAdvancedFields(v) : ''}
         ${name === 'l2tp' ? renderL2TPAdvancedFields(v) : ''}
         ${name === 'wireguard' ? renderWireGuardAdvancedFields(v) : ''}
         <p class="form-error" id="service-advanced-error" role="alert"></p>
-        <div class="dialog-actions">
+        <div class="form-actions">
           <button type="button" id="svc-adv-cancel">取消</button>
           <button type="button" id="svc-adv-reset">恢复默认</button>
           <button type="submit" class="primary">保存并重启</button>

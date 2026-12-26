@@ -40,7 +40,7 @@ function renderSettings() {
             <input id="settings-dns" type="text" value="${esc(dns)}" placeholder="223.5.5.5, 119.29.29.29" autocomplete="off" required>
             <span class="field-hint">IPv4，逗号或空格分隔，最多 4 个。</span>
           </div>
-          <div class="field">
+          <div class="field field-sm">
             <label for="settings-panel-port">面板监听端口</label>
             <div class="password-input-line"><input id="settings-panel-port" type="number" min="1024" max="65535" step="1" value="${panelPort}" inputmode="numeric"><button type="button" id="settings-panel-port-random" title="随机生成非常用端口">随机</button></div>
             <span class="field-hint">范围 1024–65535。保存后自动放行防火墙并重启面板；当前页面会跳转到新端口。请勿与 VPN 服务端口或 500/4500 冲突。</span>
@@ -48,20 +48,20 @@ function renderSettings() {
         </div>
         <p class="subtle">保存后，DNS 或公网地址变化会重启运行中的 OpenVPN，公网地址变化还会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化时 OpenVPN 服务端证书会自动重签（沿用同一 CA），客户端重新下载配置即可使用新地址。各协议监听端口请在“服务”页面分别修改。</p>
         <p class="form-error" id="settings-error" role="alert"></p>
-        <div class="settings-actions">
+        <div class="form-actions">
+          <span class="subtle form-meta">当前管理地址：<code>${esc(host)}:${panelPort}</code></span>
           <button class="primary" type="submit" id="settings-save">保存设置</button>
-          <span class="subtle">当前管理地址：<code>${esc(host)}:${panelPort}</code></span>
         </div>
       </form>
     </section>
     <section class="section" id="entry-section">
       <div class="section-head"><h2>安全入口</h2><span class="subtle">开启后只有地址带安全入口才能打开面板，未带入口返回 404</span></div>
       <form class="panel settings-form" id="entry-form" autocomplete="off">
-        <div class="service-checks"><label class="service-check"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span>启用安全入口</span></label></div>
-        <div class="field">
+        <div class="field"><label class="switch"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span class="switch-track"></span><span>启用安全入口</span></label></div>
+        <div class="field field-md">
           <label for="entry-path">安全入口</label>
-          <div class="password-input-line"><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="至少 6 位"><button type="button" id="entry-gen">随机生成</button></div>
-          <span class="field-hint">6-32 位小写字母或数字</span>
+          <div class="password-input-line"><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="例如 k7m2p9qx"><button type="button" id="entry-gen">随机生成</button></div>
+          <span class="field-hint">6-32 位小写字母或数字；默认随机生成 8 位</span>
         </div>
         <div class="subtle copy-row">
           <span>安全访问地址：<code id="entry-url">${esc(entryUrl || '（未启用）')}</code></span>
@@ -69,7 +69,7 @@ function renderSettings() {
         </div>
         <div class="subtle">修改或重新生成后旧入口与旧访问 cookie 立即失效；当前浏览器会自动拿到新入口 cookie，其它设备需用新地址访问。</div>
         <p class="form-error" id="entry-error" role="alert"></p>
-        <div class="settings-actions"><button type="submit" class="primary" id="entry-save">保存安全入口</button></div>
+        <div class="form-actions"><button type="submit" class="primary" id="entry-save">保存安全入口</button></div>
       </form>
     </section>
     <section class="section" id="update-section">
@@ -82,8 +82,8 @@ function renderSettings() {
           ${upd.error ? `<div class="info-row"><span class="info-label">检查结果</span><span class="form-error">${esc(upd.error)}</span></div>` : ''}
         </div>
         <div class="update-actions">
-          <button type="button" id="update-check" ${updateBusy ? 'disabled' : ''}>${upd.checking ? '检查中…' : '立即检查'}</button>
-          ${updateAvailable ? `<button type="button" class="primary" id="update-apply" ${updateBusy ? 'disabled' : ''}>${upd.applying ? '更新中…' : '立即更新到 v' + esc(latestVersion)}</button>` : ''}
+          <button type="button" class="btn-sm" id="update-check" ${updateBusy ? 'disabled' : ''}>${upd.checking ? '检查中…' : '立即检查'}</button>
+          ${updateAvailable ? `<button type="button" class="primary btn-sm" id="update-apply" ${updateBusy ? 'disabled' : ''}>${upd.applying ? '更新中…' : '立即更新到 v' + esc(latestVersion)}</button>` : ''}
         </div>
         ${latestVersion ? `<details class="update-notes" ${updateAvailable ? 'open' : ''}>
           <summary>版本说明 v${esc(latestVersion)}</summary>
@@ -97,17 +97,17 @@ function renderSettings() {
     <section class="section">
       <div class="section-head"><h2>问题提示</h2><span class="subtle">页面顶部黄色提醒的显示设置</span></div>
       <div class="panel info-list">
-        <div class="info-row"><span class="info-label">已忽略的问题提示</span><span class="subtle">点击“不再提示”后当前同类问题将不再显示</span><button type="button" id="reset-dismissed-problems">恢复显示</button></div>
+        <div class="info-row"><span class="info-label">已忽略的问题提示</span><span class="subtle">点击“不再提示”后当前同类问题将不再显示</span><button type="button" class="btn-sm" id="reset-dismissed-problems">恢复显示</button></div>
       </div>
     </section>
     <section class="section">
       <div class="section-head"><h2>访问信息与凭据</h2><span class="subtle">凭据只显示在当前页面</span></div>
       <div class="panel info-list">
-        <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK。点“显示”或“复制”时才向服务端索取，并记入审计日志</span><div class="password-line"><code id="settings-compat-psk">••••••••</code><button type="button" id="toggle-settings-psk">显示</button><button type="button" id="copy-settings-psk">复制</button></div></div>
-        <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
-        <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
-        <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
-        <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
+        <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK。点“显示”或“复制”时才向服务端索取，并记入审计日志</span><div class="password-line"><code id="settings-compat-psk">••••••••</code><button type="button" class="btn-sm" id="toggle-settings-psk">显示</button><button type="button" class="btn-sm" id="copy-settings-psk">复制</button></div></div>
+        <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" class="btn-sm" data-copy="${esc(wgPublic)}">复制</button></div>
+        <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" class="btn-sm" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn btn-sm" href="/api/ca">下载 CA</a></span></div>
+        <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" class="btn-sm" id="settings-password-btn">修改密码</button></div>
+        <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" class="btn-sm" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
         <div class="info-row"><span class="info-label">数据自动备份</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天下发快照到 <code>/var/lib/router-vpn/backup/state-YYYYMMDD.json</code>（保留 7 天）</span></div>
       </div>
     </section>

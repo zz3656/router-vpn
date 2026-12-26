@@ -4,6 +4,7 @@
   .history-head { grid-template-columns: minmax(0, 1fr) auto; }
   .history-ranges { grid-column: 1 / -1; grid-row: 2; gap: 2px; }
   .history-ranges button { flex: 1 1 auto; padding: 0 8px; }
+  .health-meta { width: 100%; }
 }
 .toast-wrap { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 100; max-width: min(420px, calc(100vw - 32px)); }
 .toast { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-toast); color: var(--ink); font-size: 13px; line-height: 1.45; }
@@ -69,14 +70,13 @@
   .refresh-controls select { min-width: 58px; padding-left: 6px; padding-right: 22px; background-position: right 5px center; font-size: 12px; }
   .topbar-tools button { padding: 0 8px; }
   .topbar-actions { min-width: 0; }
-  .problem-toggle { display: inline-flex; align-items: center; min-height: 44px; margin: -13px 0 -13px 8px; padding: 13px 0; }
+  .toolbar .search { flex: 1 1 100%; max-width: none; }
+  .problem-toggle { display: inline-flex; align-items: center; min-height: var(--control-h-sm); margin-left: 8px; padding: 0 2px; }
   .problems-banner:not(.open) .problem-list { display: none; }
   .problems-banner:not(.open) .problem-summary { margin-bottom: 0; }
   .problems-banner:not(.open) { align-items: center; }
-  .problem-dismiss { min-height: 44px; }
   .problem-item { grid-template-columns: 8px minmax(0, 1fr); }
-  .problem-action { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; min-height: 44px; margin: -13px 0; padding: 13px 0; }
-  a.link:not(.problem-action), button.link-btn { padding-top: 13px; padding-bottom: 13px; margin-top: -13px; margin-bottom: -13px; }
+  .problem-action { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; min-height: var(--control-h-sm); }
   .toast-wrap { bottom: 76px; right: 16px; }
   .modal-dialog { width: calc(100vw - 24px); }
 }
@@ -85,12 +85,11 @@
   #setup-btn span, #command-btn span, #refresh-btn span { display: none; }
   .topbar-actions { gap: 2px; }
   .topbar-tools button { padding: 0 7px; font-size: 12px; }
-  .toolbar .count { width: 100%; margin-left: 0; }
+  .field-row { grid-template-columns: minmax(0, 1fr); }
   .kv { grid-template-columns: 92px minmax(0, 1fr); }
-  .users-table th:nth-child(3), .users-table td:nth-child(3),
-  .users-table th:nth-child(4), .users-table td:nth-child(4) { display: none; }
   .settings-grid { grid-template-columns: 1fr; }
   .info-row { grid-template-columns: 1fr; gap: 4px; }
+  .info-row > button { justify-self: start; }
   .traffic-summary { gap: 16px; padding: 14px; }
   .traffic-rate .value { font-size: 20px; }
   .traffic-legend { width: 100%; }
