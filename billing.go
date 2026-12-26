@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +26,10 @@ const (
 	maxRechargeAbsCents  = int64(100_000_000_000)
 	usageCursorStaleSec  = int64(300)
 	defaultBillingTZName = "Asia/Shanghai"
+
+	// defaultUsageRetentionDays keeps about 18 months of closed periods, so a
+	// yearly cycle still has its previous year available.
+	defaultUsageRetentionDays = 550
 )
 
 var usagePath = envOrDefault("ROUTER_VPN_USAGE", filepath.Join(filepath.Dir(statePath), "usage.json"))
@@ -172,32 +178,178 @@ type usageRecord struct {
 	UpdatedAt  string `json:"updated_at,omitempty"`
 }
 
-type usageStore struct {
-	Version int                                `json:"version"`
-	Periods map[string]map[string]*usageRecord `json:"periods"`
-	Cursors map[string]usageCursor             `json:"cursors"`
+// archivedUsage keeps the ledger rows of a deleted account. Without it a new
+// account reusing the name would inherit the old traffic and could be banned
+// the moment it connects.
+type archivedUsage struct {
+	Username  string      `json:"username"`
+	DeletedAt string      `json:"deleted_at"`
+	Record    usageRecord `json:"record"`
 }
+
+type usageStore struct {
+	Version  int                                `json:"version"`
+	Periods  map[string]map[string]*usageRecord `json:"periods"`
+	Cursors  map[string]usageCursor             `json:"cursors"`
+	Archived map[string][]archivedUsage         `json:"archived,omitempty"`
+}
+
+// usageSchemaVersion is the ledger format this build writes and understands.
+// A ledger from a newer build is never reinterpreted — it is treated as
+// untrusted instead.
+const usageSchemaVersion = 2
+
+// errLedgerUntrusted is returned by every write path while the ledger is in
+// the safe state, so no code can accidentally publish an empty ledger over a
+// broken one.
+var errLedgerUntrusted = errors.New("流量账本不可信，已停止写入")
 
 type UsageManager struct {
 	mu    sync.Mutex
 	path  string
 	store usageStore
+
+	untrusted       bool
+	untrustedReason string
+	lastWarnAt      time.Time
+}
+
+func newUsageStore() usageStore {
+	return usageStore{
+		Version:  usageSchemaVersion,
+		Periods:  make(map[string]map[string]*usageRecord),
+		Cursors:  make(map[string]usageCursor),
+		Archived: make(map[string][]archivedUsage),
+	}
+}
+
+// migrateUsageStore upgrades an on-disk ledger one version at a time and
+// refuses versions it does not know.
+func migrateUsageStore(st *usageStore) error {
+	if st.Version == 0 {
+		st.Version = 1 // written before the field existed
+	}
+	if st.Version > usageSchemaVersion {
+		return fmt.Errorf("账本版本 %d 高于本程序支持的 %d", st.Version, usageSchemaVersion)
+	}
+	for st.Version < usageSchemaVersion {
+		switch st.Version {
+		case 1:
+			// v2 adds the archived-records bucket for deleted accounts.
+			if st.Archived == nil {
+				st.Archived = make(map[string][]archivedUsage)
+			}
+			st.Version = 2
+		default:
+			return fmt.Errorf("缺少从账本版本 %d 升级的步骤", st.Version)
+		}
+	}
+	return nil
+}
+
+// usageMarkerPath is the file that keeps the "ledger untrusted" state across
+// restarts. Without it a corrupt ledger would look like a fresh install the
+// next time the panel starts, and every quota ban would be lifted silently.
+func usageMarkerPath(path string) string { return path + ".untrusted" }
+
+type usageMarker struct {
+	Reason     string `json:"reason"`
+	DetectedAt string `json:"detected_at"`
+}
+
+func writeUsageMarker(path, reason string) {
+	if path == "" {
+		return
+	}
+	mk := usageMarker{Reason: reason, DetectedAt: time.Now().Format(time.RFC3339)}
+	if err := store.WriteJSON(usageMarkerPath(path), mk, store.FilePerm); err != nil {
+		logBillingWarn("usage marker write failed: " + err.Error())
+	}
+}
+
+func removeUsageMarker(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.Remove(usageMarkerPath(path)); err != nil && !os.IsNotExist(err) {
+		logBillingWarn("usage marker remove failed: " + err.Error())
+	}
+}
+
+func (m *UsageManager) markUntrusted(reason string) {
+	m.untrusted = true
+	m.untrustedReason = reason
+	logBillingWarn("usage ledger untrusted: " + reason)
+}
+
+// isTrusted reports whether the ledger may be used for accounting, plus the
+// reason when it may not. An untrusted ledger stops settling, charging and
+// enforcement: existing bans stay, no new ban is invented, and nothing is
+// written over the broken file.
+func (m *UsageManager) isTrusted() (bool, string) {
+	if m == nil {
+		return true, ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.untrusted, m.untrustedReason
+}
+
+// warnUntrusted throttles the "ledger untrusted" event to once an hour; the
+// session watcher calls this every couple of seconds.
+func (m *UsageManager) warnUntrusted(now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.untrusted || now.Sub(m.lastWarnAt) < time.Hour {
+		return false
+	}
+	m.lastWarnAt = now
+	return true
 }
 
 func loadUsageManager(path string) *UsageManager {
-	m := &UsageManager{path: path}
-	m.store = usageStore{
-		Version: 1,
-		Periods: make(map[string]map[string]*usageRecord),
-		Cursors: make(map[string]usageCursor),
+	m := &UsageManager{path: path, store: newUsageStore()}
+	if path == "" {
+		return m
+	}
+	if _, err := os.Stat(usageMarkerPath(path)); err == nil {
+		var mk usageMarker
+		reason := ""
+		if err := store.ReadJSON(usageMarkerPath(path), &mk); err == nil {
+			reason = strings.TrimSpace(mk.Reason)
+		}
+		if reason == "" {
+			reason = "存在未处理的账本不可信标记"
+		}
+		m.markUntrusted(reason)
+		return m
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return m // first run: an empty ledger is the correct state
+		}
+		// Unreadable is not the same as absent. Starting from empty here would
+		// lift every quota ban, so the ledger becomes untrusted instead.
+		m.markUntrusted("读取账本失败：" + err.Error())
+		writeUsageMarker(path, m.untrustedReason)
+		return m
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		m.markUntrusted("账本文件不是 JSON 对象（可能被截断）")
+		writeUsageMarker(path, m.untrustedReason)
 		return m
 	}
 	var st usageStore
-	if err := json.Unmarshal(data, &st); err != nil {
-		logBillingWarn("usage file read failed: " + err.Error())
+	if err := json.Unmarshal(trimmed, &st); err != nil {
+		m.markUntrusted("账本文件解析失败：" + err.Error())
+		writeUsageMarker(path, m.untrustedReason)
+		return m
+	}
+	if err := migrateUsageStore(&st); err != nil {
+		m.markUntrusted(err.Error())
+		writeUsageMarker(path, m.untrustedReason)
 		return m
 	}
 	if st.Periods == nil {
@@ -206,8 +358,8 @@ func loadUsageManager(path string) *UsageManager {
 	if st.Cursors == nil {
 		st.Cursors = make(map[string]usageCursor)
 	}
-	if st.Version == 0 {
-		st.Version = 1
+	if st.Archived == nil {
+		st.Archived = make(map[string][]archivedUsage)
 	}
 	m.store = st
 	return m
@@ -223,7 +375,168 @@ func (m *UsageManager) saveLocked() error {
 	if m.path == "" {
 		return nil
 	}
+	if m.untrusted {
+		return errLedgerUntrusted
+	}
 	return store.WriteJSON(m.path, m.store, store.FilePerm)
+}
+
+// periodEndTime returns when a period key stops covering traffic. Keys whose
+// length is not encoded (the "total" package bucket and custom cycles) and
+// unparsable keys return false, so retention keeps them.
+func periodEndTime(key string, loc *time.Location) (time.Time, bool) {
+	switch {
+	case key == "total":
+		return time.Time{}, false
+	case strings.HasPrefix(key, "month:"):
+		start, err := time.ParseInLocation("2006-01", strings.TrimPrefix(key, "month:"), loc)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return start.AddDate(0, 1, 0), true
+	case strings.HasPrefix(key, "quarter:"):
+		year, quarter, ok := parseTwoInts(strings.TrimPrefix(key, "quarter:"), "-Q")
+		if !ok || quarter < 1 || quarter > 4 {
+			return time.Time{}, false
+		}
+		start := time.Date(year, time.Month((quarter-1)*3+1), 1, 0, 0, 0, 0, loc)
+		return start.AddDate(0, 3, 0), true
+	case strings.HasPrefix(key, "year:"):
+		year, err := strconv.Atoi(strings.TrimPrefix(key, "year:"))
+		if err != nil {
+			return time.Time{}, false
+		}
+		return time.Date(year+1, 1, 1, 0, 0, 0, 0, loc), true
+	case strings.HasPrefix(key, "week:"):
+		year, week, ok := parseTwoInts(strings.TrimPrefix(key, "week:"), "-W")
+		if !ok || week < 1 || week > 53 {
+			return time.Time{}, false
+		}
+		// January 4th is always in ISO week 1; walk back to its Monday.
+		jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, loc)
+		monday := jan4.AddDate(0, 0, -((int(jan4.Weekday()) + 6) % 7))
+		return monday.AddDate(0, 0, (week-1)*7+7), true
+	default:
+		// custom:<start-date> does not carry its cycle length.
+		return time.Time{}, false
+	}
+}
+
+func parseTwoInts(s, sep string) (int, int, bool) {
+	left, right, ok := strings.Cut(s, sep)
+	if !ok {
+		return 0, 0, false
+	}
+	a, err1 := strconv.Atoi(left)
+	b, err2 := strconv.Atoi(right)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return a, b, true
+}
+
+// usageRetentionDays is how long closed periods stay in the ledger. Zero or
+// negative keeps everything.
+func usageRetentionDays() int {
+	if raw := strings.TrimSpace(os.Getenv("ROUTER_VPN_USAGE_RETENTION_DAYS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			return n
+		}
+	}
+	return defaultUsageRetentionDays
+}
+
+// prunePeriodsLocked drops closed periods that are older than the retention
+// window. It never touches the current period, the "total" package bucket or
+// keys it cannot date, and returns how many buckets it removed.
+func (m *UsageManager) prunePeriodsLocked(now time.Time) int {
+	days := usageRetentionDays()
+	if days <= 0 {
+		return 0
+	}
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	loc := billingLocation()
+	removed := 0
+	for key := range m.store.Periods {
+		if end, ok := periodEndTime(key, loc); ok && end.Before(cutoff) {
+			delete(m.store.Periods, key)
+			removed++
+		}
+	}
+	for key := range m.store.Archived {
+		if end, ok := periodEndTime(key, loc); ok && end.Before(cutoff) {
+			delete(m.store.Archived, key)
+			removed++
+		}
+	}
+	return removed
+}
+
+// livePeriodKeysLocked lists the period buckets still present in the ledger.
+func (m *UsageManager) livePeriodKeysLocked() map[string]bool {
+	keys := make(map[string]bool, len(m.store.Periods))
+	for key := range m.store.Periods {
+		keys[key] = true
+	}
+	return keys
+}
+
+// cursorBelongsTo matches a cursor key against a username. The key layout
+// comes from sessionKey/usageCursorKey and must not change, or existing
+// cursors would be treated as brand-new sessions and their whole counters
+// counted again.
+func cursorBelongsTo(key, username string) bool {
+	parts := strings.Split(key, "|")
+	if len(parts) < 2 {
+		return false
+	}
+	switch parts[0] {
+	case "openvpn", "l2tp":
+		return len(parts) > 2 && parts[2] == username
+	default:
+		return parts[1] == username
+	}
+}
+
+// archiveUser moves a deleted account's ledger rows into the archive and drops
+// its cursors, so a new account with the same name starts from zero.
+func (m *UsageManager) archiveUser(username string, at time.Time) {
+	if m == nil || username == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.untrusted {
+		return
+	}
+	changed := false
+	stamp := at.UTC().Format(time.RFC3339)
+	for period, bucket := range m.store.Periods {
+		rec, ok := bucket[username]
+		if !ok {
+			continue
+		}
+		delete(bucket, username)
+		if len(bucket) == 0 {
+			delete(m.store.Periods, period)
+		}
+		m.store.Archived[period] = append(m.store.Archived[period], archivedUsage{
+			Username: username, DeletedAt: stamp, Record: *rec,
+		})
+		changed = true
+	}
+	for key := range m.store.Cursors {
+		if cursorBelongsTo(key, username) {
+			delete(m.store.Cursors, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if err := m.saveLocked(); err != nil {
+		logBillingWarn("usage archive save failed: " + err.Error())
+	}
 }
 
 func usageCursorKey(s VPNSession) string {
@@ -294,6 +607,9 @@ func (m *UsageManager) snapshot(u User, now time.Time) UsageSnapshot {
 func (m *UsageManager) markAlert(periodKey, username string, percent int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.untrusted {
+		return false
+	}
 	rec := ensureUsageRecord(&m.store, periodKey, username)
 	changed := false
 	if percent <= 80 && !rec.Alerted80 {
@@ -354,9 +670,12 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.usage == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"timezone": billingTimezoneName(), "items": []UserUsageView{}})
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"timezone": billingTimezoneName(), "ledger_trusted": true, "items": []UserUsageView{},
+		})
 		return
 	}
+	trusted, ledgerErr := a.usage.isTrusted()
 	a.mu.Lock()
 	users := append([]User(nil), a.State.Users...)
 	a.mu.Unlock()
@@ -366,9 +685,16 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		items = append(items, a.usageView(u, now))
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Username < items[j].Username })
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"timezone": billingTimezoneName(), "now": now.In(billingLocation()).Format(time.RFC3339), "items": items,
-	})
+	resp := map[string]interface{}{
+		"timezone": billingTimezoneName(), "now": now.In(billingLocation()).Format(time.RFC3339),
+		"ledger_trusted": trusted, "items": items,
+	}
+	if !trusted {
+		// Totals are unusable while the ledger is untrusted; say so instead of
+		// showing zeros as if the accounts had no traffic.
+		resp["ledger_error"] = ledgerErr
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // enrichSessionUsage adds the account/period cumulative counters to the live
@@ -398,11 +724,29 @@ func (a *App) enrichSessionUsage(sessions []VPNSession, now time.Time) {
 	}
 }
 
+// usageCharge is the cost a period has accrued so far. usage.json records what
+// is owed; state.json records what has been deducted (User.ChargedCents), so
+// the difference is what still has to be applied.
+type usageCharge struct {
+	PeriodKey string
+	CostCents int64
+}
+
 // settleUsage advances the durable usage ledger from live protocol counters.
 // It is called by the 2-second session watcher; deltas are non-negative and
 // counter resets/new sessions simply rebaseline their cursor.
+//
+// Ordering matters: the ledger is written first, then the charge is applied to
+// state.json together with its "already charged" marker. A crash in between
+// leaves the difference pending, and the next tick applies it exactly once.
 func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 	if a.usage == nil {
+		return
+	}
+	if trusted, reason := a.usage.isTrusted(); !trusted {
+		if a.usage.warnUntrusted(now) {
+			a.appendEventC("error", "billing", "流量账本不可信，已停止记账与自动封禁/解封："+reason, "usage="+usagePath)
+		}
 		return
 	}
 	a.mu.Lock()
@@ -412,7 +756,7 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 	for _, u := range users {
 		byName[u.Username] = u
 	}
-	balanceDeltas := make(map[string]int64)
+	charges := make(map[string]usageCharge)
 	a.usage.mu.Lock()
 	if a.usage.store.Periods == nil {
 		a.usage.store.Periods = make(map[string]map[string]*usageRecord)
@@ -448,12 +792,10 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 			}
 			rec.UpdatedAt = now.UTC().Format(time.RFC3339)
 			if u.PricePerGBCents > 0 {
-				total := rec.RxBytes + rec.TxBytes
-				cost := usageCostCents(total, u.PricePerGBCents)
-				if cost > rec.CostCents {
-					delta := cost - rec.CostCents
+				// The period cost only ever grows, so a price cut mid-period
+				// never refunds an already applied charge.
+				if cost := usageCostCents(rec.RxBytes+rec.TxBytes, u.PricePerGBCents); cost > rec.CostCents {
 					rec.CostCents = cost
-					balanceDeltas[u.Username] += delta
 				}
 			}
 			dirty = true
@@ -495,6 +837,9 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 		if rec.TxBytes < cur.Tx {
 			addBytes(0, cur.Tx-rec.TxBytes)
 		}
+		if u.PricePerGBCents > 0 {
+			charges[u.Username] = usageCharge{PeriodKey: periodKey, CostCents: rec.CostCents}
+		}
 	}
 	cutoff := now.Unix() - usageCursorStaleSec
 	for key, c := range a.usage.store.Cursors {
@@ -503,41 +848,63 @@ func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
 			dirty = true
 		}
 	}
+	if a.usage.prunePeriodsLocked(now) > 0 {
+		dirty = true
+	}
+	saveErr := error(nil)
 	if dirty {
-		if err := a.usage.saveLocked(); err != nil {
-			logBillingWarn("usage save failed: " + err.Error())
+		saveErr = a.usage.saveLocked()
+		if saveErr != nil {
+			logBillingWarn("usage save failed: " + saveErr.Error())
 		}
 	}
+	livePeriods := a.usage.livePeriodKeysLocked()
 	a.usage.mu.Unlock()
 
-	for username, cost := range balanceDeltas {
-		if cost > 0 {
-			a.addBalance(username, -cost)
-		}
+	if saveErr != nil {
+		// Nothing durable to charge against: applying the cost now could be
+		// lost or repeated after a restart. The next tick retries from the
+		// in-memory ledger, and enforcement waits for a ledger that persists.
+		return
 	}
+	a.applyUsageCharges(charges, livePeriods)
 	a.enforceBilling(now)
 }
 
-func (a *App) addBalance(username string, deltaCents int64) {
-	if deltaCents == 0 {
-		return
-	}
+// applyUsageCharges deducts the part of each period cost that has not been
+// charged yet and records the new marker in the same state.json write, so the
+// balance and the marker can never disagree. Markers for periods that no
+// longer exist in the ledger are dropped in the same pass.
+func (a *App) applyUsageCharges(charges map[string]usageCharge, livePeriods map[string]bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	idx := -1
+	snap := a.snapshotLocked()
+	changed := false
 	for i := range a.State.Users {
-		if a.State.Users[i].Username == username {
-			idx = i
-			break
+		u := &a.State.Users[i]
+		if ch, ok := charges[u.Username]; ok {
+			if pending := ch.CostCents - u.ChargedCents[ch.PeriodKey]; pending > 0 {
+				u.BalanceCents -= pending
+				if u.ChargedCents == nil {
+					u.ChargedCents = make(map[string]int64)
+				}
+				u.ChargedCents[ch.PeriodKey] = ch.CostCents
+				changed = true
+			}
+		}
+		for key := range u.ChargedCents {
+			if !livePeriods[key] {
+				delete(u.ChargedCents, key)
+				changed = true
+			}
 		}
 	}
-	if idx < 0 {
+	if !changed {
 		return
 	}
-	snap := a.snapshotLocked()
-	a.State.Users[idx].BalanceCents += deltaCents
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
+		logBillingWarn("usage charge save failed: " + err.Error())
 	}
 }
 
@@ -601,6 +968,11 @@ func (a *App) setBillingEnabled(username string, enable bool, reason, message st
 
 func (a *App) enforceBilling(now time.Time) {
 	if a.usage == nil {
+		return
+	}
+	if trusted, _ := a.usage.isTrusted(); !trusted {
+		// An untrusted ledger shows every total as zero, which would lift
+		// existing bans and invent none. Leave accounts exactly as they are.
 		return
 	}
 	a.mu.Lock()

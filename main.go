@@ -201,6 +201,13 @@ type User struct {
 	DisabledReason  string `json:"disabled_reason,omitempty"` // "quota" or "balance"
 	BillingRuleID   string `json:"billing_rule_id,omitempty"`
 
+	// ChargedCents records how much of each period's usage cost has already
+	// been deducted from BalanceCents, keyed by period key. The marker moves
+	// in the same atomic state.json write as the balance, so a crash can
+	// neither lose a charge nor charge twice: usage.json holds the cost owed,
+	// state.json holds the cost applied, and the difference is retried.
+	ChargedCents map[string]int64 `json:"charged_cents,omitempty"`
+
 	// AllowedServices restricts which VPN protocols this account may use.
 	// Empty means all services for legacy users; new accounts must choose at
 	// least one. MaxSessions caps concurrent OpenVPN + L2TP dial sessions
@@ -341,8 +348,12 @@ func main() {
 		if err := restoreData(os.Args[2]); err != nil {
 			log.Fatalf("restore failed: %v", err)
 		}
+	case "ledger-reset":
+		if err := resetLedger(); err != nil {
+			log.Fatalf("ledger reset failed: %v", err)
+		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>|snapshot|restore <snapshot-dir>]")
+		fmt.Fprintln(os.Stderr, "usage: router-vpn [init|repair|serve|auth-file <file>|snapshot|restore <snapshot-dir>|ledger-reset]")
 		os.Exit(2)
 	}
 }
@@ -413,6 +424,9 @@ func serve() {
 		}
 	}
 	a.usage = loadUsageManager(usagePath)
+	if trusted, reason := a.usage.isTrusted(); !trusted {
+		a.appendEventC("error", "billing", "流量账本不可信，已停止记账与自动封禁/解封："+reason, "usage="+usagePath)
+	}
 	a.system = newSystemSamplerWithHistory(historyPath)
 	if cached := loadUpdateCache(); cached.CheckedAt != "" || cached.LatestVersion != "" {
 		a.update = UpdateStatus{
