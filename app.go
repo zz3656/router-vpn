@@ -145,8 +145,13 @@ func loadApp() (*App, error) {
 			log.Printf("state migration save warning: %v", err)
 		}
 		if serviceProvisioned(st, "openvpn") {
-			if err := writeOpenVPNServerConfig(st); err != nil {
-				log.Printf("state migration OpenVPN config warning: %v", err)
+			certChanged, werr := writeOpenVPNServerConfig(st)
+			if werr != nil {
+				log.Printf("state migration OpenVPN config warning: %v", werr)
+			} else if certChanged && isActive("router-vpn-openvpn.service") {
+				if rerr := restartUnit("router-vpn-openvpn.service"); rerr != nil {
+					log.Printf("state migration OpenVPN restart warning: %v", rerr)
+				}
 			}
 		}
 		if serviceProvisioned(st, "l2tp") {

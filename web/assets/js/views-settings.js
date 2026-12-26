@@ -45,7 +45,7 @@ function renderSettings() {
             <span class="field-hint">范围 1024–65535。保存后自动放行防火墙并重启面板；当前页面会跳转到新端口。请勿与 VPN 服务端口或 500/4500 冲突。</span>
           </div>
         </div>
-        <p class="subtle">保存后，DNS 变化会重启运行中的 OpenVPN，公网地址变化会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化不会自动重新签发 OpenVPN 服务端证书。各协议监听端口请在“服务”页面分别修改。</p>
+        <p class="subtle">保存后，DNS 或公网地址变化会重启运行中的 OpenVPN，公网地址变化还会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化时 OpenVPN 服务端证书会自动重签（沿用同一 CA），客户端重新下载配置即可使用新地址。各协议监听端口请在“服务”页面分别修改。</p>
         <p class="form-error" id="settings-error" role="alert"></p>
         <div class="settings-actions">
           <button class="primary" type="submit" id="settings-save">保存设置</button>

@@ -87,10 +87,18 @@ func serve() {
 		// (for example the L2TP ppp options) in sync on existing installs.
 		// The VPN daemons are not restarted here; pppd reads its options file
 		// per new L2TP session and the ip-up hook is picked up dynamically.
+		// Exception: when public_host changed under an older build and the
+		// OpenVPN server cert had to be re-signed, restart OpenVPN so it loads
+		// the new cert.
 		// 未启用的协议尚未生成密钥/证书，不提前写配置（在首次向导或服务页启用时生成）。
 		if serviceProvisioned(a.State, "openvpn") {
-			if err := writeOpenVPNServerConfig(a.State); err != nil {
-				log.Printf("sync OpenVPN config warning: %v", err)
+			certChanged, werr := writeOpenVPNServerConfig(a.State)
+			if werr != nil {
+				log.Printf("sync OpenVPN config warning: %v", werr)
+			} else if certChanged && isActive("router-vpn-openvpn.service") {
+				if rerr := restartUnit("router-vpn-openvpn.service"); rerr != nil {
+					log.Printf("sync OpenVPN restart warning: %v", rerr)
+				}
 			}
 		}
 		if serviceProvisioned(a.State, "l2tp") {

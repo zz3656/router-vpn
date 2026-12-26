@@ -157,9 +157,10 @@ func ServiceActionPlan(name, action string, provisioned bool) sysops.Plan {
 }
 
 // PlanForSettingsChange 算出全局设置保存会重写哪些文件、重启哪些守护进程。
-// 端口变了才需要重载 NAT（nat.sh 里写着端口）；公网地址/DNS 变化分别只影响
-// L2TP（left=公网地址）与 OpenVPN（推送 DNS）。面板端口变化不在计划里执行
-// （由调用方在响应写完后异步重启面板），只作为影响说明。
+// 端口变了才需要重载 NAT（nat.sh 里写着端口）；DNS 变化影响 OpenVPN 推送，
+// 公网地址变化影响 OpenVPN 服务端证书 SAN 与 L2TP（left=公网地址），两者都
+// 需要重启运行中的 OpenVPN；面板端口变化不在计划里执行（由调用方在响应写完后
+// 异步重启面板），只作为影响说明。
 func PlanForSettingsChange(changed []string, active map[string]bool, panelPort int) sysops.Plan {
 	plan := sysops.NewPlan()
 	plan.Files = AllManagedFiles()
@@ -172,7 +173,7 @@ func PlanForSettingsChange(changed []string, active map[string]bool, panelPort i
 			Note:       "重载 NAT 与防火墙规则",
 		})
 	}
-	if has("openvpn_port") || has("dns") {
+	if has("openvpn_port") || has("dns") || has("public_host") {
 		for _, u := range Units("openvpn") {
 			if active[u] {
 				plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionRestart, DropsSessions: true, Note: "OpenVPN 客户端会断开并自动重连"})
