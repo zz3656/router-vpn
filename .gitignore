@@ -58,3 +58,4 @@ dev/deploy.sh
 dev/install-admin-helper.sh
 dev/reset-password.sh
 dev/router-vpn-admin
+docs/deploy-test-*.md
