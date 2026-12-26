@@ -44,4 +44,4 @@ jobs:
         run: go test ./...
 
       - name: Build Linux amd64 binary
-        run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tmp/router-vpn-linux-amd64 .
+        run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tmp/router-vpn-linux-amd64 ./cmd/router-vpn

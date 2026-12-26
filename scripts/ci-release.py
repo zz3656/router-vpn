@@ -5,7 +5,7 @@
 - 破坏性变更（BREAKING CHANGE / 类型后带 ! / 提到“破坏性”）：major +1
 - 新增功能（feat: 或包含 新增/增加/支持、add/feature 等）：minor +1
 - 修复（fix:）：patch +1
-- 仅 docs:/chore:/test: 等非 feat/fix 提交（且无破坏性变更）：不发版（skip=true，version.go 不变），
+- 仅 docs:/chore:/test: 等非 feat/fix 提交（且无破坏性变更）：不发版（skip=true，internal/app/version.go 不变），
   这些提交留到下一次 feat/fix 发布时一起写入 Release Notes。
 
 生成的 Release Notes 只包含有内容的分类（破坏性变更 / 新增与更新 / 修复内容 / 其他更新）；
@@ -38,10 +38,10 @@ def latest_release_tag():
 
 
 def base_version_from_go():
-    text = Path("version.go").read_text(encoding="utf-8")
+    text = Path("internal/app/version.go").read_text(encoding="utf-8")
     m = VERSION_GO_RE.search(text)
     if not m:
-        raise SystemExit("version.go 中找不到 var version = \"x.y.z\"")
+        raise SystemExit("internal/app/version.go 中找不到 var version = \"x.y.z\"")
     return m.group(1)
 
 
@@ -178,12 +178,12 @@ def main():
         if latest:
             next_version = bump(latest[1:], commits)
         else:
-            # 首次发布使用 version.go 中的基准版本，不额外递增
+            # 首次发布使用 internal/app/version.go 中的基准版本，不额外递增
             next_version = base_version_from_go()
         version = next_version
         notes = build_notes(commits)
         if args.write_version:
-            p = Path("version.go")
+            p = Path("internal/app/version.go")
             text = p.read_text(encoding="utf-8")
             new_text = VERSION_GO_RE.sub(f'var version = "{version}"', text, count=1)
             p.write_text(new_text, encoding="utf-8")

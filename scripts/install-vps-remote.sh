@@ -45,10 +45,38 @@ detect_public_host() {
   printf '%s' "$ip"
 }
 
+STATE="/var/lib/router-vpn/state.json"
+STATE_BIN="/opt/router-vpn/router-vpn"
+
+# state_info_field KEY：读取 state 字段并打印值（取不到时输出空）。
+# state.json 是 AES-256-GCM 密文（RVENC1 头），不能再 grep/sed 明文 JSON，所以优先
+# 调用已安装二进制的 `router-vpn info`；旧版本二进制没有该子命令时返回空，
+# 由调用方回退到旧版明文 state 的正则解析。
+state_info_field() {
+  local key="$1"
+  if [ -f "$STATE" ] && [ -x "$STATE_BIN" ]; then
+    "$STATE_BIN" info 2>/dev/null | awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' || true
+  fi
+}
+
+# 系统更新（--system-update）：刷新软件源并升级已安装的软件包，非交互执行。
+run_system_update() {
+  echo "==> 更新系统软件源与已安装软件包（apt-get update && apt-get upgrade）"
+  export DEBIAN_FRONTEND=noninteractive
+  export NEEDRESTART_MODE=a
+  apt-get update
+  # 配置文件冲突一律保留本机现有版本，避免 upgrade 卡在 dpkg 询问上
+  apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+  if [ -f /var/run/reboot-required ]; then
+    echo "提示：部分系统更新需要重启 VPS 后才会完全生效（存在 /var/run/reboot-required）"
+  fi
+}
+
 usage() {
   cat <<'EOF'
 用法: install-vps-remote.sh [--host <公网IP或域名>] --binary <router-vpn二进制路径> [--panel-port <端口>]
                             [--admin-user <用户名>] [--admin-password <密码>] [--entry <安全入口>]
+                            [--system-update]
       install-vps-remote.sh --uninstall [--purge]
 
   --host            可选，写入 public_host；默认自动识别本机公网 IPv4
@@ -57,6 +85,7 @@ usage() {
   --admin-user      可选，首次安装的管理员用户名；默认 admin（2-32 位字母、数字、下划线、点或短横线）
   --admin-password  可选，首次安装的管理员密码；默认随机生成（4-64 位，不含空白/引号/反斜杠）
   --entry           可选，首次安装的安全入口；默认随机 8 位（6-32 位小写字母或数字，不可为 api/assets）
+  --system-update   安装/升级前先更新系统：apt-get update 刷新软件源 + apt-get upgrade 升级已安装软件包（非交互）
   --uninstall       卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
   --purge           与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
 
@@ -71,6 +100,19 @@ uninstall_routervpn() {
   local purge="$1"
   local state_file="/var/lib/router-vpn/state.json"
   local data_dir="/var/lib/router-vpn"
+
+  # 必须在删除 /opt/router-vpn 之前读取 state（加密 state 只能靠已安装二进制解密）
+  local ports="" key v
+  for key in panel_port openvpn_port l2tp_port wireguard_port; do
+    v="$(state_info_field "$key")"
+    if [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 1 ]; then
+      ports+="$v "
+    fi
+  done
+  if [ -z "$ports" ] && [ -f "$state_file" ]; then
+    # 旧版明文 state（或旧二进制没有 info 子命令）的回退解析
+    ports="$(sed -n 's/.*"\(panel_port\|openvpn_port\|l2tp_port\|wireguard_port\)"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\2/p' "$state_file" | sort -u | tr '\n' ' ')"
+  fi
 
   echo "==> 停止并禁用服务"
   for svc in router-vpn.service router-vpn-openvpn.service router-vpn-nat.service \
@@ -118,10 +160,6 @@ uninstall_routervpn() {
   ip rule del from 10.77.0.0/24 lookup main pref 8002 >/dev/null 2>&1 || true
 
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    local ports=""
-    if [ -f "$state_file" ]; then
-      ports="$(sed -n 's/.*"\(panel_port\|openvpn_port\|l2tp_port\|wireguard_port\)"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\2/p' "$state_file" | sort -u | tr '\n' ' ')"
-    fi
     for p in $ports 8080 1194 1701 51820 500 4500; do
       ufw --force delete allow "$p/tcp" >/dev/null 2>&1 || true
       ufw --force delete allow "$p/udp" >/dev/null 2>&1 || true
@@ -153,6 +191,7 @@ ADMIN_PASSWORD=""
 ENTRY_PATH=""
 UNINSTALL=0
 PURGE=0
+SYSTEM_UPDATE=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -162,6 +201,7 @@ while [ "$#" -gt 0 ]; do
     --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
     --admin-password) ADMIN_PASSWORD="${2:-}"; shift 2 ;;
     --entry) ENTRY_PATH="${2:-}"; shift 2 ;;
+    --system-update) SYSTEM_UPDATE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -174,6 +214,10 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+if [ "$UNINSTALL" -eq 1 ] && [ "$SYSTEM_UPDATE" -eq 1 ]; then
+  echo "--system-update 只能用于安装/升级，不能与 --uninstall 一起使用" >&2
+  exit 2
+fi
 if [ "$UNINSTALL" -eq 1 ]; then
   uninstall_routervpn "$PURGE"
   exit 0
@@ -232,10 +276,16 @@ if ! command -v apt-get >/dev/null 2>&1; then
   exit 1
 fi
 
+APT_UPDATED=0
+if [ "$SYSTEM_UPDATE" -eq 1 ]; then
+  run_system_update
+  APT_UPDATED=1
+fi
+
 echo "==> 安装系统依赖"
 DEPS=(
   openvpn strongswan-charon strongswan-starter strongswan-swanctl
-  xl2tpd ppp wireguard-tools iptables openssl ca-certificates
+  xl2tpd ppp wireguard-tools iptables openssl ca-certificates curl iproute2 iputils-ping
 )
 MISSING=()
 for pkg in "${DEPS[@]}"; do
@@ -245,7 +295,9 @@ for pkg in "${DEPS[@]}"; do
 done
 if [ "${#MISSING[@]}" -gt 0 ]; then
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update
+  if [ "$APT_UPDATED" -eq 0 ]; then
+    apt-get update
+  fi
   apt-get install -y "${MISSING[@]}"
 else
   echo "依赖均已安装，跳过 apt-get"
@@ -260,7 +312,6 @@ if [ -x /opt/router-vpn/router-vpn ]; then
 fi
 install -m 0755 "$BINARY" /opt/router-vpn/router-vpn
 
-STATE="/var/lib/router-vpn/state.json"
 FRESH=0
 if [ ! -f "$STATE" ]; then
   FRESH=1
@@ -288,17 +339,27 @@ else
   fi
 fi
 
+# state.json 是密文，后续的协议启用状态 / 面板端口 / 安全入口都靠 `router-vpn info` 读取。
+# 这里先确认二进制支持 info 且能解开 state（例如在线安装时 Release 资产过旧会在这里明确报错，
+# 而不是把未启用的协议服务也一起启动）。
+if ! "$STATE_BIN" info >/dev/null 2>&1; then
+  echo "无法读取 $STATE（router-vpn info 失败）：请确认安装的二进制是支持 info 子命令的新版本，且 state.key 存在可读" >&2
+  exit 1
+fi
+
 systemctl daemon-reload
 
 # 按 state 中的 enabled_services 决定启用/启动哪些协议服务（旧版无该映射时视为全部启用）。
 # 全新安装时 enabled_services 全为 false，只启动面板与 NAT；协议由首次登录向导选择后启用。
-HAS_ENABLED_MAP=0
-if grep -q '"enabled_services"[[:space:]]*:[[:space:]]*{' "$STATE" 2>/dev/null; then
-  HAS_ENABLED_MAP=1
-fi
+# state.json 是密文，先通过 `router-vpn info` 读取；读不到再回退到旧版明文 state 解析。
 svc_enabled_in_state() {
-  if [ "$HAS_ENABLED_MAP" -eq 0 ]; then return 0; fi
-  grep -q "\"$1\"[[:space:]]*:[[:space:]]*true" "$STATE" 2>/dev/null
+  local name="$1" v=""
+  v="$(state_info_field "enabled_${name}")"
+  if [ -n "$v" ]; then
+    if [ "$v" = "1" ]; then return 0; else return 1; fi
+  fi
+  if ! grep -q '"enabled_services"[[:space:]]*:[[:space:]]*{' "$STATE" 2>/dev/null; then return 0; fi
+  grep -q "\"$name\"[[:space:]]*:[[:space:]]*true" "$STATE" 2>/dev/null
 }
 START_UNITS=(router-vpn-nat.service router-vpn.service)
 if svc_enabled_in_state openvpn; then START_UNITS+=(router-vpn-openvpn.service); fi
@@ -319,6 +380,10 @@ else
 fi
 
 if [ -z "$PANEL_PORT" ]; then
+  PANEL_PORT="$(state_info_field panel_port)"
+fi
+if ! [[ "$PANEL_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_PORT" -lt 1024 ]; then
+  # 旧版明文 state 回退
   PANEL_PORT="$(sed -n 's/.*"panel_port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$STATE" 2>/dev/null | head -n1 || true)"
 fi
 if [ -z "$PANEL_PORT" ]; then
@@ -356,9 +421,16 @@ if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi
 
+ENTRY_PATH_INFO="$(state_info_field entry_path)"
+ENTRY_ENABLED_INFO="$(state_info_field entry_enabled)"
 ENTRY_PATH="$(sed -n 's/.*"entry_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE" 2>/dev/null | head -n1 || true)"
+if [ -n "$ENTRY_PATH_INFO" ]; then
+  ENTRY_PATH="$ENTRY_PATH_INFO"
+fi
 ENTRY_ENABLED=0
-if grep -q '"entry_enabled"[[:space:]]*:[[:space:]]*true' "$STATE" 2>/dev/null; then
+if [ "$ENTRY_ENABLED_INFO" = "1" ]; then
+  ENTRY_ENABLED=1
+elif [ -z "$ENTRY_ENABLED_INFO" ] && grep -q '"entry_enabled"[[:space:]]*:[[:space:]]*true' "$STATE" 2>/dev/null; then
   ENTRY_ENABLED=1
 fi
 PANEL_PASSWORD=""

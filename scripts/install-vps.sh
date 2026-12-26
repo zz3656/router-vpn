@@ -9,6 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE_SCRIPT="$ROOT/scripts/install-vps-remote.sh"
 BINARY="$ROOT/dist/router-vpn"
+BINARY_EXPLICIT=0
 TARGET=""
 HOST=""
 PANEL_PORT=""
@@ -17,6 +18,7 @@ ADMIN_PASSWORD=""
 ENTRY_PATH=""
 UNINSTALL=0
 PURGE=0
+SYSTEM_UPDATE=0
 HAS_ARGS=0
 
 usage() {
@@ -24,6 +26,7 @@ usage() {
 用法: scripts/install-vps.sh <root@VPS_IP>                              # 交互菜单：1 安装  2 更新  3 卸载  0 退出
       scripts/install-vps.sh <root@VPS_IP> [--host 公网IP或域名] [--panel-port 端口] [--binary 路径]
                             [--admin-user 用户名] [--admin-password 密码] [--entry 安全入口]
+                            [--system-update]
       scripts/install-vps.sh <root@VPS_IP> --uninstall [--purge]
 
   （不给动作参数且存在终端时显示交互菜单；带参数或无终端时直接执行对应动作）
@@ -34,6 +37,7 @@ usage() {
   --admin-user      首次安装管理员用户名；默认 admin（2-32 位字母、数字、下划线、点或短横线）
   --admin-password  首次安装管理员密码；默认随机生成（4-64 位，不含空白/引号/反斜杠；自定义后首次登录无需强制改密）
   --entry           首次安装安全入口；默认随机 8 位（6-32 位小写字母或数字，不可为 api/assets）
+  --system-update   安装/升级前先更新系统：apt-get update 刷新软件源 + apt-get upgrade 升级已安装软件包（非交互）
   --uninstall       卸载 RouterVPN（停止并移除服务/程序/VPN 配置/NAT 与 UFW 规则），保留 /var/lib/router-vpn 数据
   --purge           与 --uninstall 一起使用：同时删除 /var/lib/router-vpn 数据（用户、计费、日志、历史）
 
@@ -84,7 +88,8 @@ while [ "$#" -gt 0 ]; do
     --admin-user) ADMIN_USER="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --admin-password) ADMIN_PASSWORD="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --entry) ENTRY_PATH="${2:-}"; HAS_ARGS=1; shift 2 ;;
-    --binary) BINARY="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --binary) BINARY="${2:-}"; BINARY_EXPLICIT=1; HAS_ARGS=1; shift 2 ;;
+    --system-update) SYSTEM_UPDATE=1; HAS_ARGS=1; shift ;;
     --uninstall) UNINSTALL=1; HAS_ARGS=1; shift ;;
     --purge) PURGE=1; HAS_ARGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -108,6 +113,10 @@ if ! [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
   exit 2
 fi
 validate_install_options
+if [ "$UNINSTALL" -eq 1 ] && [ "$SYSTEM_UPDATE" -eq 1 ]; then
+  echo "--system-update 只能用于安装/升级，不能与 --uninstall 一起使用" >&2
+  exit 2
+fi
 if [ ! -f "$REMOTE_SCRIPT" ]; then
   echo "缺少远程脚本: $REMOTE_SCRIPT" >&2
   exit 1
@@ -208,6 +217,16 @@ prompt_install_options() {
   echo
 }
 
+prompt_system_update() {
+  local v
+  printf '\n  是否先更新系统（apt update 刷新软件源 + apt upgrade 升级已装软件）? [y/N]: '
+  IFS= read -r v </dev/tty || v=""
+  case "$(printf '%s' "$v" | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in
+    y|yes) SYSTEM_UPDATE=1 ;;
+    *) SYSTEM_UPDATE=0 ;;
+  esac
+}
+
 HAS_TTY=0
 if ( : </dev/tty ) 2>/dev/null; then
   HAS_TTY=1
@@ -219,16 +238,33 @@ if [ "$HAS_ARGS" -eq 0 ] && [ "$HAS_TTY" -eq 1 ]; then
     prompt_install_options
     validate_install_options
   fi
+  if [ "$UNINSTALL" -eq 0 ]; then
+    prompt_system_update
+  fi
   if [ "${ROUTER_VPN_DRY_RUN:-0}" = "1" ]; then
     DRY_PW="auto"
     if [ -n "$ADMIN_PASSWORD" ]; then DRY_PW="set"; fi
-    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE} PANEL_PORT=${PANEL_PORT:-auto} ADMIN_USER=${ADMIN_USER:-auto} ADMIN_PASSWORD=${DRY_PW} ENTRY_PATH=${ENTRY_PATH:-auto}"
+    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE} SYSTEM_UPDATE=${SYSTEM_UPDATE} PANEL_PORT=${PANEL_PORT:-auto} ADMIN_USER=${ADMIN_USER:-auto} ADMIN_PASSWORD=${DRY_PW} ENTRY_PATH=${ENTRY_PATH:-auto}"
     exit 0
   fi
 fi
 
-if [ "$UNINSTALL" -eq 0 ] && [ ! -x "$BINARY" ]; then
-  echo "==> 未找到 dist/router-vpn，自动构建 Linux amd64 二进制"
+NEED_BUILD=0
+if [ "$UNINSTALL" -eq 0 ] && [ "$BINARY_EXPLICIT" -eq 0 ]; then
+  if [ ! -x "$BINARY" ]; then
+    NEED_BUILD=1
+    echo "==> 未找到 dist/router-vpn，自动构建 Linux amd64 二进制"
+  else
+    # 默认的 dist/router-vpn 可能来自旧代码：任一 Go 源文件 / go.mod / web 资源比它新就重建
+    NEWER="$(find "$ROOT" \( -path "$ROOT/.git" -o -path "$ROOT/.toolchain" -o -path "$ROOT/dist" -o -path "$ROOT/dev" -o -path "$ROOT/docs" \) -prune -o \
+      -type f \( -name '*.go' -o -name 'go.mod' -o -path "$ROOT/web/*" \) -newer "$BINARY" -print 2>/dev/null | head -n1 || true)"
+    if [ -n "$NEWER" ]; then
+      NEED_BUILD=1
+      echo "==> 源码比 dist/router-vpn 新，重新构建 Linux amd64 二进制"
+    fi
+  fi
+fi
+if [ "$NEED_BUILD" -eq 1 ]; then
   GO=""
   if [ -x "$ROOT/.toolchain/go/bin/go" ]; then
     GO="$ROOT/.toolchain/go/bin/go"
@@ -239,7 +275,8 @@ if [ "$UNINSTALL" -eq 0 ] && [ ! -x "$BINARY" ]; then
     echo "找不到 go 工具链，请先安装 Go 或通过 --binary 指定现成二进制" >&2
     exit 1
   fi
-  (cd "$ROOT" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GO" build -trimpath -ldflags '-s -w' -o "$BINARY" .)
+  mkdir -p "$(dirname "$BINARY")"
+  (cd "$ROOT" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GO" build -trimpath -ldflags '-s -w' -o "$BINARY" ./cmd/router-vpn)
 fi
 
 if [ "$UNINSTALL" -eq 0 ] && [ "$PURGE" -eq 1 ]; then
@@ -272,6 +309,9 @@ else
   fi
   if [ -n "$ENTRY_PATH" ]; then
     REMOTE_ARGS+=(--entry "$ENTRY_PATH")
+  fi
+  if [ "$SYSTEM_UPDATE" -eq 1 ]; then
+    REMOTE_ARGS+=(--system-update)
   fi
 fi
 REMOTE_CMD="bash /tmp/router-vpn-install/install-vps-remote.sh"

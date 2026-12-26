@@ -16,6 +16,7 @@ ADMIN_PASSWORD=""
 ENTRY_PATH=""
 UNINSTALL=0
 PURGE=0
+SYSTEM_UPDATE=0
 HAS_ARGS=0
 
 usage() {
@@ -23,17 +24,18 @@ usage() {
 用法: install-vps-online.sh                     # 进入交互菜单：1 安装  2 更新  3 卸载  0 退出
       install-vps-online.sh [--host <公网IP或域名>] [--panel-port <端口>]
                             [--admin-user <用户名>] [--admin-password <密码>] [--entry <安全入口>]
-                            [--repo owner/repo] [--ref main]
+                            [--system-update] [--repo owner/repo] [--ref main]
       install-vps-online.sh --uninstall [--purge]
 
-  （无参数且存在终端时显示交互菜单，选 1 安装且为全新安装时会询问以下可选项，回车即默认值；
-    带参数或非交互环境则直接执行对应动作）
+  （无参数且存在终端时显示交互菜单，选 1 安装或 2 更新时会询问是否先更新系统，
+    全新安装还会询问以下可选项，回车即默认值；带参数或非交互环境则直接执行对应动作）
 
   --host            可选，写入 public_host；默认自动识别本机公网 IPv4
   --panel-port      可选，首次安装面板端口；默认自动判断（8080 可用则 8080，否则随机非常用端口）
   --admin-user      可选，首次安装管理员用户名；默认 admin（2-32 位字母、数字、下划线、点或短横线）
   --admin-password  可选，首次安装管理员密码；默认随机生成（4-64 位，不含空白/引号/反斜杠；自定义后首次登录无需强制改密）
   --entry           可选，首次安装安全入口；默认随机 8 位（6-32 位小写字母或数字，不可为 api/assets）
+  --system-update   安装/升级前先更新系统：apt-get update 刷新软件源 + apt-get upgrade 升级已安装软件包（非交互）
   --repo            默认 zz3656/router-vpn
   --ref             默认 main（用于获取安装脚本）
   --asset           默认 router-vpn-linux-amd64（GitHub Release 资产名）
@@ -56,6 +58,7 @@ while [ "$#" -gt 0 ]; do
     --repo) REPO="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --ref) REF="${2:-}"; HAS_ARGS=1; shift 2 ;;
     --asset) ASSET_NAME="${2:-}"; HAS_ARGS=1; shift 2 ;;
+    --system-update) SYSTEM_UPDATE=1; HAS_ARGS=1; shift ;;
     --uninstall) UNINSTALL=1; HAS_ARGS=1; shift ;;
     --purge) PURGE=1; HAS_ARGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -95,6 +98,10 @@ validate_install_options() {
   fi
 }
 validate_install_options
+if [ "$UNINSTALL" -eq 1 ] && [ "$SYSTEM_UPDATE" -eq 1 ]; then
+  echo "--system-update 只能用于安装/升级，不能与 --uninstall 一起使用" >&2
+  exit 2
+fi
 
 if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
   echo "--repo 格式应为 owner/repo" >&2
@@ -200,6 +207,16 @@ prompt_install_options() {
   echo
 }
 
+prompt_system_update() {
+  local v
+  printf '\n  是否先更新系统（apt update 刷新软件源 + apt upgrade 升级已装软件）? [y/N]: '
+  IFS= read -r v </dev/tty || v=""
+  case "$(printf '%s' "$v" | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in
+    y|yes) SYSTEM_UPDATE=1 ;;
+    *) SYSTEM_UPDATE=0 ;;
+  esac
+}
+
 HAS_TTY=0
 if ( : </dev/tty ) 2>/dev/null; then
   HAS_TTY=1
@@ -211,10 +228,13 @@ if [ "$HAS_ARGS" -eq 0 ] && [ "$HAS_TTY" -eq 1 ]; then
     prompt_install_options
     validate_install_options
   fi
+  if [ "$UNINSTALL" -eq 0 ]; then
+    prompt_system_update
+  fi
   if [ "${ROUTER_VPN_DRY_RUN:-0}" = "1" ]; then
     DRY_PW="auto"
     if [ -n "$ADMIN_PASSWORD" ]; then DRY_PW="set"; fi
-    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE} PANEL_PORT=${PANEL_PORT:-auto} ADMIN_USER=${ADMIN_USER:-auto} ADMIN_PASSWORD=${DRY_PW} ENTRY_PATH=${ENTRY_PATH:-auto}"
+    echo "[dry-run] UNINSTALL=${UNINSTALL} PURGE=${PURGE} SYSTEM_UPDATE=${SYSTEM_UPDATE} PANEL_PORT=${PANEL_PORT:-auto} ADMIN_USER=${ADMIN_USER:-auto} ADMIN_PASSWORD=${DRY_PW} ENTRY_PATH=${ENTRY_PATH:-auto}"
     exit 0
   fi
 fi
@@ -302,6 +322,9 @@ if [ -n "$ADMIN_PASSWORD" ]; then
 fi
 if [ -n "$ENTRY_PATH" ]; then
   REMOTE_ARGS+=(--entry "$ENTRY_PATH")
+fi
+if [ "$SYSTEM_UPDATE" -eq 1 ]; then
+  REMOTE_ARGS+=(--system-update)
 fi
 echo "==> 执行远程安装/升级"
 bash "${TMP_DIR}/install-vps-remote.sh" "${REMOTE_ARGS[@]}"
