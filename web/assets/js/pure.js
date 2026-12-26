@@ -11,6 +11,26 @@
       return DEFAULT_SERVICE_PORTS[key] || 0;
     }
 
+    // ---- 通用格式化（转义 / 字节 / 时间）----
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function fmtBytes(n) {
+      n = Number(n) || 0;
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+      return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function fmtTime(value) {
+      if (!value) return '—';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return value;
+      return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+
     function rateToKbps(value, unit) {
       const n = Number(value || 0);
       if (!Number.isFinite(n) || n <= 0) return 0;
@@ -237,4 +257,33 @@
         lines,
         text: lines.join('；'),
       };
+    }
+
+    // 更新说明（Markdown 子集）→ 安全 HTML：先转义再套行内标记，链接只允许 http(s)。
+    function releaseNotesHTML(md) {
+      const text = String(md || '').replace(/\r/g, '').trim();
+      if (!text) return '<p class="subtle">该版本没有填写更新说明。</p>';
+      const inline = (s) => esc(s)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      let html = '';
+      let inList = false;
+      const closeList = () => { if (inList) { html += '</ul>'; inList = false; } };
+      text.split('\n').forEach((raw) => {
+        const line = raw.trim();
+        if (!line) { closeList(); return; }
+        const heading = line.match(/^#{1,6}\s+(.*)$/);
+        if (heading) { closeList(); html += `<h4>${inline(heading[1])}</h4>`; return; }
+        const item = line.match(/^[-*]\s+(.*)$/);
+        if (item) {
+          if (!inList) { html += '<ul>'; inList = true; }
+          html += `<li>${inline(item[1])}</li>`;
+          return;
+        }
+        closeList();
+        html += `<p>${inline(line)}</p>`;
+      });
+      closeList();
+      return html;
     }
