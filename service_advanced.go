@@ -9,96 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
 // Extra config whitelists: only directives that cannot escalate privileges
 // (no script/plugin/up/down hooks, no auth/port/cipher overrides) are allowed.
-var openVPNExtraWhitelist = map[string]bool{
-	"tcp-queue-limit": true, "mtu-disc": true, "mssfix": true, "fragment": true,
-	"sndbuf": true, "rcvbuf": true, "txqueuelen": true, "link-mtu": true,
-	"socket-flags": true, "replay-window": true,
-}
-
-var l2tpExtraWhitelist = map[string]bool{
-	"asyncmap": true, "ipcp-accept-local": true, "ipcp-accept-remote": true,
-	"usepeerdns": true, "lcp-restart": true, "lcp-max-terminate": true,
-	"lcp-max-configure": true, "lcp-max-failure": true,
-}
-
-var wireGuardExtraWhitelist = map[string]bool{
-	"FwMark": true, "SaveConfig": true, "Table": true,
-}
-
-func extraConfigValueOK(s string) bool {
-	if len(s) > 200 {
-		return false
-	}
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == ' ' || r == '-' || r == '.' || r == ':' || r == '/' || r == '@' || r == '+' || r == '=' || r == ',' || r == '_':
-		default:
-			return false
-		}
-	}
-	return true
-}
 
 // normalizeExtraConfig validates and canonicalises additional config lines.
 // kind is "openvpn", "l2tp" or "wireguard".
-func normalizeExtraConfig(kind, raw string) (string, error) {
-	raw = strings.ReplaceAll(raw, "\r", "\n")
-	lines := strings.Split(raw, "\n")
-	out := make([]string, 0, len(lines))
-	total := 0
-	for _, ln := range lines {
-		ln = strings.TrimSpace(ln)
-		if ln == "" || strings.HasPrefix(ln, "#") {
-			continue
-		}
-		total++
-		if total > 32 {
-			return "", fmt.Errorf("附加配置最多 32 行")
-		}
-		if len(ln) > 256 {
-			return "", fmt.Errorf("附加配置单行过长（最多 256 字符）：%s", ln)
-		}
-		if !extraConfigValueOK(ln) {
-			return "", fmt.Errorf("附加配置含非法字符（仅允许字母数字与空格 -._:/@+=,_）：%s", ln)
-		}
-		fields := strings.Fields(ln)
-		if len(fields) == 0 {
-			continue
-		}
-		switch kind {
-		case "openvpn":
-			if !openVPNExtraWhitelist[fields[0]] {
-				return "", fmt.Errorf("附加配置不允许的指令：%s（白名单：tcp-queue-limit、mtu-disc、mssfix、fragment、sndbuf、rcvbuf、txqueuelen、link-mtu、socket-flags、replay-window）", fields[0])
-			}
-			out = append(out, ln)
-		case "l2tp":
-			if !l2tpExtraWhitelist[fields[0]] {
-				return "", fmt.Errorf("附加配置不允许的选项：%s（白名单：asyncmap、ipcp-accept-local、ipcp-accept-remote、usepeerdns、lcp-restart、lcp-max-terminate、lcp-max-configure、lcp-max-failure）", fields[0])
-			}
-			out = append(out, ln)
-		case "wireguard":
-			if !strings.Contains(ln, "=") {
-				return "", fmt.Errorf("WireGuard 附加配置需要 Key = Value 格式：%s", ln)
-			}
-			key := strings.TrimSpace(strings.SplitN(ln, "=", 2)[0])
-			if !wireGuardExtraWhitelist[key] {
-				return "", fmt.Errorf("附加配置不允许的键：%s（白名单：FwMark、SaveConfig、Table）", key)
-			}
-			out = append(out, ln)
-		}
-	}
-	joined := strings.Join(out, "\n")
-	if len(joined) > 2048 {
-		return "", fmt.Errorf("附加配置总长度过长（最多 2048 字符）")
-	}
-	return joined, nil
-}
 
 type serviceAdvancedRequest struct {
 	Port      int             `json:"port"`
@@ -113,37 +32,6 @@ type serviceAdvancedRequest struct {
 
 // validateServicePortFor mirrors setServicePort's conflict checks without
 // mutating state.
-func validateServicePortFor(st State, name string, port int) error {
-	if port < 1 || port > 65535 {
-		return fmt.Errorf("端口需为 1-65535 之间的整数")
-	}
-	if port == 500 || port == 4500 {
-		return fmt.Errorf("端口 %d 已被 IPsec 固定端口占用", port)
-	}
-	if port == panelPortOf(st) {
-		return fmt.Errorf("端口 %d 已被面板占用", port)
-	}
-	ovpnPort := openVPNPortOf(st)
-	l2tpPort := l2tpPortOf(st)
-	wgPort := wireGuardPortOf(st)
-	switch name {
-	case "openvpn":
-		if port == l2tpPort || port == wgPort {
-			return fmt.Errorf("OpenVPN 不能与 L2TP 或 WireGuard 使用相同端口")
-		}
-	case "l2tp":
-		if port == ovpnPort || port == wgPort {
-			return fmt.Errorf("L2TP 不能与 OpenVPN 或 WireGuard 使用相同端口")
-		}
-	case "wireguard":
-		if port == ovpnPort || port == l2tpPort {
-			return fmt.Errorf("WireGuard 不能与 OpenVPN 或 L2TP 使用相同端口")
-		}
-	default:
-		return fmt.Errorf("未知服务")
-	}
-	return nil
-}
 
 // diffLabels returns the sorted JSON keys whose values differ between two
 // advanced-config structs (used for audit events; never includes secrets).
@@ -198,7 +86,7 @@ func planForServiceChange(name string, changed []string, active map[string]bool)
 	// 信息，所以只改池不需要碰运行中的接口；端口与高级参数则必须重启。
 	needRestart := len(changed) > 0
 	if name == "wireguard" {
-		needRestart = containsString(changed, "port") || hasAdvancedChange(changed)
+		needRestart = domain.ContainsString(changed, "port") || hasAdvancedChange(changed)
 	}
 	if needRestart {
 		for _, u := range serviceUnits(name) {
@@ -270,7 +158,7 @@ func serviceActionPlan(name, action string, provisioned bool) sysops.Plan {
 // mutateServiceAdvanced 把请求里的端口/地址池/LZO/高级参数落到 st（只改内存），
 // 返回变更标签。任何一步校验失败都会把 st 还原，调用方不会拿到改了一半的状态。
 // 纯函数式：既可以先在快照上试算（dry-run），也可以在 a.mu 里改真 state。
-func mutateServiceAdvanced(st *State, name string, req serviceAdvancedRequest) ([]string, error) {
+func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedRequest) ([]string, error) {
 	old := *st
 	fail := func(err error) ([]string, error) {
 		*st = old
@@ -279,9 +167,9 @@ func mutateServiceAdvanced(st *State, name string, req serviceAdvancedRequest) (
 	var changed []string
 
 	if req.Port != 0 {
-		cur := map[string]int{"openvpn": openVPNPortOf(*st), "l2tp": l2tpPortOf(*st), "wireguard": wireGuardPortOf(*st)}[name]
+		cur := map[string]int{"openvpn": domain.OpenVPNPortOf(*st), "l2tp": domain.L2TPPortOf(*st), "wireguard": domain.WireGuardPortOf(*st)}[name]
 		if req.Port != cur {
-			if err := validateServicePortFor(*st, name, req.Port); err != nil {
+			if err := domain.ValidateServicePortFor(*st, name, req.Port); err != nil {
 				return fail(asBadRequest("service.port", err))
 			}
 			switch name {
@@ -296,11 +184,11 @@ func mutateServiceAdvanced(st *State, name string, req serviceAdvancedRequest) (
 		}
 	}
 	if strings.TrimSpace(req.PoolStart) != "" || strings.TrimSpace(req.PoolEnd) != "" {
-		r, err := parsePoolRange(name, strings.TrimSpace(req.PoolStart), strings.TrimSpace(req.PoolEnd))
+		r, err := domain.ParsePoolRange(name, strings.TrimSpace(req.PoolStart), strings.TrimSpace(req.PoolEnd))
 		if err != nil {
 			return fail(asBadRequest("service.pool", err))
 		}
-		curStart, curEnd := poolForService(*st, name)
+		curStart, curEnd := domain.PoolForService(*st, name)
 		if curStart != r.Start || curEnd != r.End {
 			switch name {
 			case "openvpn":
@@ -314,7 +202,7 @@ func mutateServiceAdvanced(st *State, name string, req serviceAdvancedRequest) (
 		}
 	}
 	if name == "openvpn" && req.LZO != nil {
-		if openVPNLZOOf(*st) != *req.LZO {
+		if domain.OpenVPNLZOOf(*st) != *req.LZO {
 			v := *req.LZO
 			st.OpenVPNLZO = &v
 			changed = append(changed, "lzo")
@@ -323,43 +211,43 @@ func mutateServiceAdvanced(st *State, name string, req serviceAdvancedRequest) (
 	if len(req.Advanced) > 0 && string(req.Advanced) != "null" {
 		switch name {
 		case "openvpn":
-			var in OpenVPNAdvanced
+			var in domain.OpenVPNAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
 				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
-			norm, err := normalizeOpenVPNAdvanced(in)
+			norm, err := domain.NormalizeOpenVPNAdvanced(in)
 			if err != nil {
 				return fail(asBadRequest("service.advanced", err))
 			}
-			before := st.OpenVPNAdvanced.effective()
+			before := st.OpenVPNAdvanced.Effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
 				st.OpenVPNAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
 		case "l2tp":
-			var in L2TPAdvanced
+			var in domain.L2TPAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
 				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
-			norm, err := normalizeL2TPAdvanced(in)
+			norm, err := domain.NormalizeL2TPAdvanced(in)
 			if err != nil {
 				return fail(asBadRequest("service.advanced", err))
 			}
-			before := st.L2TPAdvanced.effective()
+			before := st.L2TPAdvanced.Effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
 				st.L2TPAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
 		case "wireguard":
-			var in WireGuardAdvanced
+			var in domain.WireGuardAdvanced
 			if err := json.Unmarshal(req.Advanced, &in); err != nil {
 				return fail(errBadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
 			}
-			norm, err := normalizeWireGuardAdvanced(in)
+			norm, err := domain.NormalizeWireGuardAdvanced(in)
 			if err != nil {
 				return fail(asBadRequest("service.advanced", err))
 			}
-			before := st.WireGuardAdvanced.effective()
+			before := st.WireGuardAdvanced.Effective()
 			if diff := diffLabels(before, norm); len(diff) > 0 {
 				st.WireGuardAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
@@ -394,8 +282,8 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 	if req.DryRun {
 		return changed, plan, nil
 	}
-	var before State
-	mutate := func(st *State) error {
+	var before domain.State
+	mutate := func(st *domain.State) error {
 		before = *st
 		if _, err := mutateServiceAdvanced(st, name, req); err != nil {
 			*st = before
@@ -403,7 +291,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		}
 		return nil
 	}
-	revert := func(st *State) { restoreServiceAdvanced(st, name, before) }
+	revert := func(st *domain.State) { restoreServiceAdvanced(st, name, before) }
 	if err := a.commitServicePlan(plan, []string{name, "nat"}, mutate, revert); err != nil {
 		return nil, plan, err
 	}
@@ -415,7 +303,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 
 // restoreServiceAdvanced 只把这次请求可能改过的字段退回 before 的值：回滚不能
 // 整份覆盖旧快照（等待期间别的请求可能改了无关字段，比如加了用户）。
-func restoreServiceAdvanced(st *State, name string, before State) {
+func restoreServiceAdvanced(st *domain.State, name string, before domain.State) {
 	switch name {
 	case "openvpn":
 		st.OpenVPNPort = before.OpenVPNPort
@@ -431,15 +319,6 @@ func restoreServiceAdvanced(st *State, name string, before State) {
 		st.WGPoolStart, st.WGPoolEnd = before.WGPoolStart, before.WGPoolEnd
 		st.WireGuardAdvanced = before.WireGuardAdvanced
 	}
-}
-
-func containsString(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
 }
 
 // hasAdvancedChange reports whether any changed label is an advanced-config
@@ -478,14 +357,14 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 		resp := map[string]interface{}{"service": name}
 		switch name {
 		case "openvpn":
-			resp["values"] = st.OpenVPNAdvanced.effective()
-			resp["defaults"] = OpenVPNAdvanced{}.effective()
+			resp["values"] = st.OpenVPNAdvanced.Effective()
+			resp["defaults"] = domain.OpenVPNAdvanced{}.Effective()
 		case "l2tp":
-			resp["values"] = st.L2TPAdvanced.effective()
-			resp["defaults"] = L2TPAdvanced{}.effective()
+			resp["values"] = st.L2TPAdvanced.Effective()
+			resp["defaults"] = domain.L2TPAdvanced{}.Effective()
 		case "wireguard":
-			resp["values"] = st.WireGuardAdvanced.effective()
-			resp["defaults"] = WireGuardAdvanced{}.effective()
+			resp["values"] = st.WireGuardAdvanced.Effective()
+			resp["defaults"] = domain.WireGuardAdvanced{}.Effective()
 		default:
 			resp["values"] = nil
 			resp["defaults"] = nil
@@ -515,11 +394,11 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 		resp := map[string]interface{}{"ok": true, "changed": changed, "plan": plan}
 		switch name {
 		case "openvpn":
-			resp["values"] = a.State.OpenVPNAdvanced.effective()
+			resp["values"] = a.State.OpenVPNAdvanced.Effective()
 		case "l2tp":
-			resp["values"] = a.State.L2TPAdvanced.effective()
+			resp["values"] = a.State.L2TPAdvanced.Effective()
 		case "wireguard":
-			resp["values"] = a.State.WireGuardAdvanced.effective()
+			resp["values"] = a.State.WireGuardAdvanced.Effective()
 		}
 		a.mu.Unlock()
 		writeData(w, http.StatusOK, resp)
@@ -551,13 +430,13 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var prevPriv, prevPub string
-	mutate := func(st *State) error {
+	mutate := func(st *domain.State) error {
 		prevPriv, prevPub = st.WGServerPrivateKey, st.WGServerPublicKey
 		st.WGServerPrivateKey = priv
 		st.WGServerPublicKey = pub
 		return nil
 	}
-	revert := func(st *State) {
+	revert := func(st *domain.State) {
 		st.WGServerPrivateKey = prevPriv
 		st.WGServerPublicKey = prevPub
 	}
@@ -570,7 +449,7 @@ func (a *App) handleWireGuardRotateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, asInternal("service.save", err))
 		return
 	}
-	st := a.State.clone()
+	st := a.State.Clone()
 	a.mu.Unlock()
 
 	apply := !a.skipApplyFiles && os.Getenv("ROUTER_VPN_PREVIEW") != "1"

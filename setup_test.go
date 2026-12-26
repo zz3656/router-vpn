@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 func TestGenerateEntryPath(t *testing.T) {
@@ -39,7 +41,7 @@ func TestGenerateEntryPath(t *testing.T) {
 }
 
 func TestEntryGate(t *testing.T) {
-	app := &App{State: State{Schema: 10, EntryEnabled: true, EntryPath: "abc123", AdminUser: "admin", AdminPassword: "pw"},
+	app := &App{State: domain.State{Schema: 10, EntryEnabled: true, EntryPath: "abc123", AdminUser: "admin", AdminPassword: "pw"},
 		sessions: map[string]*adminSession{}}
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK); w.Write([]byte("ok")) })
 	h := app.withEntryGate(ok)
@@ -115,7 +117,7 @@ func TestSetupPasswordAndComplete(t *testing.T) {
 	oldState := statePath
 	statePath = filepath.Join(t.TempDir(), "state.json")
 	defer func() { statePath = oldState }()
-	app := &App{State: State{Schema: 10, AdminUser: "admin", AdminPassword: "initpass1234", InitialPassword: true,
+	app := &App{State: domain.State{Schema: 10, AdminUser: "admin", AdminPassword: "initpass1234", InitialPassword: true,
 		EnabledServices: map[string]bool{"openvpn": true, "l2tp": true, "wireguard": true}},
 		sessions: map[string]*adminSession{}}
 	app.State.SetupDone = false
@@ -215,7 +217,7 @@ func TestProblemsSkipDisabledServices(t *testing.T) {
 }
 
 func TestSetupMutatingEndpointsClosedAfterComplete(t *testing.T) {
-	app := &App{State: State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("newpass9999"),
+	app := &App{State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("newpass9999"),
 		InitialPassword: false, SetupDone: true,
 		EnabledServices: map[string]bool{"openvpn": true, "l2tp": true, "wireguard": true}},
 		sessions: map[string]*adminSession{}}

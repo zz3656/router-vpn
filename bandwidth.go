@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
@@ -42,8 +43,8 @@ func bandwidthDevice(protocol, iface string) string {
 	return ""
 }
 
-func collectBandwidthRules(users []User, sessions []VPNSession) []bandwidthRule {
-	byName := make(map[string]User, len(users))
+func collectBandwidthRules(users []domain.User, sessions []VPNSession) []bandwidthRule {
+	byName := make(map[string]domain.User, len(users))
 	for _, u := range users {
 		byName[u.Username] = u
 	}
@@ -161,7 +162,7 @@ func (a *App) syncBandwidth(sessions []VPNSession) {
 		return
 	}
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
 	rules := collectBandwidthRules(users, sessions)
 	script := buildBandwidthScriptFromRules(rules)

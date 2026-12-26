@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/store"
 )
 
@@ -26,8 +27,6 @@ const (
 	loginFailureWindow = 5 * time.Minute
 	loginLockoutPeriod = 5 * time.Minute
 )
-
-var defaultDNS = []string{"223.5.5.5", "119.29.29.29"}
 
 type adminSession struct {
 	Token    string
@@ -166,15 +165,7 @@ func (a *App) loginLimits() *loginLimiter {
 	return a.limiter
 }
 
-type Event struct {
-	Time     string `json:"time"`
-	Level    string `json:"level"`
-	Category string `json:"category,omitempty"`
-	Message  string `json:"message"`
-	Details  string `json:"details,omitempty"`
-}
-
-func normalizeState(st *State) bool {
+func normalizeState(st *domain.State) bool {
 	changed := false
 	if st.Schema < 2 {
 		for i := range st.Users {
@@ -184,19 +175,19 @@ func normalizeState(st *State) bool {
 		changed = true
 	}
 	if len(st.DNS) == 0 {
-		st.DNS = append([]string(nil), defaultDNS...)
+		st.DNS = append([]string(nil), domain.DefaultDNS...)
 		changed = true
 	}
 	if st.OpenVPNPort < 1 || st.OpenVPNPort > 65535 {
-		st.OpenVPNPort = defaultOpenVPNPort
+		st.OpenVPNPort = domain.DefaultOpenVPNPort
 		changed = true
 	}
 	if st.L2TPPort < 1 || st.L2TPPort > 65535 {
-		st.L2TPPort = defaultL2TPPort
+		st.L2TPPort = domain.DefaultL2TPPort
 		changed = true
 	}
 	if st.WireGuardPort < 1 || st.WireGuardPort > 65535 {
-		st.WireGuardPort = defaultWireGuardPort
+		st.WireGuardPort = domain.DefaultWireGuardPort
 		changed = true
 	}
 	if st.Schema < 3 {
@@ -234,7 +225,7 @@ func normalizeState(st *State) bool {
 		st.Schema = 8
 		changed = true
 	}
-	if normalizePools(st) {
+	if domain.NormalizePools(st) {
 		changed = true
 	}
 	if st.Schema < 9 {
@@ -299,7 +290,7 @@ func (a *App) appendEventLockedC(level, category, message, details string) {
 	} else {
 		log.Printf("event[%s][%s]: %s", level, category, message)
 	}
-	a.events = append(a.events, Event{
+	a.events = append(a.events, domain.Event{
 		Time:     time.Now().Format(time.RFC3339),
 		Level:    level,
 		Category: category,
@@ -307,7 +298,7 @@ func (a *App) appendEventLockedC(level, category, message, details string) {
 		Details:  details,
 	})
 	if len(a.events) > maxEventLog {
-		a.events = append([]Event(nil), a.events[len(a.events)-maxEventLog:]...)
+		a.events = append([]domain.Event(nil), a.events[len(a.events)-maxEventLog:]...)
 	}
 	a.saveEventsLocked()
 }
@@ -315,7 +306,7 @@ func (a *App) appendEventLockedC(level, category, message, details string) {
 // loadEventsFile reads the persisted event log. A corrupt file is moved aside
 // rather than silently treated as empty, so the next event write cannot
 // destroy the only copy of the log.
-func loadEventsFile(path string) []Event {
+func loadEventsFile(path string) []domain.Event {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -324,7 +315,7 @@ func loadEventsFile(path string) []Event {
 		return nil
 	}
 	trimmed := bytes.TrimSpace(data)
-	var events []Event
+	var events []domain.Event
 	if len(trimmed) == 0 || trimmed[0] != '[' || json.Unmarshal(trimmed, &events) != nil {
 		if moved, qerr := store.Quarantine(path); qerr != nil {
 			log.Printf("events quarantine warning: %v", qerr)
@@ -533,7 +524,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "auth.bad_json", "请求格式错误")
 		return
 	}
-	if !validPassword(req.NewPassword) {
+	if !domain.ValidPassword(req.NewPassword) {
 		writeAPIError(w, http.StatusBadRequest, "auth.password", "新密码长度 4-64，且不能含空白、引号或反斜杠")
 		return
 	}
@@ -581,10 +572,10 @@ func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
 	level := strings.TrimSpace(r.URL.Query().Get("level"))
 	a.mu.Lock()
-	events := append([]Event(nil), a.events...)
+	events := append([]domain.Event(nil), a.events...)
 	a.mu.Unlock()
 	if category != "" || level != "" {
-		filtered := make([]Event, 0, len(events))
+		filtered := make([]domain.Event, 0, len(events))
 		for _, e := range events {
 			if category != "" && normalizeEventCategory(e.Category) != normalizeEventCategory(category) {
 				continue

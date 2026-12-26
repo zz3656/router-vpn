@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"router-vpn/internal/domain"
+)
 
 func TestRandomServicePorts(t *testing.T) {
 	const panel = 8080
@@ -18,7 +22,7 @@ func TestRandomServicePorts(t *testing.T) {
 			if p == 500 || p == 4500 || p == panel {
 				t.Fatalf("port %d collides with IPsec fixed port or panel port", p)
 			}
-			if p == defaultOpenVPNPort || p == defaultL2TPPort || p == defaultWireGuardPort {
+			if p == domain.DefaultOpenVPNPort || p == domain.DefaultL2TPPort || p == domain.DefaultWireGuardPort {
 				t.Fatalf("port %d is a well-known default port", p)
 			}
 			if seen[p] {

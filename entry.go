@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"router-vpn/internal/domain"
 )
 
 // 安全入口（access entry）：开启后，只有访问 http://host:port/<entry> 的请求
@@ -135,7 +137,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			"enabled":    a.State.EntryEnabled,
 			"path":       a.State.EntryPath,
 			"host":       a.State.PublicHost,
-			"panel_port": panelPortOf(a.State),
+			"panel_port": domain.PanelPortOf(a.State),
 		}
 		a.mu.Unlock()
 		writeData(w, http.StatusOK, resp)
@@ -182,7 +184,7 @@ func (a *App) handleSecurityEntry(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusInternalServerError, "entry.save", err.Error())
 			return
 		}
-		host, port := a.State.PublicHost, panelPortOf(a.State)
+		host, port := a.State.PublicHost, domain.PanelPortOf(a.State)
 		a.mu.Unlock()
 		if enabled && newPath != "" {
 			a.setEntryCookie(w, r, newPath)

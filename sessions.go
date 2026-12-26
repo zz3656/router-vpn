@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 var openVPNStatusPath = envOrDefault("ROUTER_VPN_OPENVPN_STATUS", "/var/lib/router-vpn/openvpn-status.txt")
@@ -192,7 +194,7 @@ func (a *App) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) collectSessions() []VPNSession {
 	a.mu.Lock()
-	users := append([]User(nil), a.State.Users...)
+	users := append([]domain.User(nil), a.State.Users...)
 	a.mu.Unlock()
 	sessions := append(openVPNSessions(), wireGuardSessions(users)...)
 	sessions = append(sessions, l2tpSessions(users)...)
@@ -484,12 +486,12 @@ func wireGuardSessionsPrune(seen map[string]bool) {
 	}
 }
 
-func wireGuardSessions(users []User) []VPNSession {
+func wireGuardSessions(users []domain.User) []VPNSession {
 	out, err := exec.Command("wg", "show", "wg0", "dump").Output()
 	if err != nil {
 		return nil
 	}
-	byKey := make(map[string]User, len(users))
+	byKey := make(map[string]domain.User, len(users))
 	for _, u := range users {
 		byKey[u.WGPublicKey] = u
 	}
@@ -547,7 +549,7 @@ var (
 	l2tpInterfaceRE     = regexp.MustCompile(`interface name: (\S+)`)
 )
 
-func l2tpSessions(users []User) []VPNSession {
+func l2tpSessions(users []domain.User) []VPNSession {
 	out, err := exec.Command("ip", "-4", "-o", "addr", "show").Output()
 	if err != nil {
 		return nil
@@ -574,7 +576,7 @@ func l2tpSessions(users []User) []VPNSession {
 // ppp interface the local address is the server's tunnel address (10.77.0.1)
 // and the peer address is the address assigned to the user, so the peer is
 // reported as the tunnel IP.
-func parseL2TPSessions(out string, users []User, remoteByInterface, userByInterface map[string]string) []VPNSession {
+func parseL2TPSessions(out string, users []domain.User, remoteByInterface, userByInterface map[string]string) []VPNSession {
 	byAddress := make(map[string]string, len(users))
 	for _, u := range users {
 		if u.L2TPAddress != "" {
@@ -643,7 +645,7 @@ func l2tpUsersByInterface() map[string]string {
 			continue
 		}
 		fields := strings.Fields(string(data))
-		if len(fields) == 0 || !usernameRE.MatchString(fields[0]) {
+		if len(fields) == 0 || !domain.UsernameRE.MatchString(fields[0]) {
 			continue
 		}
 		result[entry.Name()] = fields[0]

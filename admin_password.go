@@ -6,6 +6,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"strings"
+
+	"router-vpn/internal/domain"
 )
 
 // Admin panel passwords are stored as salted SHA-256 hashes
@@ -43,7 +45,7 @@ func verifyAdminPasswordHash(pw, stored string) bool {
 
 // adminPasswordMatches accepts the hashed form (current) and falls back to the
 // legacy plaintext field so tests and freshly hand-edited states still work.
-func adminPasswordMatches(st State, candidate string) bool {
+func adminPasswordMatches(st domain.State, candidate string) bool {
 	if st.AdminPasswordHash != "" {
 		return verifyAdminPasswordHash(candidate, st.AdminPasswordHash)
 	}
@@ -54,7 +56,7 @@ func adminPasswordMatches(st State, candidate string) bool {
 }
 
 // setAdminPassword stores the hash and drops any legacy plaintext password.
-func setAdminPassword(st *State, pw string) {
+func setAdminPassword(st *domain.State, pw string) {
 	st.AdminPasswordHash = hashAdminPassword(pw)
 	st.AdminPassword = ""
 }

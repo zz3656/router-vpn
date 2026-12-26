@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestInitCredentialsFromEnv(t *testing.T) {
@@ -22,7 +24,7 @@ func TestInitCredentialsFromEnv(t *testing.T) {
 		if user != "admin" {
 			t.Fatalf("user = %q, want admin", user)
 		}
-		if len(pass) < 12 || !validPassword(pass) {
+		if len(pass) < 12 || !domain.ValidPassword(pass) {
 			t.Fatalf("pass = %q (len %d), want random valid password", pass, len(pass))
 		}
 		if len(entry) != entryLength || !validEntryPath(entry) {

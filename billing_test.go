@@ -6,13 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 func TestBillingPeriodNaturalMonth(t *testing.T) {
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, loc)
-	key, start, end := billingPeriod(User{Username: "a"}, now)
+	key, start, end := domain.BillingPeriod(domain.User{Username: "a"}, now)
 	if key != "month:2026-12" {
 		t.Fatalf("key = %q", key)
 	}
@@ -24,9 +26,9 @@ func TestBillingPeriodNaturalMonth(t *testing.T) {
 func TestBillingPeriodCustomDays(t *testing.T) {
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	loc, _ := time.LoadLocation("Asia/Shanghai")
-	u := User{Username: "b", CycleMode: "custom", CycleDays: 7, CycleAnchor: "2026-12-10"}
+	u := domain.User{Username: "b", CycleMode: "custom", CycleDays: 7, CycleAnchor: "2026-12-10"}
 	now := time.Date(2026, 12, 22, 9, 30, 0, 0, loc)
-	key, start, end := billingPeriod(u, now)
+	key, start, end := domain.BillingPeriod(u, now)
 	if key != "custom:2026-12-17" {
 		t.Fatalf("key = %q", key)
 	}
@@ -34,7 +36,7 @@ func TestBillingPeriodCustomDays(t *testing.T) {
 		t.Fatalf("period = [%v, %v)", start, end)
 	}
 	// Next boundary rolls to a new bucket.
-	key2, _, _ := billingPeriod(u, time.Date(2026, 12, 24, 0, 0, 0, 0, loc))
+	key2, _, _ := domain.BillingPeriod(u, time.Date(2026, 12, 24, 0, 0, 0, 0, loc))
 	if key2 != "custom:2026-12-24" {
 		t.Fatalf("next key = %q", key2)
 	}
@@ -45,34 +47,34 @@ func TestBillingPeriodNaturalYearAndWeek(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	// 2026-12-22 is a Tuesday; the natural week starts Monday 2026-12-21.
 	tue := time.Date(2026, 12, 22, 10, 0, 0, 0, loc)
-	qkey, qstart, qend := billingPeriod(User{Username: "q", CycleMode: "quarter"}, time.Date(2026, 12, 31, 23, 0, 0, 0, loc))
+	qkey, qstart, qend := domain.BillingPeriod(domain.User{Username: "q", CycleMode: "quarter"}, time.Date(2026, 12, 31, 23, 0, 0, 0, loc))
 	if qkey != "quarter:2026-Q4" || !qstart.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, loc)) || !qend.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) {
 		t.Fatalf("quarter period = %q [%v, %v)", qkey, qstart, qend)
 	}
-	if k, s, e := billingPeriod(User{Username: "q", CycleMode: "quarter"}, time.Date(2027, 2, 1, 0, 0, 0, 0, loc)); k != "quarter:2027-Q1" || !s.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) || !e.Equal(time.Date(2027, 4, 1, 0, 0, 0, 0, loc)) {
+	if k, s, e := domain.BillingPeriod(domain.User{Username: "q", CycleMode: "quarter"}, time.Date(2027, 2, 1, 0, 0, 0, 0, loc)); k != "quarter:2027-Q1" || !s.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) || !e.Equal(time.Date(2027, 4, 1, 0, 0, 0, 0, loc)) {
 		t.Fatalf("Q1 period = %q [%v, %v)", k, s, e)
 	}
-	key, start, end := billingPeriod(User{Username: "y", CycleMode: "year"}, tue)
+	key, start, end := domain.BillingPeriod(domain.User{Username: "y", CycleMode: "year"}, tue)
 	if key != "year:2026" || !start.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, loc)) {
 		t.Fatalf("year period = %q [%v, %v)", key, start, end)
 	}
-	key, start, end = billingPeriod(User{Username: "w", CycleMode: "week"}, tue)
+	key, start, end = domain.BillingPeriod(domain.User{Username: "w", CycleMode: "week"}, tue)
 	if !start.Equal(time.Date(2026, 12, 21, 0, 0, 0, 0, loc)) || !end.Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, loc)) {
 		t.Fatalf("week period = [%v, %v)", start, end)
 	}
 	sun := time.Date(2026, 12, 27, 23, 59, 0, 0, loc)
-	keySun, startSun, _ := billingPeriod(User{Username: "w", CycleMode: "week"}, sun)
+	keySun, startSun, _ := domain.BillingPeriod(domain.User{Username: "w", CycleMode: "week"}, sun)
 	if keySun != key || !startSun.Equal(start) {
 		t.Fatalf("Sunday should share the Monday-start week: %q vs %q", keySun, key)
 	}
 	nextMon := time.Date(2026, 12, 28, 0, 0, 0, 0, loc)
-	keyNext, startNext, _ := billingPeriod(User{Username: "w", CycleMode: "week"}, nextMon)
+	keyNext, startNext, _ := domain.BillingPeriod(domain.User{Username: "w", CycleMode: "week"}, nextMon)
 	if keyNext == key || !startNext.Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, loc)) {
 		t.Fatalf("next Monday should start a new week: %q start=%v", keyNext, startNext)
 	}
 	for _, m := range []string{"week", "quarter", "month", "year"} {
-		u := User{Username: "u", CycleMode: m}
-		applyBillingRuleToUser(&u, BillingRule{ID: "r", CycleMode: m, QuotaBytes: 1}, true)
+		u := domain.User{Username: "u", CycleMode: m}
+		domain.ApplyBillingRuleToUser(&u, domain.BillingRule{ID: "r", CycleMode: m, QuotaBytes: 1}, true)
 		if u.CycleMode != m {
 			t.Errorf("applied rule mode %s -> user mode %s", m, u.CycleMode)
 		}
@@ -84,9 +86,9 @@ func TestBillingPeriodNaturalYearAndWeek(t *testing.T) {
 
 func TestBillingPeriodNoCycleTrafficPackage(t *testing.T) {
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	u := User{Username: "pkg", CycleMode: "none", QuotaBytes: 100 * bytesPerGiB}
-	key1, start1, end1 := billingPeriod(u, time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC))
-	key2, start2, end2 := billingPeriod(u, time.Date(2027, 3, 1, 10, 0, 0, 0, time.UTC))
+	u := domain.User{Username: "pkg", CycleMode: "none", QuotaBytes: 100 * domain.BytesPerGiB}
+	key1, start1, end1 := domain.BillingPeriod(u, time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC))
+	key2, start2, end2 := domain.BillingPeriod(u, time.Date(2027, 3, 1, 10, 0, 0, 0, time.UTC))
 	if key1 != "total" || key2 != "total" {
 		t.Fatalf("traffic package period keys = %q/%q, want total/total", key1, key2)
 	}
@@ -103,7 +105,7 @@ func TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	loc, _ := time.LoadLocation("Asia/Shanghai")
-	a := &App{State: State{Schema: 6, Users: []User{{Username: "pkg", Password: "pass1234", Enabled: true, CycleMode: "none", QuotaBytes: 1000}}}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 6, Users: []domain.User{{Username: "pkg", Password: "pass1234", Enabled: true, CycleMode: "none", QuotaBytes: 1000}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "pkg", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
@@ -137,19 +139,19 @@ func TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised(t *testing.T) {
 }
 
 func TestUsageCostCents(t *testing.T) {
-	if got := usageCostCents(0, 100); got != 0 {
+	if got := domain.UsageCostCents(0, 100); got != 0 {
 		t.Fatalf("zero usage = %d", got)
 	}
-	if got := usageCostCents(bytesPerGiB, 100); got != 100 {
+	if got := domain.UsageCostCents(domain.BytesPerGiB, 100); got != 100 {
 		t.Fatalf("1 GiB = %d", got)
 	}
-	if got := usageCostCents(bytesPerGiB/2, 100); got != 50 {
+	if got := domain.UsageCostCents(domain.BytesPerGiB/2, 100); got != 50 {
 		t.Fatalf("0.5 GiB = %d", got)
 	}
-	if got := usageCostCents(1, 100); got != 1 {
+	if got := domain.UsageCostCents(1, 100); got != 1 {
 		t.Fatalf("1 byte should round up to 1 cent = %d", got)
 	}
-	if got := usageCostCents(bytesPerGiB*2+bytesPerGiB/4, 101); got != 228 {
+	if got := domain.UsageCostCents(domain.BytesPerGiB*2+domain.BytesPerGiB/4, 101); got != 228 {
 		t.Fatalf("2.25 GiB * 101 = %d, want 228", got)
 	}
 }
@@ -162,9 +164,9 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 
-	a := &App{State: State{
+	a := &App{State: domain.State{
 		Schema: 4, PublicHost: "vpn.example.com",
-		Users: []User{{
+		Users: []domain.User{{
 			Username: "alice", Password: "pass1234", Enabled: true,
 			QuotaBytes: 1 << 40, PricePerGBCents: 100, BalanceCents: 1000,
 		}},
@@ -224,7 +226,7 @@ func TestSettleUsageTracksWireGuardRoamingEndpoint(t *testing.T) {
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	a := &App{State: State{Schema: 4, Users: []User{{Username: "bob", Enabled: true, QuotaBytes: 1 << 40}}}}
+	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "bob", Enabled: true, QuotaBytes: 1 << 40}}}}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	s1 := VPNSession{Protocol: "wireguard", Username: "bob", TunnelIP: "10.66.0.2", Remote: "1.1.1.1:1111", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
@@ -248,7 +250,7 @@ func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	a := &App{State: State{Schema: 7, Users: []User{{Username: "live", Enabled: true}}}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 7, Users: []domain.User{{Username: "live", Enabled: true}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	sess := VPNSession{
@@ -270,7 +272,7 @@ func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
 	// Simulate an older ledger that stored only a small baseline: the next
 	// tick heals the shortfall once so the period covers the live session.
 	a.usage.mu.Lock()
-	periodKey, _, _ := billingPeriod(a.State.Users[0], now.Add(4*time.Second))
+	periodKey, _, _ := domain.BillingPeriod(a.State.Users[0], now.Add(4*time.Second))
 	rec := ensureUsageRecord(&a.usage.store, periodKey, "live")
 	rec.RxBytes, rec.TxBytes = 10, 20
 	a.usage.mu.Unlock()
@@ -286,7 +288,7 @@ func TestRechargeUserAndValidation(t *testing.T) {
 	statePath = filepath.Join(tmp, "state.json")
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
-	a := &App{State: State{Schema: 4, Users: []User{{Username: "carol", Enabled: true, BalanceCents: 100}}}}
+	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "carol", Enabled: true, BalanceCents: 100}}}}
 	u, err := a.rechargeUser("carol", 500, "测试充值")
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +321,7 @@ func TestQuotaAutoDisableAndNextPeriodReenable(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	loc, _ := time.LoadLocation("Asia/Shanghai")
-	a := &App{State: State{Schema: 4, Users: []User{{Username: "dave", Password: "pass1234", Enabled: true, QuotaBytes: 1000}}}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "dave", Password: "pass1234", Enabled: true, QuotaBytes: 1000}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
 	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "dave", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
@@ -349,12 +351,12 @@ func TestBalanceAutoDisableAndRecharge(t *testing.T) {
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	a := &App{State: State{Schema: 4, Users: []User{{Username: "erin", Password: "pass1234", Enabled: true, PricePerGBCents: 200, BalanceCents: 1}}}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "erin", Password: "pass1234", Enabled: true, PricePerGBCents: 200, BalanceCents: 1}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	sess := VPNSession{Protocol: "openvpn", ClientID: "c2", Username: "erin", TunnelIP: "10.8.0.3", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	a.settleUsage([]VPNSession{sess}, now)
-	sess.BytesRx, sess.BytesTx = bytesPerGiB, bytesPerGiB // 2 GiB => 400 cents
+	sess.BytesRx, sess.BytesTx = domain.BytesPerGiB, domain.BytesPerGiB // 2 GiB => 400 cents
 	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
 	u := a.State.Users[0]
 	if u.Enabled || u.DisabledReason != "balance" {
@@ -382,11 +384,11 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	a := &App{State: State{Schema: 5, PublicHost: "vpn.example.com"}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 5, PublicHost: "vpn.example.com"}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 
-	rule, err := a.addBillingRule(billingRuleInput{
-		Name: "标准 100G", Description: "测试规则", QuotaBytes: 100 * bytesPerGiB,
+	rule, err := a.addBillingRule(domain.BillingRuleInput{
+		Name: "标准 100G", Description: "测试规则", QuotaBytes: 100 * domain.BytesPerGiB,
 		CycleMode: "custom", CycleDays: 30, UploadKbps: 512, DownloadKbps: 2048, PricePerGBCents: 150,
 	})
 	if err != nil {
@@ -395,10 +397,10 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 	if rule.ID == "" || rule.CycleMode != "custom" || rule.CycleDays != 30 {
 		t.Fatalf("rule = %+v", rule)
 	}
-	if _, err := a.addBillingRule(billingRuleInput{Name: "标准 100g"}); err == nil {
+	if _, err := a.addBillingRule(domain.BillingRuleInput{Name: "标准 100g"}); err == nil {
 		t.Error("duplicate rule name (case-insensitive) should fail")
 	}
-	if _, err := a.addBillingRule(billingRuleInput{Name: "bad", CycleMode: "custom", CycleDays: 0}); err == nil {
+	if _, err := a.addBillingRule(domain.BillingRuleInput{Name: "bad", CycleMode: "custom", CycleDays: 0}); err == nil {
 		t.Error("custom rule without days should fail")
 	}
 
@@ -406,8 +408,8 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.BillingRuleID != rule.ID || u.QuotaBytes != 100*bytesPerGiB || u.CycleMode != "custom" || u.CycleDays != 30 ||
-		u.UploadKbps != 512 || u.DownloadKbps != 2048 || u.PricePerGBCents != 150 || !validCycleDate(u.CycleAnchor) {
+	if u.BillingRuleID != rule.ID || u.QuotaBytes != 100*domain.BytesPerGiB || u.CycleMode != "custom" || u.CycleDays != 30 ||
+		u.UploadKbps != 512 || u.DownloadKbps != 2048 || u.PricePerGBCents != 150 || !domain.ValidCycleDate(u.CycleAnchor) {
 		t.Fatalf("applied user = %+v", u)
 	}
 	if _, err := a.addUser("badrule", "pass1234", "missing", []string{"openvpn"}, 1, "", ""); err == nil {
@@ -415,23 +417,23 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 	}
 
 	anchorBefore := u.CycleAnchor
-	updated, count, err := a.updateBillingRule(rule.ID, billingRuleInput{
-		Name: "标准 200G", Description: "升级", QuotaBytes: 200 * bytesPerGiB,
+	updated, count, err := a.updateBillingRule(rule.ID, domain.BillingRuleInput{
+		Name: "标准 200G", Description: "升级", QuotaBytes: 200 * domain.BytesPerGiB,
 		CycleMode: "custom", CycleDays: 30, UploadKbps: 1024, DownloadKbps: 4096, PricePerGBCents: 120,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 || updated.QuotaBytes != 200*bytesPerGiB {
+	if count != 1 || updated.QuotaBytes != 200*domain.BytesPerGiB {
 		t.Fatalf("updated=%+v count=%d", updated, count)
 	}
-	var synced User
+	var synced domain.User
 	for _, x := range a.State.Users {
 		if x.Username == "ruleuser" {
 			synced = x
 		}
 	}
-	if synced.QuotaBytes != 200*bytesPerGiB || synced.UploadKbps != 1024 || synced.DownloadKbps != 4096 || synced.PricePerGBCents != 120 {
+	if synced.QuotaBytes != 200*domain.BytesPerGiB || synced.UploadKbps != 1024 || synced.DownloadKbps != 4096 || synced.PricePerGBCents != 120 {
 		t.Fatalf("user not synced with rule edit: %+v", synced)
 	}
 	if synced.CycleAnchor != anchorBefore {
@@ -447,7 +449,7 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, x := range a.State.Users {
-		if x.Username == "ruleuser" && (x.BillingRuleID != "" || x.QuotaBytes != 200*bytesPerGiB) {
+		if x.Username == "ruleuser" && (x.BillingRuleID != "" || x.QuotaBytes != 200*domain.BytesPerGiB) {
 			t.Errorf("detached user = %+v", x)
 		}
 	}
@@ -465,8 +467,8 @@ func TestDirectBillingFieldEditDetachesRule(t *testing.T) {
 	statePath = filepath.Join(tmp, "state.json")
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
-	a := &App{State: State{Schema: 5, Users: []User{{Username: "u1", Password: "pass1234", Enabled: true, BillingRuleID: "r_x"}}}, skipApplyFiles: true}
-	quota := int64(5 * bytesPerGiB)
+	a := &App{State: domain.State{Schema: 5, Users: []domain.User{{Username: "u1", Password: "pass1234", Enabled: true, BillingRuleID: "r_x"}}}, skipApplyFiles: true}
+	quota := int64(5 * domain.BytesPerGiB)
 	u, err := a.updateUser("u1", userUpdate{QuotaBytes: &quota})
 	if err != nil {
 		t.Fatal(err)
@@ -477,10 +479,10 @@ func TestDirectBillingFieldEditDetachesRule(t *testing.T) {
 }
 
 func TestBillingValidationHelpers(t *testing.T) {
-	if normalizeCycleMode("") != "month" || normalizeCycleMode("CUSTOM") != "custom" || normalizeCycleMode("bad") != "month" {
+	if domain.NormalizeCycleMode("") != "month" || domain.NormalizeCycleMode("CUSTOM") != "custom" || domain.NormalizeCycleMode("bad") != "month" {
 		t.Error("unexpected normalizeCycleMode result")
 	}
-	if !validCycleDate("2026-12-22") || validCycleDate("2026-12-32") || validCycleDate("2026/12/22") {
+	if !domain.ValidCycleDate("2026-12-22") || domain.ValidCycleDate("2026-12-32") || domain.ValidCycleDate("2026/12/22") {
 		t.Error("unexpected validCycleDate result")
 	}
 }

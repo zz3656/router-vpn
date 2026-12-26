@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 // Phase 3b：系统副作用（写受管配置、执行计划、等单元 active、生成密钥）必须在
@@ -19,7 +21,7 @@ func newLockTestApp(t *testing.T) *App {
 	oldState, oldEvents := statePath, eventsPath
 	statePath, eventsPath = dir+"/state.json", dir+"/events.json"
 	t.Cleanup(func() { statePath, eventsPath = oldState, oldEvents })
-	return &App{State: State{
+	return &App{State: domain.State{
 		Schema: 11, PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1"},
 		OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820, PanelPort: 8080,
 	}}
@@ -33,7 +35,7 @@ func TestConfigWriteHappensOutsideStateLock(t *testing.T) {
 	var mu sync.Mutex
 	heldAny := false
 	calls := 0
-	a.applyFilesHook = func(kind string, st State) error {
+	a.applyFilesHook = func(kind string, st domain.State) error {
 		got := make(chan struct{})
 		go func() { a.mu.Lock(); a.mu.Unlock(); close(got) }()
 		free := false
@@ -71,7 +73,7 @@ func TestConfigWriteHappensOutsideStateLock(t *testing.T) {
 // 冲突的端口。
 func TestConcurrentServiceCommitsAreSerialized(t *testing.T) {
 	a := newLockTestApp(t)
-	a.applyFilesHook = func(kind string, st State) error { return nil }
+	a.applyFilesHook = func(kind string, st domain.State) error { return nil }
 
 	var wg sync.WaitGroup
 	for i := 0; i < 12; i++ {
@@ -93,7 +95,7 @@ func TestConcurrentServiceCommitsAreSerialized(t *testing.T) {
 	wg.Wait()
 
 	st := a.snapshot()
-	ports := []int{openVPNPortOf(st), l2tpPortOf(st), wireGuardPortOf(st)}
+	ports := []int{domain.OpenVPNPortOf(st), domain.L2TPPortOf(st), domain.WireGuardPortOf(st)}
 	if ports[0] == ports[1] || ports[0] == ports[2] || ports[1] == ports[2] {
 		t.Fatalf("并发保存写出了冲突端口：%v", ports)
 	}
@@ -101,25 +103,25 @@ func TestConcurrentServiceCommitsAreSerialized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取 state.json：%v", err)
 	}
-	var onDisk State
+	var onDisk domain.State
 	if err := json.Unmarshal(raw, &onDisk); err != nil {
 		t.Fatalf("state.json 不是合法 JSON：%v", err)
 	}
-	if openVPNPortOf(onDisk) != ports[0] {
-		t.Fatalf("落盘端口与内存不一致：%d / %d", openVPNPortOf(onDisk), ports[0])
+	if domain.OpenVPNPortOf(onDisk) != ports[0] {
+		t.Fatalf("落盘端口与内存不一致：%d / %d", domain.OpenVPNPortOf(onDisk), ports[0])
 	}
 }
 
 // TestSnapshotIsDeepCopy 确认带出锁外的快照不会和真 state 共享引用类型。
 func TestSnapshotIsDeepCopy(t *testing.T) {
-	a := &App{State: State{
+	a := &App{State: domain.State{
 		Schema: 11, DNS: []string{"1.1.1.1"},
 		EnabledServices: map[string]bool{"openvpn": true},
-		Users: []User{{
+		Users: []domain.User{{
 			Username: "u1", AllowedServices: []string{"openvpn"},
 			ChargedCents: map[string]int64{"2026-12": 100},
 		}},
-		OpenVPNAdvanced: OpenVPNAdvanced{DataCiphers: []string{"AES-256-GCM"}},
+		OpenVPNAdvanced: domain.OpenVPNAdvanced{DataCiphers: []string{"AES-256-GCM"}},
 	}}
 	snap := a.snapshot()
 	snap.DNS[0] = "9.9.9.9"
@@ -145,10 +147,10 @@ func TestSnapshotIsDeepCopy(t *testing.T) {
 
 // lockTestUsers 造几个只开通 L2TP 的用户：改备注不会触发 openssl / wg / 踢会话，
 // 便于在单测里只观察锁行为。
-func lockTestUsers(n int) []User {
-	users := make([]User, 0, n)
+func lockTestUsers(n int) []domain.User {
+	users := make([]domain.User, 0, n)
 	for i := 0; i < n; i++ {
-		users = append(users, User{
+		users = append(users, domain.User{
 			Username: fmt.Sprintf("u%d", i), Password: "pw1234", Enabled: true,
 			AllowedServices: []string{"l2tp"}, L2TPPSK: "psk",
 		})
@@ -164,7 +166,7 @@ func TestUserApplyHappensOutsideStateLock(t *testing.T) {
 
 	var mu sync.Mutex
 	held, calls := false, 0
-	a.applyUserFilesHook = func(st State) error {
+	a.applyUserFilesHook = func(st domain.State) error {
 		got := make(chan struct{})
 		go func() { a.mu.Lock(); a.mu.Unlock(); close(got) }()
 		free := false
@@ -207,7 +209,7 @@ func TestUserApplyFailureRollsBackOnlyTouchedFields(t *testing.T) {
 	a.State.Users[0].Note = "旧"
 
 	first := true
-	a.applyUserFilesHook = func(st State) error {
+	a.applyUserFilesHook = func(st domain.State) error {
 		if first {
 			first = false
 			// 模拟等待期间结算扣了 u1 的余额。
@@ -237,7 +239,7 @@ func TestUserApplyFailureRollsBackOnlyTouchedFields(t *testing.T) {
 func TestConcurrentUserUpdatesAreSerialized(t *testing.T) {
 	a := newLockTestApp(t)
 	a.State.Users = lockTestUsers(6)
-	a.applyUserFilesHook = func(st State) error { return nil }
+	a.applyUserFilesHook = func(st domain.State) error { return nil }
 
 	var wg sync.WaitGroup
 	for i := 0; i < 12; i++ {
@@ -256,7 +258,7 @@ func TestConcurrentUserUpdatesAreSerialized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取 state.json：%v", err)
 	}
-	var onDisk State
+	var onDisk domain.State
 	if err := json.Unmarshal(raw, &onDisk); err != nil {
 		t.Fatalf("state.json 不是合法 JSON：%v", err)
 	}

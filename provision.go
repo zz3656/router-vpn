@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
@@ -84,7 +85,7 @@ func initCredentialsFromEnv() (adminUser, adminPass, entry string, customPass bo
 	adminUser = strings.TrimSpace(os.Getenv("ROUTER_VPN_ADMIN_USER"))
 	if adminUser == "" {
 		adminUser = "admin"
-	} else if !usernameRE.MatchString(adminUser) {
+	} else if !domain.UsernameRE.MatchString(adminUser) {
 		return "", "", "", false, fmt.Errorf("ROUTER_VPN_ADMIN_USER 需为 2-32 位字母、数字、下划线、点或短横线")
 	}
 	adminPass = os.Getenv("ROUTER_VPN_ADMIN_PASSWORD")
@@ -94,7 +95,7 @@ func initCredentialsFromEnv() (adminUser, adminPass, entry string, customPass bo
 			return "", "", "", false, err
 		}
 	} else {
-		if !validPassword(adminPass) {
+		if !domain.ValidPassword(adminPass) {
 			return "", "", "", false, fmt.Errorf("ROUTER_VPN_ADMIN_PASSWORD 长度需为 4-64，且不能含空白、引号或反斜杠")
 		}
 		customPass = true
@@ -142,7 +143,7 @@ func initInstall() error {
 	backupOnce(pppChapSecrets)
 	// 首次安装只初始化面板：管理员账号/密码、面板端口、安全入口、公网地址。
 	// VPN 密钥/证书/PSK 与各协议配置在首次登录向导启用对应服务时生成（见 ensureServiceSecrets）。
-	st := State{
+	st := domain.State{
 		Schema:            11,
 		AdminUser:         adminUser,
 		AdminPasswordHash: hashAdminPassword(adminPass),
@@ -151,10 +152,10 @@ func initInstall() error {
 		L2TPPort:          l2tpPort,
 		WireGuardPort:     wgPort,
 		PanelPort:         panelPort,
-		DNS:               append([]string(nil), defaultDNS...),
+		DNS:               append([]string(nil), domain.DefaultDNS...),
 		WGNextIP:          2,
 		L2TPNextIP:        2,
-		Users:             []User{},
+		Users:             []domain.User{},
 		EntryEnabled:      true,
 		EntryPath:         entry,
 		SetupDone:         false,
@@ -180,8 +181,8 @@ func initInstall() error {
 	}
 	_ = runCmdOK("systemctl", "enable", "--now", "router-vpn-nat.service")
 	fmt.Printf("RouterVPN initialized\n")
-	fmt.Printf("Panel:      http://%s:%d/\n", publicHost, panelPortOf(st))
-	fmt.Printf("Entry:      http://%s:%d/%s\n", publicHost, panelPortOf(st), st.EntryPath)
+	fmt.Printf("Panel:      http://%s:%d/\n", publicHost, domain.PanelPortOf(st))
+	fmt.Printf("Entry:      http://%s:%d/%s\n", publicHost, domain.PanelPortOf(st), st.EntryPath)
 	fmt.Printf("Admin:      %s\n", st.AdminUser)
 	fmt.Printf("Password:   %s\n", adminPass)
 	return nil
@@ -213,11 +214,11 @@ func runCmdOK(name string, args ...string) error {
 	return err
 }
 
-func writeNATScript(st State) error {
+func writeNATScript(st domain.State) error {
 	return sysops.WriteConfig(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText(st)), 0755)
 }
 
-func natScriptText(st State) string {
+func natScriptText(st domain.State) string {
 	return fmt.Sprintf(`#!/bin/sh
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -254,7 +255,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: 
         ufw allow "$rule" >/dev/null 2>&1 || true
     done
 fi
-`, panelPortOf(st), openVPNPortOf(st), openVPNProtoOf(st), l2tpPortOf(st), wireGuardPortOf(st))
+`, domain.PanelPortOf(st), domain.OpenVPNPortOf(st), domain.OpenVPNProtoOf(st), domain.L2TPPortOf(st), domain.WireGuardPortOf(st))
 }
 
 // repairInstall rebuilds managed configs and systemd units from an existing

@@ -6,16 +6,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestServiceProvisionedState(t *testing.T) {
-	fresh := State{Schema: 11}
+	fresh := domain.State{Schema: 11}
 	for _, k := range allServiceKeys {
 		if serviceProvisioned(fresh, k) {
 			t.Fatalf("%s should report unprovisioned for a fresh state", k)
 		}
 	}
-	st := State{L2TPPSK: "psk-value", WGServerPrivateKey: "priv", WGServerPublicKey: "pub"}
+	st := domain.State{L2TPPSK: "psk-value", WGServerPrivateKey: "priv", WGServerPublicKey: "pub"}
 	if !serviceProvisioned(st, "l2tp") {
 		t.Fatal("l2tp should be provisioned when L2TPPSK is set")
 	}
@@ -29,7 +31,7 @@ func TestEnsureServiceSecretsL2TP(t *testing.T) {
 	statePath = filepath.Join(t.TempDir(), "state.json")
 	defer func() { statePath = oldState }()
 
-	a := &App{State: State{Schema: 11, PublicHost: "203.0.113.10"}}
+	a := &App{State: domain.State{Schema: 11, PublicHost: "203.0.113.10"}}
 	if err := a.ensureServiceSecrets("l2tp"); err != nil {
 		t.Fatalf("ensure l2tp: %v", err)
 	}
@@ -52,7 +54,7 @@ func TestSetupWizardEnableServiceGeneratesSecrets(t *testing.T) {
 	defer func() { statePath = oldState }()
 
 	app := &App{
-		State: State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("initpass1234"),
+		State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("initpass1234"),
 			InitialPassword: false, SetupDone: false,
 			PanelPort:       8080,
 			EnabledServices: map[string]bool{"openvpn": false, "l2tp": false, "wireguard": false}},
@@ -77,7 +79,7 @@ func TestHandleSetupServicesProvisionsSelected(t *testing.T) {
 	defer func() { statePath = oldState }()
 
 	app := &App{
-		State: State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("initpass1234"),
+		State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("initpass1234"),
 			InitialPassword: false, SetupDone: false,
 			PanelPort:       8080,
 			EnabledServices: map[string]bool{"openvpn": false, "l2tp": false, "wireguard": false}},

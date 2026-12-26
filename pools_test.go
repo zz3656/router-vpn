@@ -3,10 +3,12 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestParsePoolRangeDefaultsAndValidation(t *testing.T) {
-	r, err := parsePoolRange("openvpn", "10.8.0.10", "10.8.0.200")
+	r, err := domain.ParsePoolRange("openvpn", "10.8.0.10", "10.8.0.200")
 	if err != nil || r.StartHost != 10 || r.EndHost != 200 {
 		t.Fatalf("valid pool rejected: %+v, %v", r, err)
 	}
@@ -18,15 +20,15 @@ func TestParsePoolRangeDefaultsAndValidation(t *testing.T) {
 		{"wireguard", "10.66.0.10", "10.66.0.255"},
 		{"openvpn", "", "10.8.0.20"},
 	} {
-		if _, err := parsePoolRange(c.service, c.start, c.end); err == nil {
+		if _, err := domain.ParsePoolRange(c.service, c.start, c.end); err == nil {
 			t.Errorf("invalid pool %+v should fail", c)
 		}
 	}
 }
 
 func TestNormalizePoolsFillsLegacyDefaults(t *testing.T) {
-	st := State{}
-	if !normalizePools(&st) {
+	st := domain.State{}
+	if !domain.NormalizePools(&st) {
 		t.Fatal("legacy state should be changed")
 	}
 	if st.OpenVPNPoolStart != "10.8.0.2" || st.OpenVPNPoolEnd != "10.8.0.253" {
@@ -41,12 +43,12 @@ func TestNormalizePoolsFillsLegacyDefaults(t *testing.T) {
 }
 
 func TestCustomPoolReflectedInProtocolConfigs(t *testing.T) {
-	st := State{
+	st := domain.State{
 		DNS:              []string{"1.1.1.1"},
 		OpenVPNPoolStart: "10.8.0.20", OpenVPNPoolEnd: "10.8.0.80",
 		L2TPPoolStart: "10.77.0.30", L2TPPoolEnd: "10.77.0.90",
 		WGPoolStart: "10.66.0.40", WGPoolEnd: "10.66.0.100",
-		Users: []User{{Username: "alice", Password: "pw12345", Enabled: true, L2TPAddress: "10.77.0.30", WGAddress: "10.66.0.40"}},
+		Users: []domain.User{{Username: "alice", Password: "pw12345", Enabled: true, L2TPAddress: "10.77.0.30", WGAddress: "10.66.0.40"}},
 	}
 	ovpn := openVPNServerConfigText(st)
 	if !strings.Contains(ovpn, "ifconfig-pool 10.8.0.20 10.8.0.80 255.255.255.0") {
@@ -66,7 +68,7 @@ func TestSetServicePoolValidatesAndPersists(t *testing.T) {
 	oldState := statePath
 	statePath = tmp + "/state.json"
 	defer func() { statePath = oldState }()
-	a := &App{State: State{Schema: 9}, skipApplyFiles: true}
+	a := &App{State: domain.State{Schema: 9}, skipApplyFiles: true}
 	if err := a.setServicePool("openvpn", "10.8.0.10", "10.8.0.20"); err != nil {
 		t.Fatal(err)
 	}
@@ -85,13 +87,13 @@ func TestSetServicePoolValidatesAndPersists(t *testing.T) {
 }
 
 func TestNextFreeHostInRangeRespectsCustomBounds(t *testing.T) {
-	users := []User{{WGAddress: "10.66.0.40"}, {WGAddress: "10.66.0.42"}}
-	got, ok := nextFreeHostInRange(users, wgPoolPrefix, 40, 42, func(u User) string { return u.WGAddress })
+	users := []domain.User{{WGAddress: "10.66.0.40"}, {WGAddress: "10.66.0.42"}}
+	got, ok := domain.NextFreeHostInRange(users, domain.WGPoolPrefix, 40, 42, func(u domain.User) string { return u.WGAddress })
 	if !ok || got != "10.66.0.41" {
 		t.Fatalf("got %q %v, want 10.66.0.41", got, ok)
 	}
-	users = []User{{WGAddress: "10.66.0.40"}, {WGAddress: "10.66.0.41"}, {WGAddress: "10.66.0.42"}}
-	if got, ok := nextFreeHostInRange(users, wgPoolPrefix, 40, 42, func(u User) string { return u.WGAddress }); ok || got != "" {
+	users = []domain.User{{WGAddress: "10.66.0.40"}, {WGAddress: "10.66.0.41"}, {WGAddress: "10.66.0.42"}}
+	if got, ok := domain.NextFreeHostInRange(users, domain.WGPoolPrefix, 40, 42, func(u domain.User) string { return u.WGAddress }); ok || got != "" {
 		t.Fatalf("full custom range should return empty, got %q %v", got, ok)
 	}
 }

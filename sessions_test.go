@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"router-vpn/internal/domain"
 )
 
 func TestParseOpenVPNSessionsVersion1(t *testing.T) {
@@ -212,7 +214,7 @@ END
 }
 
 func TestParseL2TPSessionsUsesClientAddress(t *testing.T) {
-	users := []User{
+	users := []domain.User{
 		{Username: "alice", L2TPAddress: "10.77.0.2", Enabled: true},
 		{Username: "bob", L2TPAddress: "10.77.0.3", Enabled: true},
 	}
@@ -241,7 +243,7 @@ func TestParseL2TPSessionsUsesClientAddress(t *testing.T) {
 
 func TestParseL2TPSessionsUsesDialMappingForDynamicPool(t *testing.T) {
 	addrOut := "83: ppp1    inet 10.77.0.1 peer 10.77.0.24/32 scope global ppp1\\       valid_lft forever\n"
-	users := []User{{Username: "alice", Enabled: true}, {Username: "bob", Enabled: true}}
+	users := []domain.User{{Username: "alice", Enabled: true}, {Username: "bob", Enabled: true}}
 	sessions := parseL2TPSessions(addrOut, users, map[string]string{"ppp1": "203.0.113.10"}, map[string]string{"ppp1": "bob"})
 	if len(sessions) != 1 || sessions[0].Username != "bob" || sessions[0].TunnelIP != "10.77.0.24" {
 		t.Fatalf("unexpected dynamic-pool session: %+v", sessions)
@@ -249,7 +251,7 @@ func TestParseL2TPSessionsUsesDialMappingForDynamicPool(t *testing.T) {
 }
 
 func TestParseL2TPSessionsHandlesReversedAddressOrder(t *testing.T) {
-	users := []User{{Username: "alice", L2TPAddress: "10.77.0.2", Enabled: true}}
+	users := []domain.User{{Username: "alice", L2TPAddress: "10.77.0.2", Enabled: true}}
 	addrOut := "83: ppp1    inet 10.77.0.2 peer 10.77.0.1/32 scope global ppp1\\       valid_lft forever\n"
 	sessions := parseL2TPSessions(addrOut, users, nil, nil)
 	if len(sessions) != 1 || sessions[0].Username != "alice" || sessions[0].TunnelIP != "10.77.0.2" {
@@ -259,7 +261,7 @@ func TestParseL2TPSessionsHandlesReversedAddressOrder(t *testing.T) {
 
 func TestParseL2TPSessionsIgnoresNonPPP(t *testing.T) {
 	addrOut := "2: enp2s0    inet 172.16.0.2/16 brd 172.16.255.255 scope global enp2s0\\       valid_lft forever\n"
-	if sessions := parseL2TPSessions(addrOut, []User{{Username: "a", L2TPAddress: "10.77.0.2"}}, nil, nil); len(sessions) != 0 {
+	if sessions := parseL2TPSessions(addrOut, []domain.User{{Username: "a", L2TPAddress: "10.77.0.2"}}, nil, nil); len(sessions) != 0 {
 		t.Fatalf("unexpected sessions: %+v", sessions)
 	}
 }

@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/domain"
 )
 
 func TestValidateAllowedServicesAndLegacyDefault(t *testing.T) {
-	got, err := validateAllowedServices([]string{"WireGuard", " l2tp ", "wireguard"})
+	got, err := domain.ValidateAllowedServices([]string{"WireGuard", " l2tp ", "wireguard"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -17,24 +19,24 @@ func TestValidateAllowedServicesAndLegacyDefault(t *testing.T) {
 		t.Fatalf("canonical services = %v", got)
 	}
 	for _, bad := range [][]string{nil, {}, {"sstp"}} {
-		if _, err := validateAllowedServices(bad); err == nil {
-			t.Errorf("validateAllowedServices(%v) should fail", bad)
+		if _, err := domain.ValidateAllowedServices(bad); err == nil {
+			t.Errorf("ValidateAllowedServices(%v) should fail", bad)
 		}
 	}
-	legacy := User{}
-	for _, svc := range vpnServices {
-		if !legacy.allowsService(svc) {
+	legacy := domain.User{}
+	for _, svc := range domain.VPNServices {
+		if !legacy.AllowsService(svc) {
 			t.Errorf("legacy user should allow %s", svc)
 		}
 	}
-	onlyL2TP := User{AllowedServices: []string{"l2tp"}}
-	if onlyL2TP.allowsService("openvpn") || onlyL2TP.allowsService("wireguard") || !onlyL2TP.allowsService("l2tp") {
-		t.Errorf("service restriction not enforced: %+v", onlyL2TP.effectiveServices())
+	onlyL2TP := domain.User{AllowedServices: []string{"l2tp"}}
+	if onlyL2TP.AllowsService("openvpn") || onlyL2TP.AllowsService("wireguard") || !onlyL2TP.AllowsService("l2tp") {
+		t.Errorf("service restriction not enforced: %+v", onlyL2TP.EffectiveServices())
 	}
 }
 
 func TestProvisioningRespectsAllowedServices(t *testing.T) {
-	st := State{Users: []User{
+	st := domain.State{Users: []domain.User{
 		{Username: "ov", Password: "pw1", Enabled: true, AllowedServices: []string{"openvpn"}, L2TPAddress: "10.77.0.2", WGPublicKey: "OVPUB", WGAddress: "10.66.0.2"},
 		{Username: "l2", Password: "pw2", Enabled: true, AllowedServices: []string{"l2tp"}, L2TPAddress: "10.77.0.3", WGPublicKey: "L2PUB", WGAddress: "10.66.0.3"},
 		{Username: "wg", Password: "pw3", Enabled: true, AllowedServices: []string{"wireguard"}, L2TPAddress: "10.77.0.4", WGPublicKey: "WGPUB", WGAddress: "10.66.0.4"},
@@ -64,7 +66,7 @@ func TestAuthFileRespectsAllowedServices(t *testing.T) {
 	oldState := statePath
 	statePath = filepath.Join(tmp, "state.json")
 	defer func() { statePath = oldState }()
-	st := State{Schema: 8, Users: []User{
+	st := domain.State{Schema: 8, Users: []domain.User{
 		{Username: "ov", Password: "ovpw", Enabled: true, AllowedServices: []string{"openvpn"}},
 		{Username: "l2", Password: "l2pw", Enabled: true, AllowedServices: []string{"l2tp"}},
 		{Username: "legacy", Password: "legacypw", Enabled: true},
@@ -100,7 +102,7 @@ func TestUpdateUserServicePolicyValidation(t *testing.T) {
 	statePath = filepath.Join(tmp, "state.json")
 	eventsPath = filepath.Join(tmp, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
-	a := &App{State: State{Schema: 8, Users: []User{
+	a := &App{State: domain.State{Schema: 8, Users: []domain.User{
 		{Username: "alice", Password: "pass1234", Enabled: true, L2TPAddress: "10.77.0.2"},
 	}}, skipApplyFiles: true}
 	services := []string{"l2tp"}

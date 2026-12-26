@@ -1,35 +1,24 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"router-vpn/internal/domain"
 )
 
-type billingRuleInput struct {
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	QuotaBytes      int64  `json:"quota_bytes"`
-	CycleMode       string `json:"cycle_mode"`
-	CycleDays       int    `json:"cycle_days"`
-	UploadKbps      int    `json:"upload_kbps"`
-	DownloadKbps    int    `json:"download_kbps"`
-	PricePerGBCents int64  `json:"price_per_gb_cents"`
-}
-
-func defaultBillingRules() []BillingRule {
+func defaultBillingRules() []domain.BillingRule {
 	now := time.Now().Format(time.RFC3339)
-	return []BillingRule{
+	return []domain.BillingRule{
 		{
 			ID: "r_100g", Name: "100G 流量包", Description: "100 GB 流量，不限使用时间，用完自动停用",
-			QuotaBytes: 100 * bytesPerGiB, CycleMode: "none", CreatedAt: now, UpdatedAt: now,
+			QuotaBytes: 100 * domain.BytesPerGiB, CycleMode: "none", CreatedAt: now, UpdatedAt: now,
 		},
 		{
 			ID: "r_500g", Name: "500G 流量包", Description: "500 GB 流量，不限使用时间，用完自动停用",
-			QuotaBytes: 500 * bytesPerGiB, CycleMode: "none", CreatedAt: now, UpdatedAt: now,
+			QuotaBytes: 500 * domain.BytesPerGiB, CycleMode: "none", CreatedAt: now, UpdatedAt: now,
 		},
 		{
 			ID: "r_unlimited_month", Name: "包月不限量（限速）", Description: "自然月不限流量，按带宽上限限速，可按需调整带宽",
@@ -42,7 +31,7 @@ func defaultBillingRules() []BillingRule {
 	}
 }
 
-func findBillingRule(rules []BillingRule, id string) *BillingRule {
+func findBillingRule(rules []domain.BillingRule, id string) *domain.BillingRule {
 	for i := range rules {
 		if rules[i].ID == id {
 			return &rules[i]
@@ -51,95 +40,28 @@ func findBillingRule(rules []BillingRule, id string) *BillingRule {
 	return nil
 }
 
-func validateBillingRule(in billingRuleInput) (billingRuleInput, error) {
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || utf8.RuneCountInString(in.Name) > 40 {
-		return in, errors.New("规则名称格式错误：需要 1 到 40 个字符")
-	}
-	in.Description = strings.TrimSpace(in.Description)
-	if utf8.RuneCountInString(in.Description) > 200 {
-		return in, errors.New("规则备注不能超过 200 个字符")
-	}
-	if in.QuotaBytes < 0 || in.QuotaBytes > maxQuotaBytes {
-		return in, errors.New("流量配额格式错误：需要 0 到 1024 TB 之间的字节数")
-	}
-	mode := strings.ToLower(strings.TrimSpace(in.CycleMode))
-	if mode == "" {
-		mode = "month"
-	}
-	if mode != "month" && mode != "custom" && mode != "none" && mode != "package" && mode != "week" && mode != "quarter" && mode != "year" {
-		return in, errors.New("套餐周期格式错误：流量套餐用 none，周期套餐可用 week/quarter/month/year 或 custom")
-	}
-	mode = normalizeCycleMode(mode)
-	in.CycleMode = mode
-	if mode == "custom" {
-		if in.CycleDays < 1 || in.CycleDays > 366 {
-			return in, errors.New("自定义周期必须设置 1 到 366 天")
-		}
-	} else {
-		in.CycleDays = 0
-	}
-	if in.UploadKbps < 0 || in.UploadKbps > maxBandwidthKbps {
-		return in, errors.New("上行带宽限制格式错误：需要 0 到 10000000 kbit/s")
-	}
-	if in.DownloadKbps < 0 || in.DownloadKbps > maxBandwidthKbps {
-		return in, errors.New("下行带宽限制格式错误：需要 0 到 10000000 kbit/s")
-	}
-	if in.PricePerGBCents < 0 || in.PricePerGBCents > maxPricePerGBCents {
-		return in, errors.New("流量单价格式错误：需要 0 到 10000000 元/GB")
-	}
-	return in, nil
-}
-
 // applyBillingRuleToUser copies a rule into the user's effective billing
 // fields. resetAnchor starts a new custom-cycle calendar period (used when a
 // rule is first assigned or the user switches rules); propagating a rule edit
 // keeps the existing anchor so the current period does not restart.
-func applyBillingRuleToUser(u *User, rule BillingRule, resetAnchor bool) {
-	u.BillingRuleID = rule.ID
-	u.QuotaBytes = rule.QuotaBytes
-	u.UploadKbps = rule.UploadKbps
-	u.DownloadKbps = rule.DownloadKbps
-	u.PricePerGBCents = rule.PricePerGBCents
-	switch normalizeCycleMode(rule.CycleMode) {
-	case "custom":
-		u.CycleMode = "custom"
-		u.CycleDays = rule.CycleDays
-		if resetAnchor || !validCycleDate(strings.TrimSpace(u.CycleAnchor)) {
-			u.CycleAnchor = billingToday()
-		}
-	case "none":
-		u.CycleMode = "none"
-		u.CycleDays = 0
-		u.CycleAnchor = ""
-	default:
-		mode := normalizeCycleMode(rule.CycleMode)
-		if mode != "month" && mode != "week" && mode != "quarter" && mode != "year" {
-			mode = "month"
-		}
-		u.CycleMode = mode
-		u.CycleDays = 0
-		u.CycleAnchor = ""
-	}
-}
 
-func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
-	in, err := validateBillingRule(in)
+func (a *App) addBillingRule(in domain.BillingRuleInput) (domain.BillingRule, error) {
+	in, err := domain.ValidateBillingRule(in)
 	if err != nil {
-		return BillingRule{}, asBadRequest("billing_rule.invalid", err)
+		return domain.BillingRule{}, asBadRequest("billing_rule.invalid", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, r := range a.State.BillingRules {
 		if strings.EqualFold(r.Name, in.Name) {
-			return BillingRule{}, errConflict("billing_rule.exists", "规则名称已存在")
+			return domain.BillingRule{}, errConflict("billing_rule.exists", "规则名称已存在")
 		}
 	}
 	id := ""
 	for i := 0; i < 5; i++ {
 		token, err := randomToken(6)
 		if err != nil {
-			return BillingRule{}, asInternal("billing_rule.id", err)
+			return domain.BillingRule{}, asInternal("billing_rule.id", err)
 		}
 		id = "r_" + token
 		if findBillingRule(a.State.BillingRules, id) == nil {
@@ -147,7 +69,7 @@ func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
 		}
 	}
 	now := time.Now().Format(time.RFC3339)
-	rule := BillingRule{
+	rule := domain.BillingRule{
 		ID: id, Name: in.Name, Description: in.Description,
 		QuotaBytes: in.QuotaBytes, CycleMode: in.CycleMode, CycleDays: in.CycleDays,
 		UploadKbps: in.UploadKbps, DownloadKbps: in.DownloadKbps,
@@ -157,16 +79,16 @@ func (a *App) addBillingRule(in billingRuleInput) (BillingRule, error) {
 	a.State.BillingRules = append(a.State.BillingRules, rule)
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return BillingRule{}, asInternal("billing_rule.save", err)
+		return domain.BillingRule{}, asInternal("billing_rule.save", err)
 	}
 	a.appendEventLocked("info", "创建计费规则："+rule.Name)
 	return rule, nil
 }
 
-func (a *App) updateBillingRule(id string, in billingRuleInput) (BillingRule, int, error) {
-	in, err := validateBillingRule(in)
+func (a *App) updateBillingRule(id string, in domain.BillingRuleInput) (domain.BillingRule, int, error) {
+	in, err := domain.ValidateBillingRule(in)
 	if err != nil {
-		return BillingRule{}, 0, asBadRequest("billing_rule.invalid", err)
+		return domain.BillingRule{}, 0, asBadRequest("billing_rule.invalid", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -178,11 +100,11 @@ func (a *App) updateBillingRule(id string, in billingRuleInput) (BillingRule, in
 		}
 	}
 	if idx < 0 {
-		return BillingRule{}, 0, errNotFound("billing_rule.not_found", "计费规则不存在")
+		return domain.BillingRule{}, 0, errNotFound("billing_rule.not_found", "计费规则不存在")
 	}
 	for i, r := range a.State.BillingRules {
 		if i != idx && strings.EqualFold(r.Name, in.Name) {
-			return BillingRule{}, 0, errConflict("billing_rule.exists", "规则名称已存在")
+			return domain.BillingRule{}, 0, errConflict("billing_rule.exists", "规则名称已存在")
 		}
 	}
 	snap := a.snapshotLocked()
@@ -200,13 +122,13 @@ func (a *App) updateBillingRule(id string, in billingRuleInput) (BillingRule, in
 	for i := range a.State.Users {
 		u := &a.State.Users[i]
 		if u.BillingRuleID == id {
-			applyBillingRuleToUser(u, *rule, false)
+			domain.ApplyBillingRuleToUser(u, *rule, false)
 			updated++
 		}
 	}
 	if err := a.saveLocked(); err != nil {
 		a.State = snap
-		return BillingRule{}, 0, asInternal("billing_rule.save", err)
+		return domain.BillingRule{}, 0, asInternal("billing_rule.save", err)
 	}
 	msg := fmt.Sprintf("更新计费规则：%s", rule.Name)
 	if updated > 0 {
@@ -257,10 +179,10 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			a.mu.Lock()
-			rules := append([]BillingRule(nil), a.State.BillingRules...)
+			rules := append([]domain.BillingRule(nil), a.State.BillingRules...)
 			a.mu.Unlock()
 			if rules == nil {
-				rules = []BillingRule{}
+				rules = []domain.BillingRule{}
 			}
 			counts := make(map[string]int)
 			a.mu.Lock()
@@ -271,7 +193,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			}
 			a.mu.Unlock()
 			type ruleView struct {
-				BillingRule
+				domain.BillingRule
 				AssignedCount int `json:"assigned_count"`
 			}
 			views := make([]ruleView, 0, len(rules))
@@ -280,7 +202,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 			}
 			writeData(w, http.StatusOK, map[string]interface{}{"rules": views})
 		case http.MethodPost:
-			var in billingRuleInput
+			var in domain.BillingRuleInput
 			if err := decodeJSONBody(w, r, &in); err != nil {
 				writeErr(w, err)
 				return
@@ -320,7 +242,7 @@ func (a *App) handleBillingRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPatch {
-		var in billingRuleInput
+		var in domain.BillingRuleInput
 		if err := decodeJSONBody(w, r, &in); err != nil {
 			writeErr(w, err)
 			return
