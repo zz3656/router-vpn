@@ -15,8 +15,8 @@
 .drawer-save-bar[hidden] { display: none; }
 .drawer-danger-zone { border-top: 1px solid var(--line); padding-top: 14px; }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 0 13px; cursor: pointer; font-weight: 600; font-size: 13px; }
-.filter-chip:hover { border-color: var(--line-strong); color: var(--ink); }
+.filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; border: 1px solid var(--field-border); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 0 13px; cursor: pointer; font-weight: 600; font-size: 13px; }
+.filter-chip:hover { border-color: var(--muted); color: var(--ink); }
 .filter-chip span { font-size: 12px; opacity: .8; font-variant-numeric: tabular-nums; }
 .filter-chip[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .section-fold { border: 1px solid var(--line); border-radius: var(--radius); padding: 0 16px; margin-top: 18px; background: var(--surface); }
@@ -52,7 +52,7 @@
 .command-shell { padding: 16px; }
 .command-shell .field { margin-bottom: 10px; }
 .command-results { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow: auto; }
-.command-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); cursor: pointer; }
+.command-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; padding: 10px 12px; border: 1px solid var(--field-border); border-radius: var(--radius); background: var(--surface); color: var(--ink); cursor: pointer; }
 .command-item:hover, .command-item:focus-visible { border-color: var(--accent); }
 .command-item span:first-child { display: flex; flex-direction: column; gap: 2px; }
 .command-item small { color: var(--muted); font-size: 12px; }
