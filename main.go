@@ -22,12 +22,6 @@ import (
 	"router-vpn/internal/sysops"
 )
 
-const (
-	baseDir = "/opt/router-vpn"
-	dataDir = "/var/lib/router-vpn"
-	etcDir  = "/etc/router-vpn"
-)
-
 // statePath and panelListen default to the systemd deployment paths; the
 // environment overrides exist so a development instance can run as an
 // unprivileged user without touching /var/lib/router-vpn or port 8080.

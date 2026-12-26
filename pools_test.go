@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
 )
 
@@ -50,15 +51,15 @@ func TestCustomPoolReflectedInProtocolConfigs(t *testing.T) {
 		WGPoolStart: "10.66.0.40", WGPoolEnd: "10.66.0.100",
 		Users: []domain.User{{Username: "alice", Password: "pw12345", Enabled: true, L2TPAddress: "10.77.0.30", WGAddress: "10.66.0.40"}},
 	}
-	ovpn := openVPNServerConfigText(st)
+	ovpn := config.OpenVPNServerConfigText(st)
 	if !strings.Contains(ovpn, "ifconfig-pool 10.8.0.20 10.8.0.80 255.255.255.0") {
 		t.Errorf("openvpn config missing custom pool:\n%s", ovpn)
 	}
-	l2tp := xl2tpdConfText(st)
+	l2tp := config.XL2TPDConfText(st)
 	if !strings.Contains(l2tp, "ip range = 10.77.0.30-10.77.0.90") || !strings.Contains(l2tp, "assign ip = yes") {
 		t.Errorf("l2tp config missing custom pool:\n%s", l2tp)
 	}
-	if strings.Contains(l2tpChapSecretsText(st), "10.77.0.30") {
+	if strings.Contains(config.L2TPChapSecretsText(st), "10.77.0.30") {
 		t.Error("chap-secrets should not pin the user to an address")
 	}
 }
@@ -99,13 +100,13 @@ func TestNextFreeHostInRangeRespectsCustomBounds(t *testing.T) {
 }
 
 func TestPPPHookRecordsL2TPUsernameMapping(t *testing.T) {
-	hook := pppUpHookText()
+	hook := config.PPPUpHookText()
 	for _, want := range []string{"MAPDIR=/run/router-vpn-l2tp", "PEERNAME", "$MAPDIR/$IFACE"} {
 		if !strings.Contains(hook, want) {
 			t.Errorf("ppp-up hook missing %q", want)
 		}
 	}
-	if !strings.Contains(pppDownHookText(), "rm -f") {
+	if !strings.Contains(config.PPPDownHookText(), "rm -f") {
 		t.Error("ppp-down hook should clean up interface mapping")
 	}
 }

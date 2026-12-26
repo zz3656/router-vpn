@@ -278,3 +278,11 @@ func (u User) Clone() User {
 	}
 	return out
 }
+
+// UserL2TPPSK 返回账号生效的 L2TP 预共享密钥：账号自己的优先，否则回落到全局 PSK。
+func UserL2TPPSK(u User, st State) string {
+	if psk := strings.TrimSpace(u.L2TPPSK); psk != "" {
+		return psk
+	}
+	return strings.TrimSpace(st.L2TPPSK)
+}

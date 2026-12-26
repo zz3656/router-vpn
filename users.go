@@ -213,7 +213,7 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	l2tpPSK := ""
 	pskSource := "none"
 	if user != nil {
-		l2tpPSK = userL2TPPSK(*user, a.State)
+		l2tpPSK = domain.UserL2TPPSK(*user, a.State)
 		pskSource = l2tpPSKSource(*user, a.State)
 	}
 	a.mu.Unlock()
@@ -314,13 +314,6 @@ func normalizeL2TPPSK(raw string) (string, error) {
 		}
 	}
 	return psk, nil
-}
-
-func userL2TPPSK(u domain.User, st domain.State) string {
-	if psk := strings.TrimSpace(u.L2TPPSK); psk != "" {
-		return psk
-	}
-	return strings.TrimSpace(st.L2TPPSK)
 }
 
 // auditCredentialRead 记录一次凭据导出：谁、从哪个 IP、导出了哪个账号的哪类
