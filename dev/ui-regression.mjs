@@ -13,6 +13,7 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { installModuleBridge } from './ui-modules.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -257,13 +258,36 @@ async function main() {
         await sleep(100);
       }
       await sleep(650);
-      await cdp.eval(`loadVersion = async () => {}; showLogin = () => {}; showApp = () => { document.querySelector('#login-view').hidden = true; document.querySelector('#app').hidden = false; document.querySelector('#account-name').textContent = S.user || 'admin'; }; 'ok'`);
-      await cdp.eval(fixture);
+      await installModuleBridge(cdp);
+      // 回归环境没有登录态；抽屉打开后会自动请求普通接口（例如爱快向导），
+      // 401 会触发 showLogin() 把 fixture 渲染好的页面换回登录页。这里统一
+      // 返回空数据，保证回归只验证前端渲染、不受后台接口影响。
+      await cdp.eval(`(() => {
+        window.fetch = (input) => {
+          const url = typeof input === 'string' ? input : (input && input.url) || '';
+          const body = url.includes('/api/') ? { data: {} } : {};
+          return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        };
+        return 'ok';
+      })()`);
+      await cdp.eval(`(() => {
+        const S = window.__rv.core.S;
+        ${fixture}
+        return 'ok';
+      })()`);
       const renderExpr = `(() => {
-        if (typeof applyTheme === 'function') applyTheme(${JSON.stringify(item.theme)});
+        const { S, render } = window.__rv.core;
+        const { renderHistoryGrid, applyTheme, syncDashboardUI } = window.__rv.dashboard;
+        const { syncEventRows } = window.__rv.views;
+        const { openDrawer } = window.__rv.drawer;
+        const { openCommand, renderCommandResults, confirmDialog } = window.__rv.main;
+        const { openRuleDrawer } = window.__rv.viewsBilling;
+        applyTheme(${JSON.stringify(item.theme)});
         S.theme = ${JSON.stringify(item.theme)};
         S.system = ${JSON.stringify(system)};
-        showApp();
+        document.querySelector('#login-view').hidden = true;
+        document.querySelector('#app').hidden = false;
+        document.querySelector('#account-name').textContent = S.user || 'admin';
         S.page = ${JSON.stringify(item.page)};
         render();
         if (S.page === 'overview') syncDashboardUI();

@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
+import { installModuleBridge } from './ui-modules.mjs';
 
 const baseUrl = process.env.UI_BASE_URL || 'http://127.0.0.1:8080/';
 const user = process.env.UI_ADMIN_USER || 'admin';
@@ -124,9 +125,13 @@ async function main() {
     if (login !== 200) throw new Error(`login returned ${login}`);
     await cdp.send('Page.navigate', { url: baseUrl });
     for (let i = 0; i < 100; i++) { if (await cdp.eval(`document.readyState === 'complete'`)) break; await sleep(100); }
+    await installModuleBridge(cdp);
     let loggedIn = false;
     for (let i = 0; i < 50; i++) {
-      loggedIn = await cdp.eval(`!!(S.user && document.querySelector('#app') && !document.querySelector('#app').hidden && document.querySelector('#login-view').hidden)`);
+      loggedIn = await cdp.eval(`(() => {
+        const { S } = window.__rv.core;
+        return !!(S.user && document.querySelector('#app') && !document.querySelector('#app').hidden && document.querySelector('#login-view').hidden);
+      })()`);
       if (loggedIn) break;
       await sleep(150);
     }
@@ -136,7 +141,10 @@ async function main() {
     console.log(`ok   app/version (${appVersion})`);
     let dataReady = false;
     for (let i = 0; i < 100; i++) {
-      dataReady = await cdp.eval(`!!(S.status && S.system && !S.loading)`);
+      dataReady = await cdp.eval(`(() => {
+        const { S } = window.__rv.core;
+        return !!(S.status && S.system && !S.loading);
+      })()`);
       if (dataReady) break;
       await sleep(150);
     }
@@ -148,7 +156,7 @@ async function main() {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: mode.width, height: mode.height, deviceScaleFactor: 1, mobile: mode.mobile });
       for (const page of pages) {
         cdp.errors.length = 0;
-        await cdp.eval(`goPage(${JSON.stringify(page)}); 'ok'`);
+        await cdp.eval(`window.__rv.core.goPage(${JSON.stringify(page)}); 'ok'`);
         await sleep(350);
         const state = await cdp.eval(`(() => {
           const v = document.querySelector('#view');
@@ -172,25 +180,37 @@ async function main() {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     const interactions = [
       ['user-detail-tabs', `(async () => {
+        const { goPage } = window.__rv.core;
+        const { closeDrawer } = window.__rv.drawer;
         goPage('users'); await new Promise(r => setTimeout(r, 350));
         const btn = document.querySelector('[data-open-user]');
         if (!btn) return JSON.stringify({ ok: true, skipped: 'no users on this panel' });
         btn.click(); await new Promise(r => setTimeout(r, 150));
-        const open = document.querySelector('#drawer').classList.contains('open');
+        const open = document.querySelector('#drawer').open;
         document.querySelector('[data-drawer-tab="billing"]').click();
         const billing = !document.querySelector('[data-drawer-panel="billing"]').hidden;
         document.querySelector('[data-drawer-tab="credentials"]').click();
         const creds = !document.querySelector('[data-drawer-panel="credentials"]').hidden;
         closeDrawer();
-        const closed = !document.querySelector('#drawer').classList.contains('open');
+        const closed = !document.querySelector('#drawer').open;
         return JSON.stringify({ ok: open && billing && creds && closed, open, billing, creds, closed });
       })()`],
       ['add-user-drawer', `(async () => {
+        const { goPage } = window.__rv.core;
+        const { closeDrawer } = window.__rv.drawer;
         goPage('users'); await new Promise(r => setTimeout(r, 250));
         document.querySelector('#add-user-btn').click(); await new Promise(r => setTimeout(r, 150));
-        const ok = document.querySelector('#drawer').classList.contains('open') && !!document.querySelector('#new-user-name') && !!document.querySelector('#new-user-l2tp-psk') && document.querySelector('#new-user-l2tp-psk').type === 'password';
+        const drawer = document.querySelector('#drawer');
+        const step1 = drawer.open && !!document.querySelector('#wizard-next') && document.querySelectorAll('.wizard-service').length >= 3;
+        document.querySelector('.wizard-service[value="openvpn"]').click();
+        document.querySelector('.wizard-service[value="l2tp"]').click();
+        document.querySelector('#wizard-next').click(); await new Promise(r => setTimeout(r, 80));
+        const username = document.querySelector('#wizard-username');
+        const password = document.querySelector('#wizard-password');
+        const psk = document.querySelector('#wizard-psk');
+        const step2 = !!username && !!password && password.type === 'password' && !!psk && psk.type === 'password';
         closeDrawer();
-        return JSON.stringify({ ok, closed: !document.querySelector('#drawer').classList.contains('open') });
+        return JSON.stringify({ ok: step1 && step2 && !drawer.open, step1, step2, closed: !drawer.open });
       })()`],
       ['command-palette', `(async () => {
         document.querySelector('#command-btn').click(); await new Promise(r => setTimeout(r, 150));
@@ -203,6 +223,7 @@ async function main() {
         return JSON.stringify({ ok: open && results > 0 && !document.querySelector('#command-dialog').open, open, results });
       })()`],
       ['history-dialog', `(async () => {
+        const { S, goPage } = window.__rv.core;
         goPage('overview'); await new Promise(r => setTimeout(r, 350));
         document.querySelector('#open-history-btn').click();
         for (let i = 0; i < 50 && S.history.loading; i++) await new Promise(r => setTimeout(r, 100));
@@ -212,13 +233,23 @@ async function main() {
         return JSON.stringify({ ok: open && !loading && !document.querySelector('#history-dialog').open, open, loading });
       })()`],
       ['billing-rule-drawer', `(async () => {
+        const { goPage } = window.__rv.core;
+        const { closeDrawer } = window.__rv.drawer;
         goPage('billing'); await new Promise(r => setTimeout(r, 300));
         document.querySelector('#add-rule-btn').click(); await new Promise(r => setTimeout(r, 150));
-        const open = document.querySelector('#drawer').classList.contains('open') && !!document.querySelector('#rule-name');
+        const drawer = document.querySelector('#drawer');
+        const step1 = drawer.open && !!document.querySelector('#rule-wizard-name') && !!document.querySelector('#rule-wizard-next');
+        const name = document.querySelector('#rule-wizard-name');
+        if (name) { name.value = '冒烟规则'; name.dispatchEvent(new Event('input', { bubbles: true })); }
+        const next = document.querySelector('#rule-wizard-next');
+        if (next) next.click();
+        await new Promise(r => setTimeout(r, 80));
+        const step2 = !!document.querySelector('#rule-wizard-quota');
         closeDrawer();
-        return JSON.stringify({ ok: open && !document.querySelector('#drawer').classList.contains('open'), open });
+        return JSON.stringify({ ok: step1 && step2 && !drawer.open, step1, step2, closed: !drawer.open });
       })()`],
       ['settings-update-section', `(async () => {
+        const { goPage } = window.__rv.core;
         goPage('settings'); await new Promise(r => setTimeout(r, 250));
         const section = document.querySelector('#update-section');
         const checkBtn = document.querySelector('#update-check');
@@ -227,6 +258,7 @@ async function main() {
         return JSON.stringify({ ok, hasSection: !!section, hasButton: !!checkBtn, hasNotes: !!notes });
       })()`],
       ['confirm-dialog', `(async () => {
+        const { confirmDialog } = window.__rv.main;
         confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');
         await new Promise(r => setTimeout(r, 120));
         const open = document.querySelector('#confirm-dialog').open;

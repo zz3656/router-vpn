@@ -1,3 +1,11 @@
+import { esc, fmtBytes, fmtTime, rateToKbps, kbpsToMbpsText, rateUnitOptions } from './pure.js';
+import { S, protocolName, $, showToast, copyText, api, loadData } from './core.js';
+import { VPN_SERVICES, VPN_SERVICE_LABELS, userServices, serviceChecksHtml, fmtMoney, fmtDuration } from './dashboard.js';
+import { generateRandomPassword, generateRandomUsername, generateRandomPSK } from './views.js';
+import { billingRuleById, normalizeBillingCycleMode, billingCycleText, billingCycleOptions, convertRateInput, billingRuleSummary, billingRuleOptions, renderRuleDrawer } from './views-billing.js';
+import { renderServiceAdvancedDrawer } from './views-services.js';
+import { showTextDialog, copyUserAuthInfo, confirmDialog } from './main.js';
+
     function renderDrawer() {
       if (!S.drawer) return closeDrawer();
       if (S.drawer.mode === 'rule-add' || S.drawer.mode === 'rule-edit') { renderRuleDrawer(); return; }
@@ -1049,3 +1057,51 @@
         showToast(e.message, 'error');
       }
     }
+
+
+export {
+  renderDrawer,
+  setDrawerTab,
+  refreshSaveBar,
+  markDrawerDirty,
+  saveUserUnified,
+  syncBillingCycleFields,
+  syncBillingRuleForm,
+  saveUserBilling,
+  rechargeUser,
+  showModalDialog,
+  openDrawer,
+  requestCloseDrawer,
+  closeDrawer,
+  drawerError,
+  saveUserNote,
+  saveUserServices,
+  wizardDefaultState,
+  updateWizardSummary,
+  updateWizardRuleSummary,
+  renderAddWizard,
+  validateWizardStep,
+  submitWizardUser,
+  toggleUserEnabled,
+  fetchUserCredentials,
+  credentialValue,
+  l2tpPSKSourceText,
+  isMasked,
+  toggleUserPassword,
+  toggleUserL2TPPSK,
+  copyUserCredential,
+  resetUserL2TPPSK,
+  resetUserPassword,
+  rotateSubscription,
+  revokeSubscription,
+  copySubscriptionUrl,
+  resetUserWG,
+  deleteUser,
+  ikuaiGuideState,
+  ikuaiCompatClass,
+  ikuaiRowHtml,
+  ikuaiGuideHtml,
+  wireIKuaiGuide,
+  loadIKuaiGuide,
+  applyIKuaiGuideFix,
+};

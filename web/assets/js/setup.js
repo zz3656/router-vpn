@@ -1,4 +1,8 @@
     // 首次进入向导（4 步）：修改密码与安全入口 → 启用服务 → 计费规则 → 测试用户。
+
+import { esc, rateUnitOptions, serviceDescText } from './pure.js';
+import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.js';
+
     const SETUP_STEPS = [
       { n: 1, title: '管理员密码与安全入口' },
       { n: 2, title: '启用的服务' },
@@ -393,3 +397,21 @@
         if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); finish(true); });
       }
     }
+
+
+export {
+  SETUP_STEPS,
+  SETUP_ENTRY_ALPHABET,
+  setupRandomEntry,
+  setupRandomPSK,
+  setupRandomUsername,
+  setupRandomUserPass,
+  showSetup,
+  hideSetup,
+  loadSetupState,
+  setupStepBar,
+  renderSetup,
+  setupGoStep,
+  setupFail,
+  bindSetupStep,
+};

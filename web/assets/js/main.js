@@ -1,3 +1,12 @@
+import { esc } from './pure.js';
+import { S, pageMeta, serviceDefs, $, showToast, copyText, api, authRequest, showLogin, showApp, loadVersion, boot, loadData, refreshOverviewData, initRefreshControls, goPage, render, dismissProblems, toggleProblems } from './core.js';
+import { renderHistoryGrid, drawHistoryCharts, loadHistoryRange, openHistoryDialog, readTheme, applyTheme, cycleTheme, refreshSystem, drawDashboardCharts, hideChartTips, updateChartTip, syncDashboardUI } from './dashboard.js';
+import { syncUserRows, syncUserSelectionUI, syncEventRows, generateRandomPort } from './views.js';
+import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
+import { openServiceAdvanced } from './views-services.js';
+import { openDrawer, requestCloseDrawer } from './drawer.js';
+import { showSetup } from './setup.js';
+
     async function closeSession(btn) {
       const protocol = btn.dataset.closeProtocol || 'l2tp';
       const iface = btn.dataset.closeSession || '';
@@ -651,3 +660,22 @@
       });
       boot();
     });
+
+
+export {
+  closeSession,
+  chooseDialog,
+  showTextDialog,
+  authCopyDialog,
+  copyUserAuthInfo,
+  confirmDialog,
+  handleServiceAction,
+  restartAllVPN,
+  handleLogout,
+  openPasswordDialog,
+  submitPassword,
+  renderCommandResults,
+  openCommand,
+  runCommandIndex,
+  bulkUserAction,
+};

@@ -1,3 +1,11 @@
+import { esc } from './pure.js';
+import { renderSkeleton, sessionTable, syncDashboardUI } from './dashboard.js';
+import { renderOverview, syncOverviewLive, renderUsers, syncUserRows, filteredSessions, syncConnectionsLive, renderConnections, renderLogs, syncEventRows, renderSettings, bindSettingsPage } from './views.js';
+import { renderBilling } from './views-billing.js';
+import { renderServices, syncServicesLive } from './views-services.js';
+import { renderDrawer, closeDrawer } from './drawer.js';
+import { showSetup } from './setup.js';
+
     const S = {
       user: '', csrf: '', page: 'overview', theme: 'light',
       status: null, users: [], sessions: [], events: [], problems: [], problemsAt: 0, usage: {}, billingRules: [], update: null,
@@ -544,3 +552,58 @@
       { key: 'panel', title: '面板内存', unit: 'bytes', lines: [{ metric: 'panel_memory', color: 'var(--accent)', label: 'RAM' }] }
     ];
 
+
+
+export {
+  S,
+  pageMeta,
+  THEME_MODES,
+  mobileTitleMQ,
+  pageTitleFor,
+  THEME_LABELS,
+  serviceDefs,
+  protocolName,
+  $,
+  stateLabel,
+  stateClass,
+  onlineUsers,
+  showToast,
+  copyText,
+  unwrapData,
+  api,
+  authRequest,
+  showLogin,
+  showApp,
+  loadVersion,
+  boot,
+  loadData,
+  hasPageDrafts,
+  hasUnsavedDrafts,
+  LIVE_REFRESH_PAGES,
+  refreshOverviewData,
+  REFRESH_INTERVALS,
+  autoRefreshTimer,
+  readAutoRefresh,
+  readRefreshInterval,
+  updateRefreshLabels,
+  syncRefreshControls,
+  saveRefreshPrefs,
+  scheduleAutoRefresh,
+  refreshControlsHtml,
+  bindRefreshControls,
+  initRefreshControls,
+  liveSessions,
+  syncSessionsUI,
+  goPage,
+  renderView,
+  render,
+  DISMISSED_PROBLEMS_KEY,
+  problemKey,
+  dismissedProblemKeys,
+  saveDismissedProblemKeys,
+  dismissProblems,
+  resetDismissedProblems,
+  toggleProblems,
+  renderProblems,
+  historyCharts,
+};

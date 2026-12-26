@@ -1,3 +1,10 @@
+import { uiSummaryStrip, uiFilterChips } from './components.js';
+import { DEFAULT_SERVICE_PORTS, servicePort, esc, fmtBytes, fmtTime, overviewVerdict, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
+import { S, serviceDefs, $, stateLabel, stateClass, onlineUsers, showToast, copyText, unwrapData, api, loadData, refreshControlsHtml, syncSessionsUI, render, resetDismissedProblems, renderProblems } from './core.js';
+import { userServices, serviceBadgesHtml, sessionTable, EVENT_CATEGORY_LABELS, eventList, fmtRate, renderResourcesSection, renderMonitorSection, renderHostSection, renderInterfaceSection, syncDashboardUI } from './dashboard.js';
+import { setupRandomEntry } from './setup.js';
+import { confirmDialog, openPasswordDialog } from './main.js';
+
     function renderOverview() {
       const services = S.status ? S.status.services : {};
       const summary = overviewVerdict(S.status);
@@ -726,3 +733,33 @@
       });
     }
 
+
+
+export {
+  renderOverview,
+  syncHealthRail,
+  syncOverviewLive,
+  renderUsers,
+  userRows,
+  syncUserRows,
+  syncUserSelectionUI,
+  filteredSessions,
+  connectionsSummaryParts,
+  connectionsSummaryStrip,
+  connectionsSessionChips,
+  syncConnectionsLive,
+  renderConnections,
+  filteredEvents,
+  renderLogs,
+  syncEventRows,
+  generateRandomPassword,
+  generateRandomUsername,
+  generateRandomPSK,
+  generateRandomPort,
+  renderSettings,
+  waitForPanelPort,
+  saveSettings,
+  checkForUpdate,
+  applyUpdate,
+  bindSettingsPage,
+};

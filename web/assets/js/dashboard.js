@@ -1,3 +1,6 @@
+import { servicePort, esc, fmtBytes, fmtTime, serviceDescText } from './pure.js';
+import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel, stateClass, showToast, api, historyCharts } from './core.js';
+
     function historyFormat(unit, value) {
       const v = Number(value);
       if (value == null || !Number.isFinite(v)) return '—';
@@ -830,3 +833,55 @@
       drawDashboardCharts();
     }
 
+
+
+export {
+  historyFormat,
+  historyAxisLabel,
+  renderHistoryGrid,
+  drawHistoryCharts,
+  loadHistoryRange,
+  openHistoryDialog,
+  renderSkeleton,
+  serviceRow,
+  VPN_SERVICES,
+  VPN_SERVICE_LABELS,
+  userServices,
+  serviceChecksHtml,
+  serviceBadgesHtml,
+  sessionTable,
+  EVENT_CATEGORY_LABELS,
+  eventList,
+  fmtRate,
+  fmtMoney,
+  fmtDuration,
+  fmtUptime,
+  fmtClock,
+  cssColor,
+  readTheme,
+  applyTheme,
+  cycleTheme,
+  interfaceRows,
+  niceCeiling,
+  refreshSystem,
+  resourceIcon,
+  resourceCard,
+  renderResourcesSection,
+  pickMonitorTrafficTarget,
+  trafficSelectOptions,
+  renderMonitorSection,
+  renderHostSection,
+  renderInterfaceSection,
+  statsRange,
+  usageTextColor,
+  usageLineColor,
+  trafficSeriesPoints,
+  connectionSeriesPoints,
+  resourceSeries,
+  drawLineChart,
+  drawSparkline,
+  drawDashboardCharts,
+  hideChartTips,
+  updateChartTip,
+  syncDashboardUI,
+};
