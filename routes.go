@@ -51,6 +51,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/api/setup/complete", a.withSession(a.handleSetupComplete))
 	mux.HandleFunc("/api/security/entry", a.withSession(a.handleSecurityEntry))
 	mux.HandleFunc("/api/ca", a.withSession(a.handleCA))
+	// 订阅链接（Phase 5a）：公开端点，凭私密令牌访问，不走会话/CSRF。
+	mux.HandleFunc("/s/", a.handleSubscriptionPublic)
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
