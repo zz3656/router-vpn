@@ -285,6 +285,9 @@
           // 设置页全是表单与折叠说明：实时刷新只更新问题横幅，不重建表单，
           // 避免冲掉正在编辑的内容、滚动位置与折叠状态。
           renderProblems();
+        } else if (S.page === 'connections') {
+          // 在线会话页：统计条、筛选计数与会话表就地更新（Phase 6b）。
+          syncConnectionsLive();
         } else if (LIVE_REFRESH_PAGES.includes(S.page)) {
           const scrollY = window.scrollY;
           render();
@@ -437,6 +440,22 @@
       render();
     }
 
+    // 重建 #view 时保留页面内已展开 <details> 的状态（按 summary 文案匹配）：
+    // 自动刷新重建整页（服务页等）后，用户展开的说明/配置不会每 2 秒合上。
+    function renderView(html) {
+      const view = $('#view');
+      if (!view) return;
+      const openKeys = new Set();
+      view.querySelectorAll('details[open] > summary').forEach((s) => openKeys.add(s.textContent.trim()));
+      view.innerHTML = html;
+      if (openKeys.size) {
+        view.querySelectorAll('details').forEach((d) => {
+          const s = d.querySelector(':scope > summary');
+          if (s && openKeys.has(s.textContent.trim())) d.open = true;
+        });
+      }
+    }
+
     function render() {
       if (!S.user) return;
       if (document.body.classList.contains('setup-active')) return;
@@ -455,16 +474,16 @@
       $('#sidebar-host').textContent = (S.status && S.status.public_host) || '—';
       renderProblems();
       if (S.loading) {
-        $('#view').innerHTML = renderSkeleton();
+        renderView(renderSkeleton());
         return;
       }
-      if (S.page === 'users') { $('#view').innerHTML = renderUsers(); syncUserRows(); }
-      else if (S.page === 'billing') $('#view').innerHTML = renderBilling();
-      else if (S.page === 'services') $('#view').innerHTML = renderServices();
-      else if (S.page === 'connections') $('#view').innerHTML = renderConnections();
-      else if (S.page === 'logs') { $('#view').innerHTML = renderLogs(); syncEventRows(); }
-      else if (S.page === 'settings') { $('#view').innerHTML = renderSettings(); bindSettingsPage(); }
-      else { $('#view').innerHTML = renderOverview(); syncDashboardUI(); }
+      if (S.page === 'users') { renderView(renderUsers()); syncUserRows(); }
+      else if (S.page === 'billing') renderView(renderBilling());
+      else if (S.page === 'services') renderView(renderServices());
+      else if (S.page === 'connections') renderView(renderConnections());
+      else if (S.page === 'logs') { renderView(renderLogs()); syncEventRows(); }
+      else if (S.page === 'settings') { renderView(renderSettings()); bindSettingsPage(); }
+      else { renderView(renderOverview()); syncDashboardUI(); }
     }
 
     const DISMISSED_PROBLEMS_KEY = 'rv_dismissed_problems_v1';

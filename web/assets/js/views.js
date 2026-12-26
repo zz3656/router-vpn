@@ -172,22 +172,57 @@
       return S.sessions.filter((s) => s.online && (S.sessionFilter === 'all' || s.protocol === S.sessionFilter));
     }
 
-    function renderConnections() {
+    // 在线会话页的统计条与协议筛选计数：首屏渲染与 2 秒局部刷新共用。
+    function connectionsSummaryParts() {
       const allSessions = (S.sessions || []).filter((sess) => sess.online);
-      const sessions = filteredSessions();
       const counts = { all: allSessions.length, openvpn: 0, l2tp: 0, wireguard: 0 };
       allSessions.forEach((sess) => { if (counts[sess.protocol] !== undefined) counts[sess.protocol]++; });
-      const labels = [['all', '全部'], ['openvpn', 'OpenVPN'], ['l2tp', 'L2TP / IPsec'], ['wireguard', 'WireGuard']];
       const totalRx = allSessions.reduce((sum, sess) => sum + Number(sess.rx_rate || 0), 0);
       const totalTx = allSessions.reduce((sum, sess) => sum + Number(sess.tx_rate || 0), 0);
-      const connSummary = uiSummaryStrip([
+      return { allSessions, counts, totalRx, totalTx };
+    }
+
+    function connectionsSummaryStrip() {
+      const { allSessions, counts, totalRx, totalTx } = connectionsSummaryParts();
+      return uiSummaryStrip([
         { label: '在线会话', value: `${allSessions.length} 个` },
         { label: 'OpenVPN', value: `${counts.openvpn} 个` },
         { label: 'L2TP / IPsec', value: `${counts.l2tp} 个` },
         { label: 'WireGuard', value: `${counts.wireguard} 个` },
         { label: '实时总吞吐', value: `↓ ${fmtRate(totalRx)} · ↑ ${fmtRate(totalTx)}` }
       ], 'connections-summary', '在线会话概览');
-      const sessionChips = uiFilterChips(labels.map(([value, label]) => ({ value, label, count: counts[value] })), S.sessionFilter, 'data-session-filter', '按协议筛选在线会话');
+    }
+
+    function connectionsSessionChips() {
+      const { counts } = connectionsSummaryParts();
+      const labels = [['all', '全部'], ['openvpn', 'OpenVPN'], ['l2tp', 'L2TP / IPsec'], ['wireguard', 'WireGuard']];
+      return uiFilterChips(labels.map(([value, label]) => ({ value, label, count: counts[value] })), S.sessionFilter, 'data-session-filter', '按协议筛选在线会话');
+    }
+
+    // 在线会话页实时局部刷新（Phase 6b）：统计条、协议筛选计数、会话表与问题横幅
+    // 各自就地重绘，不重建整页（折叠的说明与滚动不动）。
+    function syncConnectionsLive() {
+      if (S.page !== 'connections' || S.loading) return;
+      document.querySelectorAll('.connections-summary').forEach((el) => {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = connectionsSummaryStrip().trim();
+        const fresh = tpl.content.firstElementChild;
+        if (fresh) el.replaceWith(fresh);
+      });
+      document.querySelectorAll('[data-session-filter]').forEach((chip) => {
+        const { counts } = connectionsSummaryParts();
+        const n = counts[chip.dataset.sessionFilter];
+        const span = chip.querySelector('span');
+        if (span && n !== undefined) span.textContent = String(n);
+      });
+      if (typeof syncSessionsUI === 'function') syncSessionsUI();
+      renderProblems();
+    }
+
+    function renderConnections() {
+      const sessions = filteredSessions();
+      const connSummary = connectionsSummaryStrip();
+      const sessionChips = connectionsSessionChips();
       return `${connSummary}
         ${sessionChips}
         <div class="toolbar">
