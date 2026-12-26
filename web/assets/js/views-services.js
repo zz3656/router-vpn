@@ -13,11 +13,15 @@
           const poolStart = svc.pool_start || defaultPools[k][0];
           const poolEnd = svc.pool_end || defaultPools[k][1];
           const protoLabel = k === 'openvpn' ? `/${ovpnProto}` : '/UDP';
-          const lzoText = k === 'openvpn' ? ` · LZO ${(S.status && S.status.openvpn_lzo !== false) ? '开' : '关'}` : '';
+          const lzoText = k === 'openvpn' ? ` · LZO 兼容 ${(S.status && S.status.openvpn_lzo !== false) ? '开' : '关'}` : '';
+          // 爱快兼容徽章：问题在服务列表就可见，而不是等用户配路由器时才发现。
+          const ikCompat = k === 'openvpn' ? ikuaiCompat(adv, !(S.status && S.status.openvpn_lzo === false)) : null;
+          const ikBadge = ikCompat ? `<span class="badge ikuai-${ikCompat.level}" title="${esc(ikCompat.title)}">${esc(ikCompat.badge)}</span>` : '';
           return `<div class="panel service-card">
             ${serviceRow({ key: k, ...svc }, false)}
             <div class="service-config-bar">
               <span class="subtle">端口 ${esc(String(port))}${protoLabel} · 地址池 ${esc(poolStart)}–${esc(poolEnd)} · 开机自启 ${svc.enabled ? '开' : '关'}${lzoText}</span>
+              ${ikBadge}
               <button type="button" class="btn-sm" data-service-advanced="${k}">高级配置</button>
             </div>
             <div class="notice service-note"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
@@ -73,12 +77,20 @@
             ${opt('none', 'none（仅账号密码，兼容爱快默认）', v.verify_client_cert, 'require')}
           </select></div>
         </div>
-        <div class="notice">客户端配置（下载的 .ovpn 与“一键复制认证信息”）会按这里同步生成；改了协议 / 加密 / TLS 方式 / 证书校验后，旧客户端需重新下载配置。</div>
+        <div class="field-row">
+          <div class="field"><label for="adv-auth-mode">客户端认证方式</label><select id="adv-auth-mode">
+            ${opt('user-pass', '账号密码 + 证书（默认）', v.auth_mode, 'user-pass')}
+            ${opt('cert-only', '仅客户端证书（爱快静态密钥防封需选）', v.auth_mode, 'user-pass')}
+          </select></div>
+        </div>
+        <div class="notice">爱快「静态密钥(tls-auth/tls-crypt)」模式不发送账号密码，须选「仅客户端证书」，服务端按证书 CN 识别用户，此时证书校验强制 require；「账号认证」(TLS 关闭) 才用账号密码。tls-crypt 加密整个控制通道，可规避家宽 DPI 按协议指纹封端口。</div>
+        <div class="notice">客户端配置（下载的 .ovpn 与“一键复制认证信息”）会按这里同步生成；改了协议 / 加密 / TLS 方式 / 证书校验 / 认证方式后，旧客户端需重新下载配置。</div>
+        <div class="ikuai-compat" id="adv-ikuai-preview" aria-live="polite"></div>
       </div>
       <div class="drawer-section">
         <h3>加密算法</h3>
         <div class="adv-ciphers">${allCiphers.map((c) => `<label class="service-check"><input type="checkbox" data-adv-cipher value="${c}"${sel.includes(c) ? ' checked' : ''}><span>${c}</span></label>`).join('')}</div>
-        <div class="subtle">勾选顺序即优先级（客户端 cipher 取第一个勾选项）。爱快下拉里的 BF-CBC / DES / RC2 老算法现代 OpenVPN 已不支持；爱快客户端可在“附加配置”里写 cipher AES-128-GCM（对应勾选 AES-128-GCM）。</div>
+        <div class="subtle">勾选顺序即优先级（客户端 cipher 取第一个勾选项）。爱快 V4「加密算法」下拉实测含 AES-256-GCM 与 AES-*-CBC，可直接选首项；只有下拉里没有的算法（如 AES-128-GCM、CHACHA20-POLY1305）才让爱快在“附加配置”写 cipher X。下拉里的 BF-CBC / DES / RC2 老算法现代 OpenVPN 已不支持，不要选。</div>
         <div class="field-row">
           <div class="field"><label for="adv-auth-digest">认证摘要</label><select id="adv-auth-digest">
             ${opt('SHA256', 'SHA256（默认）', v.auth_digest, 'SHA256')}
@@ -231,8 +243,8 @@
             <div class="field"><label for="service-pool-start-${name}">地址池起始 IP</label><input id="service-pool-start-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}"></div>
             <div class="field"><label for="service-pool-end-${name}">地址池结束 IP</label><input id="service-pool-end-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}"></div>
           </div>
-          ${name === 'openvpn' ? `<label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 压缩（爱快默认开启；两端需一致）</span></label>` : ''}
-          <div class="subtle">端口、地址池、开机自启、LZO 与协议参数一起保存：写配置 → 重放防火墙端口 → 重启该服务。</div>
+          ${name === 'openvpn' ? `<label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 兼容（migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no）</span></label>` : ''}
+          <div class="subtle">端口、地址池、开机自启、LZO 兼容与协议参数一起保存：写配置 → 重放防火墙端口 → 重启该服务。</div>
         </div>
         ${name === 'openvpn' ? renderOpenVPNAdvancedFields(v) : ''}
         ${name === 'l2tp' ? renderL2TPAdvancedFields(v) : ''}
@@ -256,6 +268,14 @@
       if (reset) reset.addEventListener('click', () => { if (name === 'l2tp') applyL2TPAdvancedDefaults(); else if (name === 'wireguard') applyWireGuardAdvancedDefaults(); else applyOpenVPNAdvancedDefaults(); });
       const rotateBtn = $('#adv-wg-rotate');
       if (rotateBtn) rotateBtn.addEventListener('click', rotateWireGuardServerKey);
+      if (name === 'openvpn') {
+        ['adv-proto', 'adv-tls-mode', 'adv-verify', 'adv-auth-mode', 'svc-adv-lzo'].forEach((id) => {
+          const el = $('#' + id);
+          if (el) el.addEventListener('change', updateIKuaiPreview);
+        });
+        document.querySelectorAll('[data-adv-cipher]').forEach((el) => el.addEventListener('change', updateIKuaiPreview));
+        updateIKuaiPreview();
+      }
     }
 
     function applyOpenVPNAdvancedDefaults() {
@@ -266,6 +286,7 @@
       setSel('adv-topology', d.topology, 'subnet');
       setSel('adv-tls-mode', d.tls_mode, 'tls-auth');
       setSel('adv-verify', d.verify_client_cert, 'require');
+      setSel('adv-auth-mode', d.auth_mode, 'user-pass');
       setSel('adv-auth-digest', d.auth_digest, 'SHA256');
       setSel('adv-tls-version', d.tls_version_min, '1.2');
       const ciphers = d.data_ciphers || [];
@@ -281,6 +302,41 @@
       const pr = $('#adv-push-routes'); if (pr) pr.value = '';
       const ex = $('#adv-extra-config'); if (ex) ex.value = (d.extra_config || '');
       S.drawerDirty = true;
+      updateIKuaiPreview();
+    }
+
+    // 高级配置弹窗里的「爱快客户端将这样填写」预览：本地按当前下拉值计算，不发请求。
+    function currentOpenVPNAdvancedFromForm() {
+      const val = (id, dflt) => { const el = $('#' + id); return el && el.value ? el.value : dflt; };
+      return {
+        proto: val('adv-proto', 'udp'),
+        tls_mode: val('adv-tls-mode', 'tls-auth'),
+        verify_client_cert: val('adv-verify', 'require'),
+        auth_mode: val('adv-auth-mode', 'user-pass'),
+        data_ciphers: Array.from(document.querySelectorAll('[data-adv-cipher]:checked')).map((el) => el.value)
+      };
+    }
+
+    function updateIKuaiPreview() {
+      const box = $('#adv-ikuai-preview');
+      if (!box) return;
+      const lzo = !!(($('#svc-adv-lzo') || {}).checked);
+      const adv = currentOpenVPNAdvancedFromForm();
+      const compat = ikuaiCompat(adv, lzo);
+      const cipher = ikuaiCipherHint(adv);
+      const route = ikuaiRouteHint();
+      box.className = 'ikuai-compat ' + compat.level;
+      box.innerHTML = `<strong>爱快客户端将这样填写 · ${esc(compat.title)}</strong>
+        <dl class="ikuai-preview">
+          <dt>认证方式</dt><dd>${esc(compat.method)}</dd>
+          <dt>必填字段</dt><dd>${esc(compat.required_fields.join(' / '))}</dd>
+          <dt>账号密码</dt><dd>${compat.needs_credentials ? '需要（用户名 / 密码）' : '不需要（服务端按证书 CN 识别用户）'}</dd>
+          <dt>加密算法</dt><dd>${esc(cipher.dropdown)}<div class="subtle">${esc(cipher.note)}</div></dd>
+          <dt>附加配置</dt><dd>${esc(cipher.extra_config)}</dd>
+          <dt>路由推送</dt><dd>${esc(route.push_route)}；${esc(route.route)}</dd>
+          <dt>LZO 压缩</dt><dd>${compat.lzo ? '保持默认开启' : '关闭'}</dd>
+        </dl>
+        <div class="subtle">${esc(compat.detail)}</div>`;
     }
 
     function applyL2TPAdvancedDefaults() {
@@ -378,6 +434,7 @@
           topology: ($('#adv-topology') || {}).value || 'subnet',
           tls_mode: ($('#adv-tls-mode') || {}).value || 'tls-auth',
           verify_client_cert: ($('#adv-verify') || {}).value || 'require',
+          auth_mode: ($('#adv-auth-mode') || {}).value || 'user-pass',
           auth_digest: ($('#adv-auth-digest') || {}).value || 'SHA256',
           tls_version_min: ($('#adv-tls-version') || {}).value || '1.2',
           data_ciphers: ciphers,
@@ -396,6 +453,13 @@
       if (payload.advanced && (payload.advanced.tls_mode === 'off' || payload.advanced.verify_client_cert === 'none' || payload.advanced.auth_digest === 'SHA1')) {
         const ok = await confirmDialog('保存降级安全设置？', '关闭 TLS 静态密钥、取消客户端证书校验或使用 SHA1 都会降低安全性，仍要保存吗？', '继续保存');
         if (!ok) return;
+      }
+      if (name === 'openvpn' && payload.advanced) {
+        const compat = ikuaiCompat(payload.advanced, payload.lzo);
+        if (compat.level === 'error') {
+          const ok = await confirmDialog('当前组合爱快连不上，仍要保存？', compat.detail, '仍然保存');
+          if (!ok) return;
+        }
       }
       const btn = form.querySelector('button[type=submit]');
       if (btn) btn.disabled = true;

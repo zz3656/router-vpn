@@ -103,6 +103,7 @@
   .users-table td.col-select { position: absolute; top: 12px; right: 12px; width: auto; padding: 0; display: block; }
   .users-table td.col-select::before { content: none; }
   .users-table td.user-cell { display: block; text-align: left; padding: 0 28px 8px 0; max-width: none; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .users-table td.user-cell .link-btn { min-height: 44px; display: inline-flex; align-items: center; }
   .users-table td.user-cell::before { content: none; }
   .users-table td[colspan] { display: block; text-align: center; }
   .users-table td[colspan]::before { content: none; }
@@ -135,6 +136,7 @@
 .setup-card { width: min(640px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg, 12px); padding: 28px; }
 .setup-card h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -.01em; }
 .setup-card .field-row { margin-top: 10px; }
+.setup-reconfigure-bar { display: flex; justify-content: flex-end; margin: 0 0 10px; }
 .setup-stepbar { list-style: none; display: flex; gap: 8px; padding: 0; margin: 18px 0 20px; flex-wrap: wrap; }
 .setup-step { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); }
 .setup-step.current { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); font-weight: 600; }

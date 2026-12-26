@@ -414,6 +414,17 @@ func openVPNSessionFromRow(columns, fields []string) (VPNSession, bool) {
 	}
 	commonName := col("Common Name")
 	username := col("Username")
+	// OpenVPN writes the literal placeholder "UNDEF" into both fields while a
+	// client is still authenticating (username-as-common-name not resolved
+	// yet). Such rows carry no identity, so treat them as unknown instead of
+	// grouping unrelated in-progress handshakes under one "UNDEF" user where
+	// duplicate-session cleanup would kill them in a reconnect loop.
+	if strings.EqualFold(commonName, "UNDEF") {
+		commonName = ""
+	}
+	if strings.EqualFold(username, "UNDEF") {
+		username = ""
+	}
 	if username == "" {
 		username = commonName
 	}

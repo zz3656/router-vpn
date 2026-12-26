@@ -96,6 +96,7 @@
         if (!u.enabled) { state = '已停用'; cls = 'disabled'; }
         else if (online.has(u.username)) { state = '在线'; cls = 'online'; }
         const l2tpAllowed = userServices(u).includes('l2tp');
+        const wgAllowed = userServices(u).includes('wireguard');
         const liveL2TPSession = (S.sessions || []).find((sess) => sess.online && sess.protocol === 'l2tp' && sess.username === u.username);
         const reason = !u.enabled && u.disabled_reason === 'quota' ? '流量配额已用尽' 
           : !u.enabled && u.disabled_reason === 'balance' ? '预付费余额不足' : '';
@@ -104,9 +105,9 @@
           <td class="user-cell"><button type="button" class="link-btn" data-open-user="${esc(u.username)}">${esc(u.username)}</button>${u.note ? `<div class="subtle user-note-line" title="${esc(u.note)}">${esc(u.note)}</div>` : ''}<div class="user-meta-line"><span class="service-badges">${serviceBadgesHtml(u)}</span><span class="subtle">${u.max_sessions > 0 ? `最多 ${u.max_sessions} 路` : '拨号不限'}</span></div></td>
           <td data-label="状态"><span class="badge ${cls}"${reason ? ` title="${esc(reason)}"` : ''}>${state}</span>${reason ? `<div class="subtle">${esc(reason)}</div>` : ''}</td>
           <td data-label="L2TP IP">${l2tpAllowed ? (liveL2TPSession && liveL2TPSession.tunnel_ip ? `<code>${esc(liveL2TPSession.tunnel_ip)}</code>` : '<span class="muted">动态分配</span>') : '<span class="muted">未开通</span>'}</td>
-          <td data-label="WireGuard IP"><code>${esc(u.wg_address || '—')}</code></td>
+          <td data-label="WireGuard IP">${wgAllowed ? `<code>${esc(u.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</td>
           <td class="subtle" data-label="本期流量">${esc(usageText)}</td>
-          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
+          <td data-label="操作"><div class="row-actions"><button type="button" class="primary" data-copy-auth="${esc(u.username)}" title="复制接入信息：连接信息 / 完整配置 / 爱快填写项">复制</button><button type="button" data-open-user="${esc(u.username)}">修改</button></div></td>
         </tr>`;
       }).join('');
     }

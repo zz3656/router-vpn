@@ -31,6 +31,16 @@ var sessionProbeHistory = struct {
 	hist map[string][]sessionProbeSample
 }{hist: map[string][]sessionProbeSample{}}
 
+// sessionProbeRx remembers each session's last receive counter so a probe can
+// tell "client is alive but does not answer ICMP" (firewall/NAT/stack policy)
+// apart from "the path is actually dead". The project adapts to the client:
+// an unanswered echo is only counted as loss when the tunnel also shows no
+// inbound traffic; RTT stays unknown (0) in that case and the UI renders "—".
+var sessionProbeRx = struct {
+	mu   sync.Mutex
+	last map[string]int64
+}{last: map[string]int64{}}
+
 var pingRTTRE = regexp.MustCompile(`time[=<]\s*([0-9.]+)\s*ms`)
 
 // pingTunnelIP sends one ICMP echo through the tunnel and reports success and
@@ -62,11 +72,13 @@ func recordSessionProbe(key string, ok bool, rtt float64, now time.Time) {
 	sessionProbeHistory.hist[key] = append([]sessionProbeSample(nil), hist[i:]...)
 }
 
-// probeStats summarises the samples inside the sliding window.
+// probeStats summarises the samples inside the sliding window. Samples marked
+// OK with RTTms==0 mean "alive but RTT not measurable" (client does not answer
+// ICMP); they count against loss but not into the RTT average.
 func probeStats(samples []sessionProbeSample, now time.Time) (count, fails int, lossPct, avgRtt float64) {
 	cut := now.Add(-sessionProbeWindow)
 	var sum float64
-	okCount := 0
+	rttCount := 0
 	for _, s := range samples {
 		if s.At.Before(cut) {
 			continue
@@ -76,14 +88,16 @@ func probeStats(samples []sessionProbeSample, now time.Time) (count, fails int, 
 			fails++
 			continue
 		}
-		okCount++
-		sum += s.RTTms
+		if s.RTTms > 0 {
+			sum += s.RTTms
+			rttCount++
+		}
 	}
 	if count > 0 {
 		lossPct = float64(fails) * 100 / float64(count)
 	}
-	if okCount > 0 {
-		avgRtt = sum / float64(okCount)
+	if rttCount > 0 {
+		avgRtt = sum / float64(rttCount)
 	}
 	return
 }
@@ -97,10 +111,21 @@ func (a *App) probeSessions(sessions []VPNSession) {
 			continue
 		}
 		key, ip := sessionKey(s), s.TunnelIP
+		rx := s.BytesRx
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			sessionProbeRx.mu.Lock()
+			prev, had := sessionProbeRx.last[key]
+			sessionProbeRx.last[key] = rx
+			sessionProbeRx.mu.Unlock()
+			alive := had && rx > prev
 			ok, rtt := pingTunnelIP(ip)
+			if !ok && alive {
+				// Client passes traffic but ignores server ICMP (firewall/NAT
+				// policy). Not a loss; RTT simply unknown.
+				ok, rtt = true, 0
+			}
 			recordSessionProbe(key, ok, rtt, time.Now())
 		}()
 	}
@@ -152,6 +177,34 @@ func pruneSessionProbeHistory(live map[string]bool) {
 			delete(sessionProbeHistory.hist, k)
 		}
 	}
+	sessionProbeRx.mu.Lock()
+	for k := range sessionProbeRx.last {
+		if !live[k] {
+			delete(sessionProbeRx.last, k)
+		}
+	}
+	sessionProbeRx.mu.Unlock()
+}
+
+// l2tpProbeAlive reports whether the most recent session probe for an L2TP
+// ppp interface succeeded. The L2TP reaper uses this to tell an orphaned ppp
+// interface from a live plain-L2TP session that simply has no IPsec/IKE SA
+// (iKuai keeps dialling L2TP when the IKE handshake cannot complete).
+func l2tpProbeAlive(iface string, now time.Time) bool {
+	sessionProbeHistory.mu.Lock()
+	defer sessionProbeHistory.mu.Unlock()
+	prefix := "l2tp|" + iface + "|"
+	fresh := now.Add(-2 * sessionProbeInterval)
+	for key, hist := range sessionProbeHistory.hist {
+		if !strings.HasPrefix(key, prefix) || len(hist) == 0 {
+			continue
+		}
+		last := hist[len(hist)-1]
+		if last.OK && last.At.After(fresh) {
+			return true
+		}
+	}
+	return false
 }
 
 // probeHistorySummary renders the probe record for a session that has just

@@ -686,7 +686,7 @@ func TestOpenVPNCABundleTextIncludesUserCAs(t *testing.T) {
 
 func TestBuildUserAuthInfoL2TP(t *testing.T) {
 	user := User{Username: "alice", Password: "secret", Enabled: true, AllowedServices: []string{"l2tp"}}
-	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", OpenVPNAdvanced{}, WireGuardAdvanced{})
+	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", OpenVPNAdvanced{}, WireGuardAdvanced{}, true)
 	if len(items) != 1 || items[0].Protocol != "l2tp" {
 		t.Fatalf("items = %+v, want single l2tp item", items)
 	}
@@ -694,6 +694,156 @@ func TestBuildUserAuthInfoL2TP(t *testing.T) {
 		if !strings.Contains(items[0].Text, want) {
 			t.Errorf("l2tp auth info missing %q", want)
 		}
+	}
+}
+
+func TestBuildUserAuthInfoOpenVPNIntentSplit(t *testing.T) {
+	user := User{
+		Username: "alice", Password: "secret", Enabled: true,
+		AllowedServices: []string{"openvpn"},
+		OVPNCACert:      "-----BEGIN CERTIFICATE-----\nUSER-CA-DEMO\n-----END CERTIFICATE-----",
+		OVPNClientCert:  "-----BEGIN CERTIFICATE-----\nCLIENT-DEMO\n-----END CERTIFICATE-----",
+		OVPNClientKey:   "-----BEGIN PRIVATE KEY-----\nKEY-DEMO\n-----END PRIVATE KEY-----",
+	}
+	prev := buildOpenVPNClientConfig
+	buildOpenVPNClientConfig = func(host string, port int, u User, adv OpenVPNAdvanced) (string, error) {
+		return "client\ndev tun\n-----BEGIN CERTIFICATE-----\nSERVER-CA\n-----END CERTIFICATE-----\n", nil
+	}
+	prevCA := buildOpenVPNGlobalCA
+	buildOpenVPNGlobalCA = func() string {
+		return "-----BEGIN CERTIFICATE-----\nGLOBAL-CA-DEMO\n-----END CERTIFICATE-----"
+	}
+	t.Cleanup(func() { buildOpenVPNClientConfig = prev; buildOpenVPNGlobalCA = prevCA })
+	items := buildUserAuthInfo(user, "vpn.example.com", 1194, 1701, 51820, "WGPUB", nil, "PSK12345678", "", OpenVPNAdvanced{TLSMode: "off"}, WireGuardAdvanced{}, true)
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want 3 openvpn intent items", len(items))
+	}
+	conn, full, ik := items[0], items[1], items[2]
+	if !strings.Contains(conn.Label, "连接信息") || strings.Contains(conn.Text, "BEGIN CERTIFICATE") {
+		t.Errorf("connection item should carry fields only, got %q", conn.Label)
+	}
+	if !strings.Contains(full.Label, "完整配置") || !strings.Contains(full.Text, "保存为 alice.ovpn") || !strings.Contains(full.Text, "BEGIN CERTIFICATE") {
+		t.Errorf("full config item missing save-as instruction or config body")
+	}
+	// The iKuai CA field must carry the GLOBAL server CA (verifies the server
+	// cert), not the user's personal CA — regression guard for the panel bug.
+	if !strings.Contains(ik.Label, "爱快填写项") || !strings.Contains(ik.Text, "GLOBAL-CA-DEMO") || !strings.Contains(ik.Text, "CLIENT-DEMO") || !strings.Contains(ik.Text, "KEY-DEMO") {
+		t.Errorf("ikuai item missing global CA or per-field values")
+	}
+	if strings.Contains(ik.Text, "USER-CA-DEMO") {
+		t.Errorf("ikuai CA field must not use the user personal CA")
+	}
+	for _, it := range items {
+		if it.Hint == "" {
+			t.Errorf("item %q missing usage hint", it.Label)
+		}
+	}
+}
+
+func TestBuildUserAuthInfoIKuaiStaticKey(t *testing.T) {
+	user := User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
+		OVPNCACert: "CA", OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
+	items := buildUserAuthInfo(user, "h", 1194, 1701, 51820, "", nil, "psk", "TA-KEY-DEMO", OpenVPNAdvanced{}, WireGuardAdvanced{}, true)
+	var ik string
+	for _, it := range items {
+		if strings.Contains(it.Label, "爱快填写项") {
+			ik = it.Text
+		}
+	}
+	if !strings.Contains(ik, "TA-KEY-DEMO") || !strings.Contains(ik, "静态密钥(tls-auth)") {
+		t.Fatalf("ikuai item must carry static key and tls-auth mode instruction, got %q", ik)
+	}
+	if strings.Contains(ik, "账号认证」：填 CA") {
+		t.Errorf("tls-auth server must not instruct account-auth mode")
+	}
+}
+
+func TestOpenVPNCertOnlyServerConfig(t *testing.T) {
+	st := State{
+		Schema: 3,
+		DNS:    []string{"223.5.5.5"},
+		OpenVPNAdvanced: OpenVPNAdvanced{
+			TLSMode:          "tls-crypt",
+			AuthMode:         "cert-only",
+			VerifyClientCert: "require",
+		},
+	}
+	cfg := openVPNServerConfigText(st)
+	for _, want := range []string{
+		"tls-crypt /etc/router-vpn/openvpn/ta.key",
+		"verify-client-cert require",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("cert-only config missing %q\n%s", want, cfg)
+		}
+	}
+	// iKuai static-key modes send no credentials: the verify script and
+	// username-as-common-name must be absent or OpenVPN 2.5 rejects the empty
+	// username/password even with auth-user-pass-optional.
+	for _, absent := range []string{
+		"auth-user-pass-verify",
+		"username-as-common-name",
+		"auth-user-pass-optional",
+	} {
+		if strings.Contains(cfg, absent) {
+			t.Errorf("cert-only config must not contain %q\n%s", absent, cfg)
+		}
+	}
+}
+
+func TestOpenVPNCertOnlyClientConfig(t *testing.T) {
+	user := User{Username: "ik", Password: "pw", Enabled: true, OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
+	cfg := openVPNClientConfigText("h", "CA", "TA", user, 47941, OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
+	if strings.Contains(cfg, "auth-user-pass") {
+		t.Errorf("cert-only client config must not prompt for credentials\n%s", cfg)
+	}
+	if !strings.Contains(cfg, "<tls-crypt>") || !strings.Contains(cfg, "<cert>") || !strings.Contains(cfg, "<key>") {
+		t.Errorf("cert-only client config must carry tls-crypt and client cert/key\n%s", cfg)
+	}
+	up := openVPNClientConfigText("h", "CA", "TA", user, 47941, OpenVPNAdvanced{TLSMode: "tls-crypt"})
+	if !strings.Contains(up, "auth-user-pass") {
+		t.Errorf("user-pass client config must prompt for credentials")
+	}
+}
+
+func TestNormalizeOpenVPNCertOnly(t *testing.T) {
+	got, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
+	if err != nil {
+		t.Fatalf("cert-only should be valid: %v", err)
+	}
+	if got.AuthMode != "cert-only" || got.VerifyClientCert != "require" {
+		t.Fatalf("cert-only must force verify require, got %+v", got)
+	}
+	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{AuthMode: "cert-only", VerifyClientCert: "none"}); err == nil {
+		t.Error("cert-only with verify none must be rejected")
+	}
+	if _, err := normalizeOpenVPNAdvanced(OpenVPNAdvanced{AuthMode: "bogus"}); err == nil {
+		t.Error("invalid auth mode must be rejected")
+	}
+	def, _ := normalizeOpenVPNAdvanced(OpenVPNAdvanced{})
+	if def.AuthMode != "user-pass" {
+		t.Errorf("default auth mode must be user-pass, got %q", def.AuthMode)
+	}
+}
+
+func TestBuildUserAuthInfoIKuaiCertOnly(t *testing.T) {
+	user := User{Username: "ik", Password: "pw", Enabled: true, AllowedServices: []string{"openvpn"},
+		OVPNCACert: "USERCA", OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
+	prevCA := buildOpenVPNGlobalCA
+	buildOpenVPNGlobalCA = func() string { return "GLOBALCA" }
+	t.Cleanup(func() { buildOpenVPNGlobalCA = prevCA })
+	items := buildUserAuthInfo(user, "h", 47941, 1701, 51820, "", nil, "psk", "TA", OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"}, WireGuardAdvanced{}, true)
+	var ik string
+	for _, it := range items {
+		if strings.Contains(it.Label, "爱快填写项") {
+			ik = it.Text
+		}
+	}
+	if !strings.Contains(ik, "GLOBALCA") || strings.Contains(ik, "USERCA") {
+		t.Errorf("ikuai CA must be the global CA, got %q", ik)
+	}
+	if !strings.Contains(ik, "静态密钥(tls-crypt)") || !strings.Contains(ik, "无需账号密码") {
+		t.Errorf("cert-only ikuai must instruct static-key mode without credentials, got %q", ik)
 	}
 }
 

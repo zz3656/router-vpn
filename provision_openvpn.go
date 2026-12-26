@@ -219,12 +219,23 @@ func openVPNServerConfigText(st State) string {
 	fmt.Fprintf(&b, "reneg-sec %d\n", adv.RenegSec)
 	fmt.Fprintf(&b, "keepalive %d %d\n", adv.KeepalivePing, adv.KeepaliveTimeout)
 	fmt.Fprintf(&b, "verify-client-cert %s\n", adv.VerifyClientCert)
-	b.WriteString("username-as-common-name\n")
 	if !adv.DisableDuplicateCN {
 		b.WriteString("duplicate-cn\n")
 	}
-	fmt.Fprintf(&b, "auth-user-pass-verify %s via-file\n", openVPNAuthSh)
-	b.WriteString("script-security 3\n")
+	if adv.AuthMode == "cert-only" {
+		// Authenticate by client certificate CN (= username) only. iKuai's
+		// static-key OpenVPN modes (tls-auth / tls-crypt) send no username or
+		// password, so auth-user-pass-verify must be absent: OpenVPN 2.5 still
+		// runs the verify script when it is configured (even with
+		// auth-user-pass-optional) and rejects the empty credentials. Without
+		// username-as-common-name the certificate CN becomes the session common
+		// name, which sessions.go maps back to the username. No external auth
+		// script runs in this mode, so script-security is not needed.
+	} else {
+		b.WriteString("username-as-common-name\n")
+		fmt.Fprintf(&b, "auth-user-pass-verify %s via-file\n", openVPNAuthSh)
+		b.WriteString("script-security 3\n")
+	}
 	fmt.Fprintf(&b, "data-ciphers %s\n", strings.Join(adv.DataCiphers, ":"))
 	fmt.Fprintf(&b, "auth %s\n", adv.AuthDigest)
 	if adv.TUNMTU > 0 {
@@ -294,6 +305,12 @@ func openVPNClientConfigText(publicHost, ca, ta string, user User, port int, adv
 		tlsHeader = "key-direction 1\ntls-auth [inline] 1\n"
 		tlsBlock = fmt.Sprintf("<tls-auth>\n%s\n</tls-auth>\n", strings.TrimSpace(ta))
 	}
+	// In cert-only mode the server ignores username/password, so don't prompt
+	// standard clients for credentials they won't use.
+	authLine := "auth-user-pass\n"
+	if adv.AuthMode == "cert-only" {
+		authLine = ""
+	}
 	first := adv.DataCiphers[0]
 	ciphers := strings.Join(adv.DataCiphers, ":")
 	return fmt.Sprintf(`client
@@ -308,7 +325,7 @@ persist-tun
 remote-cert-tls server
 tls-version-min %s
 topology %s
-%s%sauth-user-pass
+%s%s%s
 cipher %s
 data-ciphers %s
 auth %s
@@ -316,5 +333,5 @@ verb 3
 <ca>
 %s
 </ca>
-%s%s`, protoLine, publicHost, port, adv.TLSVersionMin, adv.Topology, mtuLine, tlsHeader, first, ciphers, adv.AuthDigest, strings.TrimSpace(ca), extra, tlsBlock)
+%s%s`, protoLine, publicHost, port, adv.TLSVersionMin, adv.Topology, mtuLine, tlsHeader, authLine, first, ciphers, adv.AuthDigest, strings.TrimSpace(ca), extra, tlsBlock)
 }

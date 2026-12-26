@@ -186,7 +186,7 @@
           <td data-label="隧道 IP"><code>${esc(s.tunnel_ip || '—')}</code></td>
           <td data-label="来源"><code>${source}</code></td>
           <td data-label="连接时间 / 在线时长" class="muted"><div title="连接时间 ${esc(fmtTime(s.since))}">在线 ${esc(fmtDuration(Number(s.online_seconds) || 0))}</div><div class="subtle">${esc(fmtTime(s.since))}</div></td>
-          <td data-label="实时速率"><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div>${Number(s.probe_samples) > 0 ? `<div class="subtle">探测丢包 ${Math.round(Number(s.probe_loss_pct) || 0)}% · RTT ${Math.round(Number(s.probe_rtt_ms) || 0)}ms</div>` : ''}</td>
+          <td data-label="实时速率"><div class="rate-pair"><span class="rx">↓ ${fmtRate(s.rx_rate)}</span><span class="tx">↑ ${fmtRate(s.tx_rate)}</span></div>${Number(s.probe_samples) > 0 ? `<div class="subtle">探测丢包 ${Math.round(Number(s.probe_loss_pct) || 0)}% · RTT ${Number(s.probe_rtt_ms) > 0 ? Math.round(Number(s.probe_rtt_ms)) + 'ms' : '—'}</div>` : ''}</td>
           <td data-label="累计流量"><div>本次 ↓ ${fmtBytes(s.bytes_rx)} · ↑ ${fmtBytes(s.bytes_tx)}</div><div class="subtle">本期 ↓ ${fmtBytes(s.period_rx_bytes || 0)} · ↑ ${fmtBytes(s.period_tx_bytes || 0)}${s.quota_bytes ? ` / ${fmtBytes(s.quota_bytes)}` : ''}</div></td>
           <td data-label="操作">${action}</td>
         </tr>`;

@@ -168,4 +168,95 @@ check('validEntryPathInput', () => {
   assert.equal(ctx.validEntryPathInput(null), false);
 });
 
+// ---- 爱快 OpenVPN 兼容判定 ----
+check('ikuaiMethodLabel', () => {
+  assert.equal(ctx.ikuaiMethodLabel('tls-crypt'), '静态密钥(tls-crypt)');
+  assert.equal(ctx.ikuaiMethodLabel('tls-auth'), '静态密钥(tls-auth)');
+  assert.equal(ctx.ikuaiMethodLabel('off'), '账号认证');
+  assert.equal(ctx.ikuaiMethodLabel(undefined), '静态密钥(tls-auth)');
+});
+
+check('ikuaiCompat: 兼容矩阵与后端 ikuaiCompatOf 一致', () => {
+  const ok = ctx.ikuaiCompat({ tls_mode: 'tls-crypt', auth_mode: 'cert-only' }, true);
+  assert.equal(ok.level, 'ok');
+  assert.equal(ok.method, '静态密钥(tls-crypt)');
+  assert.equal(ok.static_key, true);
+  assert.equal(ok.needs_credentials, false);
+  assert.deepEqual([...ok.required_fields], ['CA 证书', '客户端证书', '客户端私钥', '静态密钥']);
+  assert.match(ok.badge, /无账号密码/);
+
+  const weak = ctx.ikuaiCompat({ tls_mode: 'tls-auth', auth_mode: 'cert-only' }, true);
+  assert.equal(weak.level, 'warn');
+  assert.match(weak.badge, /防封较弱/);
+
+  const bad = ctx.ikuaiCompat({ tls_mode: 'tls-crypt', auth_mode: 'user-pass' }, true);
+  assert.equal(bad.level, 'error');
+  assert.match(bad.badge, /连不上/);
+  assert.match(bad.detail, /仅客户端证书/);
+
+  const plain = ctx.ikuaiCompat({ tls_mode: 'off', auth_mode: 'user-pass', verify_client_cert: 'none' }, true);
+  assert.equal(plain.level, 'warn');
+  assert.equal(plain.method, '账号认证');
+  assert.equal(plain.needs_credentials, true);
+  assert.deepEqual([...plain.required_fields], ['CA 证书', '用户名', '密码']);
+
+  const pending = ctx.ikuaiCompat({ tls_mode: 'off', auth_mode: 'user-pass', verify_client_cert: 'require' }, true);
+  assert.equal(pending.level, 'warn');
+  assert.match(pending.title, /待实测/);
+  assert.deepEqual([...pending.required_fields], ['CA 证书', '用户名', '密码', '客户端证书', '客户端私钥']);
+
+  const offCertOnly = ctx.ikuaiCompat({ tls_mode: 'off', auth_mode: 'cert-only' }, true);
+  assert.equal(offCertOnly.level, 'warn');
+  assert.match(offCertOnly.title, /待实测/);
+});
+
+check('ikuaiCompat: 缺省 / 非法输入回退到默认（tls-auth + 账号密码 = 连不上）', () => {
+  for (const adv of [undefined, null, {}, { tls_mode: 'bogus', auth_mode: 'bogus' }]) {
+    const c = ctx.ikuaiCompat(adv, true);
+    assert.equal(c.tls_mode, 'tls-auth');
+    assert.equal(c.auth_mode, 'user-pass');
+    assert.equal(c.verify_client_cert, 'require');
+    assert.equal(c.level, 'error');
+  }
+});
+
+check('ikuaiCompat: cert-only 强制证书校验；LZO 透传', () => {
+  const c = ctx.ikuaiCompat({ tls_mode: 'tls-crypt', auth_mode: 'cert-only', verify_client_cert: 'none' }, false);
+  assert.equal(c.verify_client_cert, 'require');
+  assert.equal(c.lzo, false);
+  assert.equal(ctx.ikuaiCompat({ tls_mode: 'tls-crypt', auth_mode: 'cert-only' }, true).lzo, true);
+});
+
+check('ikuaiCipherHint / ikuaiRouteHint：下拉实测含 AES-256-GCM → 直接选；没见过的算法 → 附加配置兜底', () => {
+  const ok = ctx.ikuaiCipherHint({ data_ciphers: ['AES-256-GCM', 'AES-128-GCM'] });
+  assert.equal(ok.cipher, 'AES-256-GCM');
+  assert.equal(ok.in_dropdown, true);
+  assert.match(ok.dropdown, /下拉直接选 AES-256-GCM/);
+  assert.match(ok.note, /老算法/);
+  assert.match(ok.note, /none/);
+  assert.match(ok.extra_config, /一般不用填/);
+
+  // 截图里出现过的算法都算「下拉里有」（大小写 / 空格不敏感）。
+  for (const c of ['aes-256-cbc', ' AES-128-CBC ', 'AES-192-CFB8', 'SEED-OFB', 'none', 'CAST5-CBC']) {
+    assert.equal(ctx.ikuaiCipherInDropdown(c), true, c);
+  }
+  // 截图里没见过的算法不能假设下拉里有。
+  for (const c of ['AES-128-GCM', 'CHACHA20-POLY1305', '', 'BOGUS']) {
+    assert.equal(ctx.ikuaiCipherInDropdown(c), false, c);
+  }
+  const miss = ctx.ikuaiCipherHint({ data_ciphers: ['AES-128-GCM'] });
+  assert.equal(miss.in_dropdown, false);
+  assert.match(miss.dropdown, /没看到/);
+  assert.match(miss.note, /附加配置/);
+  assert.match(miss.extra_config, /cipher AES-128-GCM/);
+  // 缺省 / 非法输入回退到 AES-256-GCM，不产生空算法名。
+  for (const adv of [undefined, null, {}, { data_ciphers: [] }, { data_ciphers: 'x' }]) {
+    assert.equal(ctx.ikuaiCipherHint(adv).cipher, 'AES-256-GCM');
+  }
+  const r = ctx.ikuaiRouteHint();
+  assert.match(r.push_route, /必须勾选/);
+  assert.match(r.push_route, /默认关闭/);
+  assert.match(r.route, /隧道网段/);
+});
+
 console.log(`✓ pure.js 纯函数单测通过（${passed} 组）`);

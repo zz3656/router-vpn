@@ -13,6 +13,9 @@ dist/
 /dev/events.json
 /dev/usage.json
 /dev/ui-actual/
+/dev/history.json
+/dev/update.json
+/dev/backup/
 
 # Local agent and design working notes (kept on disk, not published)
 AGENTS.md
@@ -46,6 +49,11 @@ docs/bbr-research.md
 docs/game-acceleration-restriction-plan.md
 docs/install-first-run-setup-plan.md
 docs/services-advanced-config-plan.md
+docs/ikuai-openvpn-fill-guide-design.md
+docs/l2tp-port-block-2026-12-25.md
+docs/l2tp-recheck-result-2026-12-26.md
+docs/l2tp-recheck-task-2026-12-26.md
+docs/overhaul-*.md
 dev/deploy.sh
 dev/install-admin-helper.sh
 dev/reset-password.sh

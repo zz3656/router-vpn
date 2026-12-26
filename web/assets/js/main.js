@@ -45,7 +45,7 @@
         h2.textContent = title;
         form.appendChild(h2);
         const actions = document.createElement('div');
-        actions.className = 'dialog-actions';
+        actions.className = 'dialog-actions choose-actions';
         options.forEach((opt) => {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -55,6 +55,7 @@
         });
         const cancel = document.createElement('button');
         cancel.type = 'button';
+        cancel.className = 'choose-cancel';
         cancel.textContent = '取消';
         cancel.addEventListener('click', () => { dialog.close(); resolve(null); });
         actions.appendChild(cancel);
@@ -109,13 +110,13 @@
         if (!items.length) { showToast('该用户没有开通可复制的协议', 'error'); return; }
         let item = items[0];
         if (items.length > 1) {
-          const choice = await chooseDialog('复制哪个协议的认证信息？', items.map((i) => ({ value: i.protocol, label: i.label })));
+          const choice = await chooseDialog('复制哪种接入信息？', items.map((i) => ({ value: i.label, label: i.label })));
           if (!choice) return;
-          item = items.find((i) => i.protocol === choice) || items[0];
+          item = items.find((i) => i.label === choice) || items[0];
         }
         const ok = await copyText(item.text);
         if (ok) {
-          showToast(item.label + ' 认证信息已复制', 'success');
+          showToast(item.label + ' 已复制' + (item.hint ? ' · ' + item.hint : ''), 'success');
         } else {
           showToast('自动复制失败，已弹出手动复制窗口', 'error');
           showTextDialog(item.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', item.text);
@@ -337,6 +338,7 @@
       document.addEventListener('input', markFormDirty);
       document.addEventListener('change', markFormDirty);
       document.addEventListener('click', (ev) => {
+        if (ev.target.closest('#setup-btn')) { S.setup = null; showSetup(true); return; }
         if (ev.target.closest('#command-btn')) { openCommand(); return; }
         if (ev.target.closest('#command-close')) { const d = $('#command-dialog'); if (d) d.close(); return; }
         const cmdItem = ev.target.closest('[data-command-index]');
@@ -393,6 +395,10 @@
       }
 
       document.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-toggle-problems]')) {
+          toggleProblems();
+          return;
+        }
         if (ev.target.closest('[data-dismiss-problems]')) {
           dismissProblems(S.problems || []);
           showToast('已不再提示当前问题', 'success');
@@ -455,7 +461,8 @@
         if (closeSessionBtn) { closeSession(closeSessionBtn); return; }
         const copyBtn = ev.target.closest('[data-copy]');
         if (copyBtn) {
-          copyText(copyBtn.dataset.copy || '').then((ok) => showToast(ok ? '已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error'));
+          const label = copyBtn.dataset.copyLabel;
+          copyText(copyBtn.dataset.copy || '').then((ok) => showToast(ok ? (label ? label + ' 已复制' : '已复制') : '复制失败，请手动选择文本', ok ? 'success' : 'error'));
         }
       });
 

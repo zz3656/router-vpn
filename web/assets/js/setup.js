@@ -41,14 +41,16 @@
       return out;
     }
 
-    function showSetup() {
+    function showSetup(reconfigure) {
       const view = $('#setup-view');
       if (!view) return;
       $('#login-view').hidden = true;
       $('#app').hidden = true;
       view.hidden = false;
       document.body.classList.add('setup-active');
-      if (!S.setup) S.setup = { step: 1, data: null, rules: [], addedRule: '', addedUser: '', error: '', busy: false };
+      if (!S.setup) S.setup = { step: 1, data: null, rules: [], addedRule: '', addedUser: '', error: '', busy: false, reconfigure: !!reconfigure };
+      const sub = view.querySelector('.brand-sub');
+      if (sub) sub.textContent = S.setup.reconfigure ? '配置向导' : '首次设置向导';
       loadSetupState();
     }
 
@@ -68,7 +70,7 @@
         if (status) S.status = status;
         S.setup.data = data;
         S.setup.rules = (rules && rules.rules) || [];
-        if (data && data.setup_completed) { // 已在其他标签页完成
+        if (data && data.setup_completed && !S.setup.reconfigure) { // 已在其他标签页完成
           hideSetup(); S.setup = null; showApp(); await loadData();
           return;
         }
@@ -97,13 +99,15 @@
       } else if (step === 1) {
         const host = d.host || location.hostname;
         const port = d.panel_port || Number(location.port) || 80;
+        const needPw = !!d.initial_password;
+        const pwBlock = (needPw || st.reconfigure)
+          ? `<p class="subtle">${needPw ? '当前使用的是安装时随机生成的管理员密码，请设置一个新密码。' : '如需修改管理员密码请填写，留空则保持当前密码。'}</p>
+               <div class="field"><label for="setup-new-password">新管理员密码</label><input id="setup-new-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白/引号/反斜杠${needPw ? '' : '，留空保持'}" ${needPw ? 'required' : ''}></div>
+               <div class="field"><label for="setup-new-password2">确认新密码</label><input id="setup-new-password2" type="password" autocomplete="new-password" ${needPw ? 'required' : ''}></div>`
+          : `<p class="subtle">管理员密码已设置。</p>`;
         html = `<form id="setup-step1-form" autocomplete="off">
           <h2>第 1 步 · 管理员密码与安全入口</h2>
-          ${d.initial_password
-            ? `<p class="subtle">当前使用的是安装时随机生成的管理员密码，请设置一个新密码。</p>
-               <div class="field"><label for="setup-new-password">新管理员密码</label><input id="setup-new-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白/引号/反斜杠" required></div>
-               <div class="field"><label for="setup-new-password2">确认新密码</label><input id="setup-new-password2" type="password" autocomplete="new-password" required></div>`
-            : `<p class="subtle">管理员密码已设置。</p>`}
+          ${pwBlock}
           <div class="setup-entry-block">
             <label class="service-check"><input type="checkbox" id="setup-entry-enabled" ${d.entry_enabled ? 'checked' : ''}><span><strong>启用安全入口</strong>（只有地址后带上安全入口才能打开面板）</span></label>
             <div class="field-row">
@@ -122,7 +126,7 @@
           <div class="setup-service-list">
             ${['openvpn', 'l2tp', 'wireguard'].map((k) => `<label class="service-check setup-service-item"><input type="checkbox" data-setup-svc="${k}" ${es[k] ? 'checked' : ''}><span><strong>${esc(serviceDefs[k].name)}</strong><em>${esc(serviceDescText(k, S.status))}</em></span></label>`).join('')}
           </div>
-          <p class="subtle">监听端口（安装时已随机分配非常用端口）：OpenVPN ${esc(String(d.openvpn_port || ''))} · L2TP ${esc(String(d.l2tp_port || ''))} · WireGuard ${esc(String(d.wireguard_port || ''))}。之后可在「服务」页逐个修改。</p>
+          <p class="subtle">监听端口${st.reconfigure ? '' : '（安装时已随机分配非常用端口）'}：OpenVPN ${esc(String(d.openvpn_port || ''))} · L2TP ${esc(String(d.l2tp_port || ''))} · WireGuard ${esc(String(d.wireguard_port || ''))}。之后可在「服务」页逐个修改。</p>
           <div class="setup-actions"><button type="button" id="setup-step2-back">上一步</button><button type="submit" class="primary" id="setup-step2-next">下一步</button></div>
         </form>`;
       } else if (step === 3) {
@@ -177,7 +181,7 @@
       }
       const stepsEl = $('#setup-steps');
       if (stepsEl) stepsEl.innerHTML = st.data ? setupStepBar(step) : '';
-      body.innerHTML = html;
+      body.innerHTML = (st.reconfigure ? '<div class="setup-reconfigure-bar"><button type="button" id="setup-cancel">返回控制台</button></div>' : '') + html;
       bindSetupStep(step);
     }
 
@@ -199,6 +203,8 @@
     function bindSetupStep(step) {
       const st = S.setup;
       const d = st.data || {};
+      const cancel = $('#setup-cancel');
+      if (cancel) cancel.addEventListener('click', () => { S.setup = null; hideSetup(); showApp(); loadData(); });
       const busy = (on) => { st.busy = on; document.querySelectorAll('#setup-body button').forEach((b) => { b.disabled = on; }); };
       if (step === 1) {
         const enabledBox = $('#setup-entry-enabled');
@@ -222,7 +228,8 @@
           const needPw = !!d.initial_password;
           const pw = ($('#setup-new-password') || {}).value || '';
           const pw2 = ($('#setup-new-password2') || {}).value || '';
-          if (needPw) {
+          const wantPw = needPw || (st.reconfigure && !!pw);
+          if (wantPw) {
             if (!pw) return setupFail('请输入新密码');
             if (pw.length < 4 || pw.length > 64 || /[\s"'\\]/.test(pw)) return setupFail('新密码长度 4-64，且不能含空白、引号或反斜杠');
             if (pw !== pw2) return setupFail('两次输入的新密码不一致');
@@ -232,7 +239,7 @@
           if (enabled && !validEntryPathInput(path)) return setupFail('安全入口需为 6-32 位小写字母或数字（可点“随机生成”）');
           busy(true);
           try {
-            if (needPw) {
+            if (wantPw) {
               await api('/api/setup/password', { method: 'POST', body: JSON.stringify({ new_password: pw }) });
               d.initial_password = false;
             }
@@ -372,12 +379,13 @@
               st.addedUser = payload.username;
             }
             await api('/api/setup/complete', { method: 'POST', body: JSON.stringify({}) });
+            const wasRe = st.reconfigure;
             S.setup = null;
             hideSetup();
             showApp();
             goPage('overview');
             await loadData();
-            showToast('初始设置完成，已进入项目概览', 'success');
+            showToast(wasRe ? '配置已更新' : '初始设置完成，已进入项目概览', 'success');
           } catch (e) { setupFail(e.message); busy(false); }
         };
         const form = $('#setup-step4-form');

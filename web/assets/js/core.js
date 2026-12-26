@@ -6,18 +6,26 @@
       history: { range: '1h', loading: false, error: '', points: [], resolution: 0 },
       loading: true, userQuery: '', userFilter: 'all',
       sessionFilter: 'all', eventFilter: 'all', eventCategory: 'all', eventQuery: '',
-      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, wizard: null, selectedUsers: new Set(), confirmResolve: null
+      drawer: null, drawerTab: 'access', drawerDirty: false, drawerReturnFocus: null, wizard: null, selectedUsers: new Set(), confirmResolve: null,
+      problemsOpen: false
     };
     const pageMeta = {
       overview: { title: '概览', sub: 'RouterVPN 运行状态' },
       users: { title: '用户', sub: '创建和管理 VPN 接入账号' },
       billing: { title: '计费', sub: '设置计费规则，添加用户时选择套用' },
       services: { title: '服务', sub: '协议守护进程的启停与健康状态' },
-      connections: { title: '在线会话', sub: '当前在线的 VPN 隧道' },
+      connections: { title: '在线会话', short: '会话', sub: '当前在线的 VPN 隧道' },
       logs: { title: '日志', sub: '事件与审计：上下线、操作与认证记录' },
       settings: { title: '设置', sub: '面板、全局设置与接入指南' }
     };
     const THEME_MODES = ['light', 'dark', 'ultra'];
+    const mobileTitleMQ = window.matchMedia('(max-width: 900px)');
+    function pageTitleFor(meta) { return mobileTitleMQ.matches ? (meta.short || meta.title) : meta.title; }
+    mobileTitleMQ.addEventListener('change', () => {
+      const meta = pageMeta[S.page] || pageMeta.overview;
+      const el = $('#page-title');
+      if (el) el.textContent = pageTitleFor(meta);
+    });
     const THEME_LABELS = { light: '浅色', dark: '深色', ultra: '纯黑' };
     const serviceDefs = {
       openvpn: {
@@ -81,8 +89,15 @@
       area.setAttribute('readonly', '');
       area.style.position = 'fixed';
       area.style.opacity = '0';
-      document.body.appendChild(area);
+      // A modal <dialog> makes everything outside of it inert, so a textarea
+      // appended to <body> cannot be focused/selected from inside the drawer.
+      // Mount the helper inside the top-most open dialog instead.
+      const openDialogs = document.querySelectorAll('dialog[open]');
+      const host = openDialogs.length ? openDialogs[openDialogs.length - 1] : document.body;
+      host.appendChild(area);
+      area.focus();
       area.select();
+      area.setSelectionRange(0, area.value.length);
       let ok = false;
       try { ok = document.execCommand('copy'); } catch (_) {}
       area.remove();
@@ -412,7 +427,7 @@
       if (!S.user) return;
       if (document.body.classList.contains('setup-active')) return;
       const page = pageMeta[S.page] || pageMeta.overview;
-      $('#page-title').textContent = page.title;
+      $('#page-title').textContent = pageTitleFor(page);
       $('#page-sub').textContent = page.sub;
       document.querySelectorAll('[data-nav]').forEach((el) => {
         if (el.dataset.nav === S.page) el.setAttribute('aria-current', 'page');
@@ -461,6 +476,10 @@
       try { localStorage.removeItem(DISMISSED_PROBLEMS_KEY); } catch (_) {}
       renderProblems();
     }
+    function toggleProblems() {
+      S.problemsOpen = !S.problemsOpen;
+      renderProblems();
+    }
 
     function renderProblems() {
       const el = $('#problem-banner');
@@ -469,9 +488,10 @@
       const items = (S.problems || []).filter((p) => !dismissed.has(problemKey(p)));
       if (!S.user || !items.length) { el.hidden = true; el.innerHTML = ''; return; }
       el.hidden = false;
+      el.classList.toggle('open', !!S.problemsOpen);
       el.innerHTML = `<svg class="problem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4M12 17h.01"/></svg>
         <div class="problem-body">
-          <div class="problem-summary">发现 ${items.length} 项需要关注</div>
+          <div class="problem-summary">发现 ${items.length} 项需要关注<button type="button" class="problem-toggle" data-toggle-problems aria-expanded="${S.problemsOpen ? 'true' : 'false'}">${S.problemsOpen ? '收起' : '展开'}</button></div>
           <ul class="problem-list">${items.map((p) => `<li class="problem-item ${esc(p.level)}">
             <span class="problem-dot" aria-hidden="true"></span>
             <div><strong>${esc(p.title)}</strong>${p.detail ? `<span class="problem-detail">${esc(p.detail)}</span>` : ''}</div>

@@ -14,6 +14,7 @@ type OpenVPNAdvanced struct {
 	TLSVersionMin      string   `json:"tls_version_min,omitempty"`      // "1.2" (default) or "1.3"
 	TLSMode            string   `json:"tls_mode,omitempty"`             // "tls-auth" (default), "tls-crypt", "off"
 	VerifyClientCert   string   `json:"verify_client_cert,omitempty"`   // "require" (default) or "none"
+	AuthMode           string   `json:"auth_mode,omitempty"`            // "user-pass" (default) or "cert-only"
 	DisableDuplicateCN bool     `json:"disable_duplicate_cn,omitempty"` // default false = allow multi-login
 	TUNMTU             int      `json:"tun_mtu,omitempty"`              // 0 = default; 1400-1500
 	KeepalivePing      int      `json:"keepalive_ping,omitempty"`       // 0 = 5
@@ -59,6 +60,14 @@ func (o OpenVPNAdvanced) effective() OpenVPNAdvanced {
 		o.TLSMode = "tls-auth"
 	}
 	if o.VerifyClientCert == "" {
+		o.VerifyClientCert = "require"
+	}
+	if o.AuthMode != "cert-only" {
+		o.AuthMode = "user-pass"
+	}
+	if o.AuthMode == "cert-only" {
+		// Cert-only authenticates by client certificate CN; a certificate must
+		// be presented and verified, so verify-client-cert is forced to require.
 		o.VerifyClientCert = "require"
 	}
 	if o.KeepalivePing == 0 {
@@ -120,6 +129,20 @@ func normalizeOpenVPNAdvanced(in OpenVPNAdvanced) (OpenVPNAdvanced, error) {
 	case "", "require", "none":
 	default:
 		return adv, fmt.Errorf("客户端证书校验只能是 require 或 none")
+	}
+	switch in.AuthMode {
+	case "", "user-pass", "cert-only":
+	default:
+		return adv, fmt.Errorf("客户端认证方式只能是 user-pass 或 cert-only")
+	}
+	if adv.AuthMode == "cert-only" {
+		// iKuai static-key modes (tls-auth / tls-crypt) send no username/password,
+		// so the server must authenticate by certificate CN alone. That requires
+		// a verified client certificate; reject the contradictory "none" combo.
+		if in.VerifyClientCert == "none" {
+			return adv, fmt.Errorf("仅客户端证书认证时，证书校验不能设为 none")
+		}
+		adv.VerifyClientCert = "require"
 	}
 	if in.TUNMTU != 0 && (in.TUNMTU < 1400 || in.TUNMTU > 1500) {
 		return adv, fmt.Errorf("MTU 需在 1400-1500 之间")
