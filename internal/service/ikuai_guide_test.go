@@ -57,49 +57,41 @@ func TestIKuaiCompatMatrix(t *testing.T) {
 }
 
 func TestIKuaiCompatErrorOffersCertOnlyFix(t *testing.T) {
-	g := ikuaiTestGuide(domain.OpenVPNAdvanced{
+	adv := domain.OpenVPNAdvanced{
 		TLSMode:     "tls-crypt",
 		AuthMode:    "user-pass",
 		DataCiphers: []string{"AES-128-GCM"},
 		PushRoutes:  []string{"192.168.10.0/24"},
 		TUNMTU:      1400,
-	}, true)
-	if g.Compat.Fix == nil {
-		t.Fatal("error level must offer a fix")
 	}
-	if g.Compat.Fix.Method != "PUT" || g.Compat.Fix.Path != "/api/services/openvpn/advanced" {
-		t.Errorf("fix target = %s %s", g.Compat.Fix.Method, g.Compat.Fix.Path)
+	g := ikuaiTestGuide(adv, true)
+	if g.Compat.Fix == nil || g.Compat.Fix.Label == "" {
+		t.Fatal("error level must offer a fix label")
 	}
-	raw, err := json.Marshal(g.Compat.Fix.Body)
+	raw, err := json.Marshal(g.Compat.Fix)
 	if err != nil {
-		t.Fatalf("marshal fix body: %v", err)
+		t.Fatalf("marshal fix: %v", err)
 	}
-	var body struct {
-		Advanced domain.OpenVPNAdvanced `json:"advanced"`
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal fix: %v", err)
 	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("unmarshal fix body: %v", err)
+	if len(payload) != 1 || payload["label"] == nil {
+		t.Errorf("fix response 只能含 label，不能携带可执行写请求：%s", raw)
 	}
-	if body.Advanced.AuthMode != "cert-only" || body.Advanced.VerifyClientCert != "require" {
-		t.Errorf("fix must switch to cert-only/require, got %+v", body.Advanced)
+	fixed := IKuaiCertOnlyAdvanced(adv)
+	if fixed.AuthMode != "cert-only" || fixed.VerifyClientCert != "require" {
+		t.Errorf("fix must switch to cert-only/require, got %+v", fixed)
 	}
-	// 只传 auth_mode 会把其它字段重置成默认值，所以 fix 必须带上完整当前参数。
-	if body.Advanced.TLSMode != "tls-crypt" || body.Advanced.TUNMTU != 1400 {
-		t.Errorf("fix must preserve current settings, got %+v", body.Advanced)
+	// 只传 auth_mode 会把其它字段重置成默认值，所以修复必须保留完整当前参数。
+	if fixed.TLSMode != "tls-crypt" || fixed.TUNMTU != 1400 {
+		t.Errorf("fix must preserve current settings, got %+v", fixed)
 	}
-	if len(body.Advanced.DataCiphers) != 1 || body.Advanced.DataCiphers[0] != "AES-128-GCM" {
-		t.Errorf("fix must preserve data_ciphers, got %v", body.Advanced.DataCiphers)
+	if len(fixed.DataCiphers) != 1 || fixed.DataCiphers[0] != "AES-128-GCM" {
+		t.Errorf("fix must preserve data_ciphers, got %v", fixed.DataCiphers)
 	}
-	if len(body.Advanced.PushRoutes) != 1 || body.Advanced.PushRoutes[0] != "192.168.10.0/24" {
-		t.Errorf("fix must preserve push_routes, got %v", body.Advanced.PushRoutes)
-	}
-	// fix 不应带端口 / 地址池 / 自启 / LZO —— 留空即不改动。
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &m)
-	for _, k := range []string{"port", "pool_start", "pool_end", "autostart", "lzo"} {
-		if _, ok := m[k]; ok {
-			t.Errorf("fix body must not carry %q (would rewrite unrelated settings)", k)
-		}
+	if len(fixed.PushRoutes) != 1 || fixed.PushRoutes[0] != "192.168.10.0/24" {
+		t.Errorf("fix must preserve push_routes, got %v", fixed.PushRoutes)
 	}
 }
 

@@ -4,6 +4,20 @@ import { showTextDialog, confirmDialog } from './dialogs.js';
 import { renderDrawer } from './drawer.js';
 
 let ikuaiGuideState = { username: '', guide: null };
+// 凭据只存 JS 内存里，按钮用引用 ID 复制；不要把私钥/密码/PSK 写进 DOM 属性。
+let ikuaiCopySeq = 0;
+let ikuaiCopyValues = new Map();
+
+function resetIKuaiCopyValues() {
+  ikuaiCopySeq = 0;
+  ikuaiCopyValues = new Map();
+}
+
+function stashIKuaiCopy(value) {
+  const ref = 'ikuai-' + (++ikuaiCopySeq);
+  ikuaiCopyValues.set(ref, String(value ?? ''));
+  return ref;
+}
 
 function ikuaiCompatClass(level) {
   return level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'ok';
@@ -27,19 +41,25 @@ function ikuaiRowHtml(row) {
       const head = trimmed ? trimmed.split('\n')[0] : '（空）';
       value = `<code>${esc(head)}</code><span class="subtle">（共 ${lines} 行）</span><pre class="ikuai-pem" hidden>${esc(raw)}</pre>`;
     }
-    if (row.copy) actions += `<button type="button" class="btn-sm" data-copy="${esc(raw)}" data-copy-label="${esc(row.label)}">复制</button>`;
+    if (row.copy) actions += `<button type="button" class="btn-sm" data-copy-ref="${esc(stashIKuaiCopy(raw))}" data-copy-label="${esc(row.label)}">复制</button>`;
     if (!row.secret) actions += '<button type="button" class="btn-sm" data-ikuai-toggle>展开</button>';
   } else if (row.kind === 'blank') {
     value = '<span class="muted">留空</span>';
   } else {
     const v = String(row.value == null ? '' : row.value);
-    value = v ? `<code>${esc(v)}</code>` : '<span class="muted">—</span>';
-    if (row.copy && v) actions += `<button type="button" class="btn-sm" data-copy="${esc(v)}" data-copy-label="${esc(row.label)}">复制</button>`;
+    if (row.secret) {
+      // 明文密码等敏感文本不渲染，只留复制按钮；值通过内存映射传递。
+      value = v ? '<span class="muted">已隐藏（仅可复制）</span>' : '<span class="muted">—</span>';
+    } else {
+      value = v ? `<code>${esc(v)}</code>` : '<span class="muted">—</span>';
+    }
+    if (row.copy && v) actions += `<button type="button" class="btn-sm" data-copy-ref="${esc(stashIKuaiCopy(v))}" data-copy-label="${esc(row.label)}">复制</button>`;
   }
   return `<tr${row.emphasis ? ' class="ikuai-emphasis"' : ''}>${label}<td>${value}${source}${note}</td><td class="ikuai-actions">${actions}</td></tr>`;
 }
 
 function ikuaiGuideHtml(guide) {
+  resetIKuaiCopyValues();
   const c = guide.compat || {};
   const warnings = (guide.warnings || []).length
     ? `<ul class="ikuai-guide-warnings">${guide.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>`
@@ -83,6 +103,13 @@ function wireIKuaiGuide(box, username) {
     if (done) showToast('爱快填写项已复制', 'success');
     else showTextDialog('爱快填写项（全选后复制）', guide.text || '');
   });
+  box.querySelectorAll('[data-copy-ref]').forEach((btn) => btn.addEventListener('click', async () => {
+    const text = ikuaiCopyValues.get(btn.dataset.copyRef || '');
+    if (text === undefined) return;
+    const ok = await copyText(text);
+    const label = btn.dataset.copyLabel;
+    showToast(ok ? (label ? label + ' 已复制' : '已复制') : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+  }));
   const fixBtn = box.querySelector('#ikuai-guide-fix');
   if (fixBtn) fixBtn.addEventListener('click', () => applyIKuaiGuideFix(username));
 }
@@ -91,6 +118,7 @@ async function loadIKuaiGuide(username) {
   const box = $('#ikuai-guide-body');
   if (!box || !username) return;
   ikuaiGuideState = { username, guide: null };
+  resetIKuaiCopyValues();
   try {
     const guide = await api('/api/users/' + encodeURIComponent(username) + '/ikuai-openvpn');
     // 抽屉可能已关闭或切到别的用户：丢弃过期响应，别把旧数据画进新抽屉。
@@ -113,7 +141,7 @@ async function applyIKuaiGuideFix(username) {
   const ok = await confirmDialog('改为「仅客户端证书」？', '保存高级配置会重写 OpenVPN 配置并重启 OpenVPN 服务，当前所有 OpenVPN 连接会短暂中断后自动重连。旧客户端无需改配置（静态密钥模式本来就不发账号密码）。', '保存并重启');
   if (!ok) return;
   try {
-    await api(fix.path, { method: fix.method, body: JSON.stringify(fix.body) });
+    await api('/api/services/openvpn/fix-cert-only', { method: 'POST' });
     showToast('已改为仅客户端证书，OpenVPN 已重启', 'success');
     try { await loadData(); } catch (_) {}
     if (S.drawer && S.drawer.username === username) {

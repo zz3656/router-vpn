@@ -1,4 +1,4 @@
-import { esc } from './pure.js';
+import { esc, safeInternalHref } from './pure.js';
 import { renderSkeleton, sessionTable, syncDashboardUI } from './dashboard.js';
 import { renderOverview, syncOverviewLive, renderUsers, syncUserRows, filteredSessions, syncConnectionsLive, renderConnections, renderLogs, syncEventRows, renderSettings, bindSettingsPage } from './views.js';
 import { renderBilling } from './views-billing.js';
@@ -522,6 +522,12 @@ import { showSetup } from './setup.js';
       renderProblems();
     }
 
+    function problemActionHtml(p) {
+      const href = safeInternalHref(p.action);
+      if (!href) return '';
+      return `<a class="link problem-action" href="${esc(href)}">${esc(p.action_label || '查看')}</a>`;
+    }
+
     function renderProblems() {
       const el = $('#problem-banner');
       if (!el) return;
@@ -536,7 +542,7 @@ import { showSetup } from './setup.js';
           <ul class="problem-list">${items.map((p) => `<li class="problem-item ${esc(p.level)}">
             <span class="problem-dot" aria-hidden="true"></span>
             <div><strong>${esc(p.title)}</strong>${p.detail ? `<span class="problem-detail">${esc(p.detail)}</span>` : ''}</div>
-            ${p.action ? `<a class="link problem-action" href="${esc(p.action)}">${esc(p.action_label || '查看')}</a>` : ''}
+            ${problemActionHtml(p)}
           </li>`).join('')}</ul>
         </div>
         <button type="button" class="problem-dismiss" data-dismiss-problems title="不再提示同类问题">不再提示</button>`;

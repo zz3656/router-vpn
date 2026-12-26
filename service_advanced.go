@@ -243,6 +243,37 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 	}
 }
 
+// handleOpenVPNFixCertOnly 是爱快向导「一键改为仅客户端证书」的固定端点。
+// 写操作由服务端按当前高级配置计算，不接受也不返回任意 path/method/body，
+// 避免前端按响应内容拼写越权写请求。
+func (a *App) handleOpenVPNFixCertOnly(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.WriteMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	a.mu.Lock()
+	adv := a.State.OpenVPNAdvanced.Effective()
+	a.mu.Unlock()
+	raw, err := json.Marshal(service.IKuaiCertOnlyAdvanced(adv))
+	if err != nil {
+		api.WriteErr(w, api.AsInternal("service.advanced", err))
+		return
+	}
+	changed, plan, err := a.applyServiceAdvanced("openvpn", serviceAdvancedRequest{Advanced: raw})
+	if err != nil {
+		a.appendEventC("error", "service", fmt.Sprintf("服务 OpenVPN 一键改为仅客户端证书失败: %v", err), fmt.Sprintf("service=openvpn remote=%s", api.ClientIP(r)))
+		api.WriteErr(w, err)
+		return
+	}
+	if len(changed) > 0 {
+		a.appendEventC("info", "service", "服务 OpenVPN 已通过爱快向导改为仅客户端证书", fmt.Sprintf("service=openvpn remote=%s", api.ClientIP(r)))
+	}
+	a.mu.Lock()
+	values := a.State.OpenVPNAdvanced.Effective()
+	a.mu.Unlock()
+	api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "changed": changed, "plan": plan, "values": values})
+}
+
 // rotateWireGuardServerKey generates a new server key pair (all WireGuard
 // clients must re-download their config afterwards) and restarts wg0. If the
 // new key leaves wg0 down, the old key is restored so clients keep working.

@@ -28,8 +28,18 @@
     function fmtTime(value) {
       if (!value) return '—';
       const d = new Date(value);
-      if (Number.isNaN(d.getTime())) return value;
+      if (Number.isNaN(d.getTime())) return '—';
       return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+
+    // 站内跳转白名单：只允许 hash 路由（#/...）或单斜杠绝对路径（/...），
+    // 拒绝 javascript:/data:、协议相对 //host、反斜杠与控制字符。
+    function safeInternalHref(value) {
+      const href = String(value ?? '').trim();
+      if (!href || /[\u0000-\u001f\u007f\\]/.test(href)) return '';
+      if (href.startsWith('#/')) return href;
+      if (href.startsWith('/') && !href.startsWith('//')) return href;
+      return '';
     }
 
     function rateToKbps(value, unit) {
@@ -298,6 +308,7 @@ export {
   esc,
   fmtBytes,
   fmtTime,
+  safeInternalHref,
   rateToKbps,
   kbpsToMbpsText,
   rateUnitOptions,

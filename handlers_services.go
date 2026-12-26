@@ -30,6 +30,10 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 		a.handleWireGuardRotateKey(w, r)
 		return
 	}
+	if name == "openvpn/fix-cert-only" {
+		a.handleOpenVPNFixCertOnly(w, r)
+		return
+	}
 	if strings.HasSuffix(name, "/advanced") {
 		a.handleServiceAdvanced(w, r, strings.TrimSuffix(name, "/advanced"))
 		return

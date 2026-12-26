@@ -14,6 +14,20 @@ function check(name, fn) {
   }
 }
 
+// ---- 站内链接白名单 ----
+check('safeInternalHref: 只放行站内 hash 路由与单斜杠路径', () => {
+  assert.equal(ctx.safeInternalHref('#/users'), '#/users');
+  assert.equal(ctx.safeInternalHref('/api/ca'), '/api/ca');
+  assert.equal(ctx.safeInternalHref('  #/services  '), '#/services');
+  for (const bad of [
+    'javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,x',
+    'https://evil.example', '//evil.example', '/\\evil.example',
+    '#/x\u0000y', '#/x\ny', '', null, undefined,
+  ]) {
+    assert.equal(ctx.safeInternalHref(bad), '', String(bad));
+  }
+});
+
 // ---- 限速换算 ----
 check('rateToKbps: Mbps / kbps / 0 / 非法输入', () => {
   assert.equal(ctx.rateToKbps(10, 'mbps'), 10000);
@@ -319,7 +333,8 @@ check('fmtTime: 空值/无效日期/正常格式', () => {
   for (const empty of ['', null, undefined, 0]) {
     assert.equal(ctx.fmtTime(empty), '—', String(empty));
   }
-  assert.equal(ctx.fmtTime('not-a-date'), 'not-a-date');
+  assert.equal(ctx.fmtTime('not-a-date'), '—');
+  assert.equal(ctx.fmtTime({}), '—');
   const text = ctx.fmtTime('2026-01-02T03:04:05Z');
   assert.match(text, /^\d{2}\/\d{2} \d{2}:\d{2}$/);
   assert.equal(ctx.fmtTime(new Date('2026-01-02T03:04:05Z')), text);
