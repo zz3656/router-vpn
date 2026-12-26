@@ -10,6 +10,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
 
 // Problem is one actionable finding shown in the panel-wide banner.
@@ -65,7 +66,7 @@ func buildProblems(in problemInput) []Problem {
 		if !serviceEnabledIn(in.EnabledServices, key) {
 			continue
 		}
-		label := serviceLabel(key)
+		label := service.Label(key)
 		if svc.Failed {
 			out = append(out, Problem{
 				Code: "service.failed", Level: "error", Protocol: key,

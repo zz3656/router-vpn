@@ -9,6 +9,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 	"router-vpn/internal/sysops"
 )
 
@@ -53,18 +54,18 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 				api.WriteErr(w, api.AsBadRequest("service.pool", err))
 				return
 			}
-			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": planForServiceChange(name, []string{"pool"}, a.probeActive(serviceUnits(name)))})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": service.PlanForServiceChange(name, []string{"pool"}, a.probeActive(service.Units(name)))})
 			return
 		}
 		if err := a.setServicePool(name, req.PoolStart, req.PoolEnd); err != nil {
-			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 地址池更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s start=%s end=%s remote=%s", name, req.PoolStart, req.PoolEnd, api.ClientIP(r)))
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 地址池更新失败: %v", service.Label(name), err), fmt.Sprintf("service=%s start=%s end=%s remote=%s", name, req.PoolStart, req.PoolEnd, api.ClientIP(r)))
 			api.WriteErr(w, err)
 			return
 		}
 		a.mu.Lock()
 		start, end := domain.PoolForService(a.State, name)
 		a.mu.Unlock()
-		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 地址池更新为 %s - %s", serviceLabel(name), start, end), fmt.Sprintf("service=%s pool_start=%s pool_end=%s remote=%s", name, start, end, api.ClientIP(r)))
+		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 地址池更新为 %s - %s", service.Label(name), start, end), fmt.Sprintf("service=%s pool_start=%s pool_end=%s remote=%s", name, start, end, api.ClientIP(r)))
 		api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "pool_start": start, "pool_end": end})
 		return
 	}
@@ -79,15 +80,15 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 				api.WriteErr(w, api.AsBadRequest("service.port", err))
 				return
 			}
-			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": planForServiceChange(name, []string{"port"}, a.probeActive(serviceUnits(name)))})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": service.PlanForServiceChange(name, []string{"port"}, a.probeActive(service.Units(name)))})
 			return
 		}
 		if err := a.setServicePort(name, req.Port); err != nil {
-			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 端口更新失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, api.ClientIP(r)))
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 端口更新失败: %v", service.Label(name), err), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, api.ClientIP(r)))
 			api.WriteErr(w, err)
 			return
 		}
-		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 端口更新为 %d", serviceLabel(name), req.Port), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, api.ClientIP(r)))
+		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 端口更新为 %d", service.Label(name), req.Port), fmt.Sprintf("service=%s port=%d remote=%s", name, req.Port, api.ClientIP(r)))
 		api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "port": req.Port})
 		return
 	}
@@ -101,7 +102,7 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.DryRun {
-			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": planForServiceChange("openvpn", []string{"lzo"}, a.probeActive(serviceUnits("openvpn")))})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": service.PlanForServiceChange("openvpn", []string{"lzo"}, a.probeActive(service.Units("openvpn")))})
 			return
 		}
 		if err := a.setOpenVPNLZO(*req.Enabled); err != nil {
@@ -118,15 +119,15 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.DryRun {
-			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": withAutostartSteps(sysops.NewPlan(), name, req.Enabled, a.probeAutostart(name))})
+			api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": service.WithAutostartSteps(sysops.NewPlan(), name, req.Enabled, a.probeAutostart(name))})
 			return
 		}
 		if err := a.setServiceAutostart(name, *req.Enabled); err != nil {
-			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 开机启动设置失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, api.ClientIP(r)))
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 开机启动设置失败: %v", service.Label(name), err), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, api.ClientIP(r)))
 			api.WriteErr(w, api.AsInternal("service.autostart", err))
 			return
 		}
-		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 开机启动%s", serviceLabel(name), map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, api.ClientIP(r)))
+		a.appendEventC("info", "service", fmt.Sprintf("服务 %s 开机启动%s", service.Label(name), map[bool]string{true: "已启用", false: "已关闭"}[*req.Enabled]), fmt.Sprintf("service=%s enabled=%t remote=%s", name, *req.Enabled, api.ClientIP(r)))
 		api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "enabled": *req.Enabled})
 		return
 	}
@@ -148,17 +149,17 @@ func (a *App) handleServices(w http.ResponseWriter, r *http.Request) {
 	// serviceProvisioned 要 stat /etc 下的文件：拿深拷贝快照到锁外做，别把文件
 	// I/O 留在 a.mu 临界区里。
 	provisioned := serviceProvisioned(a.snapshot(), name)
-	plan := serviceActionPlan(name, req.Action, provisioned)
+	plan := service.ServiceActionPlan(name, req.Action, provisioned)
 	if req.DryRun {
 		api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "dry_run": true, "plan": plan})
 		return
 	}
 	if err := a.setService(name, req.Action != "stop"); err != nil {
-		a.appendEventC("error", "service", fmt.Sprintf("服务 %s %s 失败: %v", serviceLabel(name), req.Action, err), "service="+name+" action="+req.Action+" remote="+api.ClientIP(r))
+		a.appendEventC("error", "service", fmt.Sprintf("服务 %s %s 失败: %v", service.Label(name), req.Action, err), "service="+name+" action="+req.Action+" remote="+api.ClientIP(r))
 		api.WriteErr(w, api.AsInternal("service.apply", err))
 		return
 	}
 	a.setUserEnabledFlag(name, req.Action != "stop")
-	a.appendEventC("info", "service", fmt.Sprintf("服务 %s %s", serviceLabel(name), req.Action), "service="+name+" action="+req.Action+" remote="+api.ClientIP(r))
+	a.appendEventC("info", "service", fmt.Sprintf("服务 %s %s", service.Label(name), req.Action), "service="+name+" action="+req.Action+" remote="+api.ClientIP(r))
 	api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "plan": plan})
 }

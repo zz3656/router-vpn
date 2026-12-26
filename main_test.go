@@ -12,6 +12,7 @@ import (
 	"router-vpn/internal/api"
 	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 )
 
 func TestValidPassword(t *testing.T) {
@@ -763,7 +764,7 @@ func TestBuildUserAuthInfoOpenVPNIKuaiOnly(t *testing.T) {
 		t.Errorf("ikuai CA field must not use the user personal CA")
 	}
 	// TLS 关闭 → 没有静态密钥按钮，剩 CA / 客户端证书 / 客户端私钥三项。
-	byKey := map[string]authField{}
+	byKey := map[string]service.AuthField{}
 	for _, f := range ik.Fields {
 		byKey[f.Key] = f
 	}
@@ -1231,11 +1232,11 @@ func TestExtraConfigRenderedInConfigs(t *testing.T) {
 func TestDiffLabels(t *testing.T) {
 	a := domain.OpenVPNAdvanced{Proto: "udp", TLSMode: "tls-auth"}
 	b := domain.OpenVPNAdvanced{Proto: "tcp", TLSMode: "tls-auth"}
-	diff := diffLabels(a, b)
+	diff := service.DiffLabels(a, b)
 	if len(diff) != 1 || diff[0] != "proto" {
-		t.Fatalf("diffLabels = %v, want [proto]", diff)
+		t.Fatalf("DiffLabels = %v, want [proto]", diff)
 	}
-	if d := diffLabels(a, a); len(d) != 0 {
+	if d := service.DiffLabels(a, a); len(d) != 0 {
 		t.Fatalf("identical structs should have no diff: %v", d)
 	}
 }

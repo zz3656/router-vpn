@@ -32,21 +32,3 @@ func TestRandomServicePorts(t *testing.T) {
 		}
 	}
 }
-
-func TestHasAdvancedChange(t *testing.T) {
-	cases := []struct {
-		list []string
-		want bool
-	}{
-		{nil, false},
-		{[]string{"port"}, false},
-		{[]string{"port", "pool"}, false},
-		{[]string{"advanced(mtu)"}, true},
-		{[]string{"port", "advanced(mtu,keepalive)"}, true},
-	}
-	for _, c := range cases {
-		if got := hasAdvancedChange(c.list); got != c.want {
-			t.Fatalf("hasAdvancedChange(%v) = %v, want %v", c.list, got, c.want)
-		}
-	}
-}

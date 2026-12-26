@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/service"
 	"router-vpn/internal/sysops"
 )
 
@@ -33,128 +33,6 @@ type serviceAdvancedRequest struct {
 
 // validateServicePortFor mirrors setServicePort's conflict checks without
 // mutating state.
-
-// diffLabels returns the sorted JSON keys whose values differ between two
-// advanced-config structs (used for audit events; never includes secrets).
-func diffLabels(before, after interface{}) []string {
-	b, _ := json.Marshal(before)
-	a, _ := json.Marshal(after)
-	var m1, m2 map[string]interface{}
-	_ = json.Unmarshal(b, &m1)
-	_ = json.Unmarshal(a, &m2)
-	keys := map[string]bool{}
-	for k := range m1 {
-		keys[k] = true
-	}
-	for k := range m2 {
-		keys[k] = true
-	}
-	out := make([]string, 0, len(keys))
-	for k := range keys {
-		if fmt.Sprintf("%v", m1[k]) != fmt.Sprintf("%v", m2[k]) {
-			out = append(out, k)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func serviceUnits(name string) []string {
-	switch name {
-	case "openvpn":
-		return []string{"router-vpn-openvpn.service"}
-	case "l2tp":
-		return []string{"strongswan-starter.service", "xl2tpd.service"}
-	case "wireguard":
-		return []string{"wg-quick@wg0.service"}
-	}
-	return nil
-}
-
-// planForServiceChange 算出一次保存会重写哪些文件、要不要重启守护进程。
-// 纯函数：单元活跃状态由调用方探测后传入，dry-run 预览与真正执行共用同一份
-// 计划，所以「预览说会断线」和「实际会不会断线」不会各说各话。
-func planForServiceChange(name string, changed []string, active map[string]bool) sysops.Plan {
-	plan := sysops.NewPlan()
-	plan.Files = managedFiles(name)
-	plan.Steps = append(plan.Steps, sysops.Step{
-		Unit:       natUnit,
-		Action:     sysops.ActionRestart,
-		BestEffort: true,
-		Note:       "重载 NAT 与防火墙规则",
-	})
-	// WireGuard 的地址池只影响以后新建用户的地址分配，wg0.conf 里根本没有池
-	// 信息，所以只改池不需要碰运行中的接口；端口与高级参数则必须重启。
-	needRestart := len(changed) > 0
-	if name == "wireguard" {
-		needRestart = domain.ContainsString(changed, "port") || hasAdvancedChange(changed)
-	}
-	if needRestart {
-		for _, u := range serviceUnits(name) {
-			if !active[u] {
-				continue
-			}
-			plan.Steps = append(plan.Steps, sysops.Step{
-				Unit:          u,
-				Action:        sysops.ActionRestart,
-				DropsSessions: true,
-				Note:          serviceLabel(name) + " 客户端会断开并自动重连",
-			})
-		}
-	}
-	return plan
-}
-
-// withAutostartSteps 把开机自启开关补进计划：它只影响开机自启，不影响当前连接。
-func withAutostartSteps(plan sysops.Plan, name string, autostart *bool, oldAutostart bool) sysops.Plan {
-	if autostart == nil || *autostart == oldAutostart {
-		return plan
-	}
-	action := sysops.ActionDisable
-	if *autostart {
-		action = sysops.ActionEnable
-	}
-	for _, u := range serviceUnits(name) {
-		plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: action, Note: "只影响开机自启"})
-	}
-	return plan
-}
-
-// serviceActionPlan 描述 start / stop / restart 会做什么（只读，用于预览）。
-// 真正的执行仍在 setService 里：它还要处理首次启用时的密钥与证书生成。
-func serviceActionPlan(name, action string, provisioned bool) sysops.Plan {
-	plan := sysops.NewPlan()
-	if provisioned {
-		plan.Files = managedFiles(name)
-	}
-	plan.Steps = append(plan.Steps, sysops.Step{
-		Unit:       natUnit,
-		Action:     sysops.ActionRestart,
-		BestEffort: true,
-		Note:       "重载 NAT 与防火墙规则",
-	})
-	for _, u := range serviceUnits(name) {
-		switch action {
-		case "start":
-			plan.Steps = append(plan.Steps, sysops.Step{Unit: u, Action: sysops.ActionStart})
-		case "stop":
-			plan.Steps = append(plan.Steps, sysops.Step{
-				Unit:          u,
-				Action:        sysops.ActionStop,
-				DropsSessions: true,
-				Note:          "在线客户端会被断开，直到重新启动",
-			})
-		case "restart":
-			plan.Steps = append(plan.Steps, sysops.Step{
-				Unit:          u,
-				Action:        sysops.ActionRestart,
-				DropsSessions: true,
-				Note:          "在线客户端会断开并自动重连",
-			})
-		}
-	}
-	return plan
-}
 
 // mutateServiceAdvanced 把请求里的端口/地址池/LZO/高级参数落到 st（只改内存），
 // 返回变更标签。任何一步校验失败都会把 st 还原，调用方不会拿到改了一半的状态。
@@ -221,7 +99,7 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 				return fail(api.AsBadRequest("service.advanced", err))
 			}
 			before := st.OpenVPNAdvanced.Effective()
-			if diff := diffLabels(before, norm); len(diff) > 0 {
+			if diff := service.DiffLabels(before, norm); len(diff) > 0 {
 				st.OpenVPNAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
@@ -235,7 +113,7 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 				return fail(api.AsBadRequest("service.advanced", err))
 			}
 			before := st.L2TPAdvanced.Effective()
-			if diff := diffLabels(before, norm); len(diff) > 0 {
+			if diff := service.DiffLabels(before, norm); len(diff) > 0 {
 				st.L2TPAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
@@ -249,7 +127,7 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 				return fail(api.AsBadRequest("service.advanced", err))
 			}
 			before := st.WireGuardAdvanced.Effective()
-			if diff := diffLabels(before, norm); len(diff) > 0 {
+			if diff := service.DiffLabels(before, norm); len(diff) > 0 {
 				st.WireGuardAdvanced = norm
 				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
 			}
@@ -279,7 +157,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		return nil, sysops.Plan{}, nil
 	}
 	oldAutostart := a.probeAutostart(name)
-	plan := withAutostartSteps(planForServiceChange(name, changed, a.probeActive(serviceUnits(name))), name, req.Autostart, oldAutostart)
+	plan := service.WithAutostartSteps(service.PlanForServiceChange(name, changed, a.probeActive(service.Units(name))), name, req.Autostart, oldAutostart)
 	if req.DryRun {
 		return changed, plan, nil
 	}
@@ -292,7 +170,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		}
 		return nil
 	}
-	revert := func(st *domain.State) { restoreServiceAdvanced(st, name, before) }
+	revert := func(st *domain.State) { service.RestoreServiceAdvanced(st, name, before) }
 	if err := a.commitServicePlan(plan, []string{name, "nat"}, mutate, revert); err != nil {
 		return nil, plan, err
 	}
@@ -300,49 +178,6 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 		changed = append(changed, "autostart")
 	}
 	return changed, plan, nil
-}
-
-// restoreServiceAdvanced 只把这次请求可能改过的字段退回 before 的值：回滚不能
-// 整份覆盖旧快照（等待期间别的请求可能改了无关字段，比如加了用户）。
-func restoreServiceAdvanced(st *domain.State, name string, before domain.State) {
-	switch name {
-	case "openvpn":
-		st.OpenVPNPort = before.OpenVPNPort
-		st.OpenVPNPoolStart, st.OpenVPNPoolEnd = before.OpenVPNPoolStart, before.OpenVPNPoolEnd
-		st.OpenVPNLZO = before.OpenVPNLZO
-		st.OpenVPNAdvanced = before.OpenVPNAdvanced
-	case "l2tp":
-		st.L2TPPort = before.L2TPPort
-		st.L2TPPoolStart, st.L2TPPoolEnd = before.L2TPPoolStart, before.L2TPPoolEnd
-		st.L2TPAdvanced = before.L2TPAdvanced
-	case "wireguard":
-		st.WireGuardPort = before.WireGuardPort
-		st.WGPoolStart, st.WGPoolEnd = before.WGPoolStart, before.WGPoolEnd
-		st.WireGuardAdvanced = before.WireGuardAdvanced
-	}
-}
-
-// hasAdvancedChange reports whether any changed label is an advanced-config
-// diff. Labels are recorded as "advanced(field,...)", so an exact match on
-// "advanced" would never fire and advanced-only saves would skip the restart.
-func hasAdvancedChange(list []string) bool {
-	for _, v := range list {
-		if strings.HasPrefix(v, "advanced") {
-			return true
-		}
-	}
-	return false
-}
-
-// isActiveUnitEnabled reports whether systemd has the service's unit(s) enabled.
-func isActiveUnitEnabled(name string) bool {
-	units := serviceUnits(name)
-	for _, u := range units {
-		if !sysops.UnitEnabled(u) {
-			return false
-		}
-	}
-	return len(units) > 0
 }
 
 func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name string) {
@@ -379,7 +214,7 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 		}
 		changed, plan, err := a.applyServiceAdvanced(name, req)
 		if err != nil {
-			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 高级配置保存失败: %v", serviceLabel(name), err), fmt.Sprintf("service=%s remote=%s", name, api.ClientIP(r)))
+			a.appendEventC("error", "service", fmt.Sprintf("服务 %s 高级配置保存失败: %v", service.Label(name), err), fmt.Sprintf("service=%s remote=%s", name, api.ClientIP(r)))
 			api.WriteErr(w, err)
 			return
 		}
@@ -389,7 +224,7 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 			return
 		}
 		if len(changed) > 0 {
-			a.appendEventC("info", "service", fmt.Sprintf("服务 %s 高级配置已保存（%s）", serviceLabel(name), strings.Join(changed, ", ")), fmt.Sprintf("service=%s changed=%s remote=%s", name, strings.Join(changed, ","), api.ClientIP(r)))
+			a.appendEventC("info", "service", fmt.Sprintf("服务 %s 高级配置已保存（%s）", service.Label(name), strings.Join(changed, ", ")), fmt.Sprintf("service=%s changed=%s remote=%s", name, strings.Join(changed, ","), api.ClientIP(r)))
 		}
 		a.mu.Lock()
 		resp := map[string]interface{}{"ok": true, "changed": changed, "plan": plan}
