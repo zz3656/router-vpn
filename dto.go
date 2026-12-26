@@ -54,6 +54,8 @@ type userDTO struct {
 	// HasL2TPPSK 只说明「这个账号有个人 PSK」，不含内容：前端据此提示文案，
 	// 真要看内容仍然得走 credentials 端点。
 	HasL2TPPSK bool `json:"has_l2tp_psk"`
+	// HasSubscription 只说明已生成订阅令牌，令牌本身不入 DTO。
+	HasSubscription bool `json:"has_subscription,omitempty"`
 }
 
 func toUserDTO(u domain.User) userDTO {
@@ -78,6 +80,7 @@ func toUserDTO(u domain.User) userDTO {
 		AllowedServices: append([]string(nil), u.AllowedServices...),
 		MaxSessions:     u.MaxSessions,
 		HasL2TPPSK:      strings.TrimSpace(u.L2TPPSK) != "",
+		HasSubscription: strings.TrimSpace(u.SubToken) != "",
 	}
 }
 

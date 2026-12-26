@@ -110,6 +110,8 @@
 | PATCH | `/api/users/{name}` | `{user}` | |
 | POST | `/api/users/{name}/recharge` | `{user}` | |
 | POST | `/api/users/{name}/reset-wireguard` | `{user}` | |
+| POST | `/api/users/{name}/subscription` | `{sub_token, sub_path}` | 生成/轮换订阅令牌；令牌只在这次响应里出现 |
+| DELETE | `/api/users/{name}/subscription` | 204 空体 | 吊销订阅令牌 |
 | GET | `/api/users/{name}/credentials` | `{username, password, l2tp_psk, l2tp_psk_source}` | 按需读取，写审计事件 |
 | GET | `/api/users/{name}/authinfo` | `{items}` | 写审计事件 |
 | GET | `/api/users/{name}/ikuai-openvpn` | 爱快填写向导 | 写审计事件 |
@@ -127,6 +129,7 @@
 | POST | `/api/setup/complete` | `{ok}` | |
 | GET / PUT | `/api/security/entry` | 入口门禁 | |
 | GET | `/api/ca` | `application/x-pem-file` | 不走信封 |
+| GET | `/s/{token}` | 订阅内容 JSON（`username, generated_at, openvpn, wireguard, l2tp, errors`） | **公开端点**：不走会话/CSRF 信封、不受安全入口门禁限制；令牌无效/被吊销/用户停用一律 404，无效令牌按 IP 限速 |
 
 ## 前端约定
 

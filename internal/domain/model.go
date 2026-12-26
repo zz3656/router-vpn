@@ -170,6 +170,10 @@ type User struct {
 	// state.json holds the cost applied, and the difference is retried.
 	ChargedCents map[string]int64 `json:"charged_cents,omitempty"`
 
+	// SubToken 是订阅链接的私密令牌（/s/<token>，Phase 5a）：可随时轮换或吊销。
+	// 它同样是凭据，不进 userDTO。
+	SubToken string `json:"sub_token,omitempty"`
+
 	// AllowedServices restricts which VPN protocols this account may use.
 	// Empty means all services for legacy users; new accounts must choose at
 	// least one. MaxSessions caps concurrent OpenVPN + L2TP dial sessions

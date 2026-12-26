@@ -195,6 +195,10 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		writeNotFound(w, "未知的用户子路径")
 		return
 	}
+	if parts[1] == "subscription" {
+		a.handleUserSubscription(w, r, name)
+		return
+	}
 	if r.Method == http.MethodPost && parts[1] == "recharge" {
 		var req rechargeRequest
 		if err := decodeJSONBody(w, r, &req); err != nil {

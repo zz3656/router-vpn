@@ -104,6 +104,11 @@ func (a *App) withEntryGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/s/") {
+			// 订阅链接（Phase 5a）自带私密令牌，不依赖安全入口 cookie。
+			next.ServeHTTP(w, r)
+			return
+		}
 		ip := clientIP(r)
 		now := time.Now()
 		entryKey := loginKeyEntryPrefix + ip
