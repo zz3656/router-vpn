@@ -1,15 +1,7 @@
 // Node 单测：验证 web/assets/js/pure.js 里的纯函数（限速换算、协议摘要、概览结论、入口校验）。
 // 运行：node dev/ui-unit-tests.mjs
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const code = fs.readFileSync(path.join(root, 'web/assets/js/pure.js'), 'utf8');
-const ctx = vm.createContext({});
-vm.runInContext(code, ctx, { filename: 'pure.js' });
+import * as ctx from '../web/assets/js/pure.js';
 
 let passed = 0;
 function check(name, fn) {
@@ -69,7 +61,7 @@ check('servicePort: 读 status 字段，缺省回退 DEFAULT_SERVICE_PORTS', () 
   assert.equal(ctx.servicePort('openvpn', { openvpn_port: 0 }), 1194);
   assert.equal(ctx.servicePort('openvpn', { openvpn_port: 'abc' }), 1194);
   assert.equal(ctx.servicePort('unknown', {}), 0);
-  assert.equal(vm.runInContext('JSON.stringify(Object.values(DEFAULT_SERVICE_PORTS).sort((a, b) => a - b))', ctx), '[1194,1701,51820]');
+  assert.equal(JSON.stringify(Object.values(ctx.DEFAULT_SERVICE_PORTS).sort((a, b) => a - b)), '[1194,1701,51820]');
 });
 
 // ---- 协议摘要 ----

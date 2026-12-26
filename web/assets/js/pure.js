@@ -1,4 +1,5 @@
     // 纯函数（无 DOM / 全局状态依赖），浏览器和 node 单测（dev/ui-unit-tests.mjs）共用。
+
     const SERVICE_NAME_MAP = { openvpn: 'OpenVPN', l2tp: 'L2TP / IPsec', wireguard: 'WireGuard' };
     const SERVICE_ORDER = ['openvpn', 'l2tp', 'wireguard'];
     // 默认端口只在这里维护，界面各处回退都走 servicePort()。
@@ -287,3 +288,30 @@
       closeList();
       return html;
     }
+
+
+export {
+  SERVICE_NAME_MAP,
+  SERVICE_ORDER,
+  DEFAULT_SERVICE_PORTS,
+  servicePort,
+  esc,
+  fmtBytes,
+  fmtTime,
+  rateToKbps,
+  kbpsToMbpsText,
+  rateUnitOptions,
+  rateUnitLabel,
+  serviceDescText,
+  overviewVerdict,
+  ENTRY_PATH_RE,
+  validEntryPathInput,
+  ikuaiMethodLabel,
+  ikuaiCompat,
+  IKUAII_CIPHER_CHOICES,
+  ikuaiCipherInDropdown,
+  ikuaiCipherHint,
+  ikuaiRouteHint,
+  planSummary,
+  releaseNotesHTML,
+};

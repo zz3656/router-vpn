@@ -1,5 +1,8 @@
 // Shared UI helpers used by the panel views. These return HTML strings so they
 // work with the existing no-build, embedded static frontend.
+
+import { esc } from './pure.js';
+
 function uiSummaryStrip(items, className, ariaLabel) {
   const cls = ['summary-strip', className || ''].filter(Boolean).join(' ');
   const attrs = ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : '';
@@ -18,3 +21,9 @@ function uiFilterChips(items, active, dataAttr, ariaLabel) {
   }).join('');
   return `<div class="filter-chips" role="group"${attrs}>${buttons}</div>`;
 }
+
+
+export {
+  uiSummaryStrip,
+  uiFilterChips,
+};

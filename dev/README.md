@@ -6,7 +6,7 @@
 - `state.json`：本地运行时副本（已 gitignore）。`run-preview.sh` 发现缺失时会自动从 `state.example.json` 复制一份，首次加载会把明文密码迁移成哈希并改写这个本地副本
 - `openvpn-status.txt`：OpenVPN status-version 1 样例，用于验证会话解析
 - `run-preview.sh`：以当前用户启动预览实例，默认 `http://127.0.0.1:18080/`
-- `ui-fixture.js` / `ui-regression.mjs` / `ui-live-smoke.mjs`：无依赖 Chrome CDP 的 UI 截图回归与页面冒烟
+- `ui-fixture.js` / `ui-regression.mjs` / `ui-live-smoke.mjs` / `ui-modules.mjs`：无依赖 Chrome CDP 的 UI 截图回归与页面冒烟（`ui-modules.mjs` 动态 import 页面 ES modules，测试内挂在 `window.__rv`）
 
 ```sh
 ./dev/run-preview.sh
@@ -16,7 +16,7 @@
 
 ## UI 检查脚本
 
-- `node dev/ui-unit-tests.mjs`：`web/assets/js/pure.js` 纯函数单测（限速换算 / 协议摘要 / 概览结论 / 入口校验等；CI 会跑）
+- `node dev/ui-unit-tests.mjs`：`web/assets/js/pure.js`（ES module）纯函数单测（限速换算 / 协议摘要 / 概览结论 / 入口校验等；CI 会跑）
 - `node dev/ui-regression.mjs`：无依赖 Chrome CDP 截图对比（基线保存在本地 `docs/ui-baseline/`，不入库；首次运行或 `UPDATE_UI_BASELINE=1` 时生成。需要本机 Chrome 和运行中的面板；默认允许每通道 ≤3 色阶、0.1% 像素差异，可用 `UI_PIXEL_TOLERANCE` / `UI_MAX_DIFF_RATIO` 调整）
   - `UPDATE_UI_BASELINE=1 node dev/ui-regression.mjs` 更新基线。
 - `UI_BASE_URL=... UI_ADMIN_USER=... UI_ADMIN_PASSWORD=... node dev/ui-live-smoke.mjs`：真实后端逐页 UI 冒烟（桌面 + 移动，检查 JS 错误与横向溢出）。

@@ -1,4 +1,11 @@
     // 协议卡片区（服务页主体）：首屏渲染与 2 秒局部刷新共用同一份模板。
+
+import { servicePort, esc, ikuaiCompat, ikuaiCipherHint, ikuaiRouteHint, planSummary } from './pure.js';
+import { S, serviceDefs, $, showToast, api, loadData, renderProblems } from './core.js';
+import { serviceRow } from './dashboard.js';
+import { renderDrawer, showModalDialog, requestCloseDrawer, closeDrawer } from './drawer.js';
+import { confirmDialog } from './main.js';
+
     function serviceCardsHtml(services) {
       const defs = Object.keys(serviceDefs);
       const defaultPools = { openvpn: ['10.8.0.2', '10.8.0.253'], l2tp: ['10.77.0.2', '10.77.0.254'], wireguard: ['10.66.0.2', '10.66.0.254'] };
@@ -510,3 +517,22 @@
       }
     }
 
+
+
+export {
+  serviceCardsHtml,
+  renderServices,
+  syncServicesLive,
+  openServiceAdvanced,
+  renderOpenVPNAdvancedFields,
+  renderL2TPAdvancedFields,
+  renderWireGuardAdvancedFields,
+  renderServiceAdvancedDrawer,
+  applyOpenVPNAdvancedDefaults,
+  currentOpenVPNAdvancedFromForm,
+  updateIKuaiPreview,
+  applyL2TPAdvancedDefaults,
+  applyWireGuardAdvancedDefaults,
+  rotateWireGuardServerKey,
+  saveServiceAdvanced,
+};
