@@ -4,7 +4,7 @@ import { servicePort, esc, ikuaiCompat, ikuaiCipherHint, ikuaiRouteHint, planSum
 import { S, serviceDefs, $, showToast, api, loadData, renderProblems } from './core.js';
 import { serviceRow } from './dashboard.js';
 import { renderDrawer, showModalDialog, requestCloseDrawer, closeDrawer } from './drawer.js';
-import { confirmDialog } from './main.js';
+import { confirmDialog } from './dialogs.js';
 
     function serviceCardsHtml(services) {
       const defs = Object.keys(serviceDefs);
