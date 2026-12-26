@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -311,15 +312,25 @@ func (a *App) appendEventLockedC(level, category, message, details string) {
 	a.saveEventsLocked()
 }
 
-// loadEventsFile reads the persisted event log. Corrupt or missing files are
-// treated as an empty log; the panel keeps running with in-memory events.
+// loadEventsFile reads the persisted event log. A corrupt file is moved aside
+// rather than silently treated as empty, so the next event write cannot
+// destroy the only copy of the log.
 func loadEventsFile(path string) []Event {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("events read warning: %v", err)
+		}
 		return nil
 	}
+	trimmed := bytes.TrimSpace(data)
 	var events []Event
-	if err := json.Unmarshal(data, &events); err != nil {
+	if len(trimmed) == 0 || trimmed[0] != '[' || json.Unmarshal(trimmed, &events) != nil {
+		if moved, qerr := store.Quarantine(path); qerr != nil {
+			log.Printf("events quarantine warning: %v", qerr)
+		} else {
+			log.Printf("events file was unreadable; kept a copy at %s", moved)
+		}
 		return nil
 	}
 	if len(events) > maxEventLog {

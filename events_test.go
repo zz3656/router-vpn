@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,12 +40,31 @@ func TestEventLogPersistsAndTrims(t *testing.T) {
 }
 
 func TestLoadEventsInvalidFileIsEmpty(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.json")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "events.json")
 	if err := os.WriteFile(path, []byte("{not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if events := loadEventsFile(path); len(events) != 0 {
 		t.Fatalf("corrupt event log should load empty, got %+v", events)
+	}
+	// The broken file must be kept: the next event write would otherwise
+	// overwrite the only copy of the log.
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("corrupt event log should be moved aside, got %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := false
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "events.json.corrupt-") {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Fatalf("no quarantined copy of the event log: %+v", entries)
 	}
 	if events := loadEventsFile(filepath.Join(t.TempDir(), "missing.json")); len(events) != 0 {
 		t.Fatalf("missing event log should load empty, got %+v", events)

@@ -37,12 +37,23 @@ type problemInput struct {
 	L2TPUsed    int
 
 	EnabledServices map[string]bool // nil / empty = all protocols enabled (legacy)
+
+	LedgerUntrusted bool
+	LedgerReason    string
 }
 
 // buildProblems turns raw status into specific, ordered problems. Pure, so it
 // can be unit tested without systemctl or /proc access.
 func buildProblems(in problemInput) []Problem {
 	var out []Problem
+	if in.LedgerUntrusted {
+		out = append(out, Problem{
+			Code: "ledger.untrusted", Level: "error",
+			Title:  "流量账本不可信",
+			Detail: in.LedgerReason + "。已停止记账、扣费与自动封禁/解封，现有停用状态保持不变；请先看事件日志，再用 router-vpn restore <快照目录> 恢复，或确认历史可丢弃后执行 router-vpn ledger-reset",
+			Action: "#/usage", ActionLabel: "查看流量",
+		})
+	}
 	for _, key := range []string{"openvpn", "l2tp", "wireguard"} {
 		svc, ok := in.Services[key]
 		if !ok {
@@ -191,6 +202,10 @@ func (a *App) collectProblems() []Problem {
 		WGUsed:          wgUsed,
 		L2TPUsed:        l2tpUsed,
 		EnabledServices: a.enabledServicesSnapshot(),
+	}
+	if trusted, reason := a.usage.isTrusted(); !trusted {
+		in.LedgerUntrusted = true
+		in.LedgerReason = reason
 	}
 	if a.system != nil {
 		snap := a.system.snapshot()

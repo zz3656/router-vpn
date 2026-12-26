@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"router-vpn/internal/store"
@@ -75,6 +77,50 @@ func restoreData(snapshotDir string) error {
 	if err := store.Restore(dir, snapshotDir); err != nil {
 		return err
 	}
+	// A restored, checksummed ledger is trustworthy again. Without this the
+	// panel would stay in the untrusted state after a successful recovery.
+	for _, f := range manifest.Files {
+		if f.Name == filepath.Base(usagePath) {
+			removeUsageMarker(usagePath)
+		}
+	}
 	fmt.Printf("restored %d files from %s; start the panel to load them\n", len(manifest.Files), snapshotDir)
+	return nil
+}
+
+// resetLedger is the explicit way out of the "ledger untrusted" state. It only
+// runs when the marker is present, so a healthy ledger can never be wiped by
+// accident, and it keeps the broken file for inspection.
+func resetLedger() error {
+	dir := filepath.Dir(statePath)
+	if _, err := os.Stat(usageMarkerPath(usagePath)); err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("账本没有不可信标记，无需重置；若要恢复历史请用 restore <snapshot-dir>")
+		}
+		return err
+	}
+	lock, err := store.LockDir(dir)
+	if err != nil {
+		return fmt.Errorf("stop the panel before resetting the ledger: %w", err)
+	}
+	defer lock.Unlock()
+	moved := ""
+	if _, err := os.Stat(usagePath); err == nil {
+		if moved, err = store.Quarantine(usagePath); err != nil {
+			return fmt.Errorf("无法保留损坏的账本文件：%w", err)
+		}
+	}
+	fresh := &UsageManager{path: usagePath, store: newUsageStore()}
+	fresh.mu.Lock()
+	err = fresh.saveLocked()
+	fresh.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	removeUsageMarker(usagePath)
+	if moved != "" {
+		fmt.Printf("损坏的账本已保留为 %s\n", moved)
+	}
+	fmt.Printf("已写入空账本 %s 并清除不可信标记；历史流量与扣费记录从此刻重新开始\n", usagePath)
 	return nil
 }

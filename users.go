@@ -414,11 +414,24 @@ func (a *App) addUser(username, password, billingRuleID string, allowedServices 
 
 // snapshotLocked copies State, including the Users slice, so a failed save
 // can roll back in-memory changes without touching the live backing array.
+// Per-user maps are copied too: a shared map would let a rolled-back write
+// leave its mutations behind.
 func (a *App) snapshotLocked() State {
 	snap := a.State
 	snap.Users = append([]User(nil), a.State.Users...)
 	snap.DNS = append([]string(nil), a.State.DNS...)
 	snap.BillingRules = append([]BillingRule(nil), a.State.BillingRules...)
+	for i := range snap.Users {
+		src := a.State.Users[i].ChargedCents
+		if src == nil {
+			continue
+		}
+		dst := make(map[string]int64, len(src))
+		for k, v := range src {
+			dst[k] = v
+		}
+		snap.Users[i].ChargedCents = dst
+	}
 	return snap
 }
 
@@ -481,6 +494,10 @@ func (a *App) removeUser(username string) error {
 		_ = a.saveLocked()
 		return err
 	}
+	// Keep the deleted account's ledger rows in the archive and drop its
+	// cursors, so an account created later with the same name does not inherit
+	// the old traffic (and an instant quota ban).
+	a.usage.archiveUser(username, time.Now())
 	if n := terminateL2TPSessionsForAccount(username, removed.L2TPAddress); n > 0 {
 		a.appendEventLockedC("info", "user", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n), "user="+username+" l2tp="+removed.L2TPAddress)
 	}
