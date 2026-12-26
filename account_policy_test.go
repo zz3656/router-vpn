@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
 )
 
@@ -42,7 +43,7 @@ func TestProvisioningRespectsAllowedServices(t *testing.T) {
 		{Username: "wg", Password: "pw3", Enabled: true, AllowedServices: []string{"wireguard"}, L2TPAddress: "10.77.0.4", WGPublicKey: "WGPUB", WGAddress: "10.66.0.4"},
 		{Username: "all", Password: "pw4", Enabled: true, L2TPAddress: "10.77.0.5", WGPublicKey: "ALLPUB", WGAddress: "10.66.0.5"},
 	}}
-	chap := l2tpChapSecretsText(st)
+	chap := config.L2TPChapSecretsText(st)
 	if !strings.Contains(chap, `l2 * "pw2"`) || !strings.Contains(chap, `all * "pw4"`) {
 		t.Fatalf("missing l2tp-authorized users: %q", chap)
 	}
@@ -52,7 +53,7 @@ func TestProvisioningRespectsAllowedServices(t *testing.T) {
 	if strings.Contains(chap, "ov *") || strings.Contains(chap, "wg *") {
 		t.Fatalf("non-l2tp users leaked into chap-secrets: %q", chap)
 	}
-	wg := wireGuardConfigText(st)
+	wg := config.WireGuardConfigText(st)
 	if !strings.Contains(wg, "WGPUB") || !strings.Contains(wg, "ALLPUB") {
 		t.Fatalf("missing wireguard-authorized peers: %q", wg)
 	}

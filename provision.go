@@ -10,23 +10,28 @@ import (
 	"strconv"
 	"strings"
 
+	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/sysops"
 )
 
+// 受管配置路径常量定义在 internal/config，这里保留同名别名，调用点不用改。
 const (
-	openVPNDir     = "/etc/router-vpn/openvpn"
-	openVPNServer  = "/etc/router-vpn/openvpn/server.conf"
-	openVPNAuthSh  = "/opt/router-vpn/openvpn-auth.sh"
-	wireGuardConf  = "/etc/wireguard/wg0.conf"
-	ipsecConf      = "/etc/ipsec.conf"
-	ipsecSecrets   = "/etc/ipsec.secrets"
-	xl2tpdConf     = "/etc/xl2tpd/xl2tpd.conf"
-	pppOptions     = "/etc/ppp/options.xl2tpd"
-	pppChapSecrets = "/etc/ppp/chap-secrets"
-	l2tpSecrets    = "/etc/xl2tpd/l2tp-secrets"
-	pppUpHook      = "/etc/ppp/ip-up.d/router-vpn"
-	pppDownHook    = "/etc/ppp/ip-down.d/router-vpn"
+	baseDir        = config.BaseDir
+	dataDir        = config.DataDir
+	etcDir         = config.EtcDir
+	openVPNDir     = config.OpenVPNDir
+	openVPNServer  = config.OpenVPNServer
+	openVPNAuthSh  = config.OpenVPNAuthSh
+	wireGuardConf  = config.WireGuardConf
+	ipsecConf      = config.IPSecConf
+	ipsecSecrets   = config.IPSecSecrets
+	xl2tpdConf     = config.XL2TPDConf
+	pppOptions     = config.PPPOptions
+	pppChapSecrets = config.PPPChapSecrets
+	l2tpSecrets    = config.L2TPSecrets
+	pppUpHook      = config.PPPUpHook
+	pppDownHook    = config.PPPDownHook
 )
 
 func initPanelPortFromEnv() (int, error) {
@@ -215,47 +220,7 @@ func runCmdOK(name string, args ...string) error {
 }
 
 func writeNATScript(st domain.State) error {
-	return sysops.WriteConfig(filepath.Join(baseDir, "nat.sh"), []byte(natScriptText(st)), 0755)
-}
-
-func natScriptText(st domain.State) string {
-	return fmt.Sprintf(`#!/bin/sh
-set -u
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
-WAN=$(ip -4 route show default | awk '{print $5}' | head -n1)
-if [ -z "${WAN:-}" ]; then
-    echo "RouterVPN: no default route; NAT skipped" >&2
-    exit 0
-fi
-sysctl -w net.ipv4.ip_forward=1 >/dev/null
-iptables -w -C FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
-    iptables -w -I FORWARD 1 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-for net in 10.8.0.0/24 10.66.0.0/24 10.77.0.0/24; do
-    iptables -w -C FORWARD -s "$net" -j ACCEPT 2>/dev/null || \
-        iptables -w -I FORWARD 1 -s "$net" -j ACCEPT
-    iptables -w -t nat -C POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE 2>/dev/null || \
-        iptables -w -t nat -A POSTROUTING -s "$net" -o "$WAN" -j MASQUERADE
-done
-# Pin VPN client subnets to the main routing table before any policy routing
-# rules (for example Clash/Mihomo TUN's table 2022 at pref 9000+). Without
-# this, forwarded OpenVPN/WireGuard/L2TP traffic can be hijacked into the
-# proxy TUN interface where the WAN MASQUERADE rule does not apply, which
-# makes tunnel gateway pings work while public internet access times out.
-ip rule show | grep -q '^8000:.*from 10.8.0.0/24 lookup main' || \
-    ip rule add from 10.8.0.0/24 lookup main pref 8000
-ip rule show | grep -q '^8001:.*from 10.66.0.0/24 lookup main' || \
-    ip rule add from 10.66.0.0/24 lookup main pref 8001
-ip rule show | grep -q '^8002:.*from 10.77.0.0/24 lookup main' || \
-    ip rule add from 10.77.0.0/24 lookup main pref 8002
-# Hosts with UFW enabled (common on fresh cloud images) default to dropping
-# inbound traffic. Open the panel and protocol ports so a fresh deployment is
-# reachable without manual firewall edits.
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    for rule in %d/tcp %d/%s %d/udp %d/udp 500/udp 4500/udp; do
-        ufw allow "$rule" >/dev/null 2>&1 || true
-    done
-fi
-`, domain.PanelPortOf(st), domain.OpenVPNPortOf(st), domain.OpenVPNProtoOf(st), domain.L2TPPortOf(st), domain.WireGuardPortOf(st))
+	return sysops.WriteConfig(filepath.Join(baseDir, "nat.sh"), []byte(config.NATScriptText(st)), 0755)
 }
 
 // repairInstall rebuilds managed configs and systemd units from an existing

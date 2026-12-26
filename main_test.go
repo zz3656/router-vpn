@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
 )
 
@@ -178,13 +179,13 @@ func TestServicePortUpdatesAndConflicts(t *testing.T) {
 
 func TestCustomL2TPAndWireGuardPorts(t *testing.T) {
 	st := domain.State{DNS: []string{"1.1.1.1"}, L2TPPort: 1702, WireGuardPort: 51821}
-	if xl2tp := xl2tpdConfText(st); !strings.Contains(xl2tp, "port = 1702\n") || strings.Contains(xl2tp, "port = 1701\n") {
+	if xl2tp := config.XL2TPDConfText(st); !strings.Contains(xl2tp, "port = 1702\n") || strings.Contains(xl2tp, "port = 1701\n") {
 		t.Errorf("xl2tpd config missing custom port:\n%s", xl2tp)
 	}
-	if ipsec := l2tpIPSecConfigText(st); !strings.Contains(ipsec, "leftprotoport=17/1702\n") {
+	if ipsec := config.L2TPIPSecConfigText(st); !strings.Contains(ipsec, "leftprotoport=17/1702\n") {
 		t.Errorf("ipsec config missing custom l2tp port:\n%s", ipsec)
 	}
-	if wg := wireGuardConfigText(st); !strings.Contains(wg, "ListenPort = 51821\n") || strings.Contains(wg, "ListenPort = 51820\n") {
+	if wg := config.WireGuardConfigText(st); !strings.Contains(wg, "ListenPort = 51821\n") || strings.Contains(wg, "ListenPort = 51820\n") {
 		t.Errorf("wireguard server config missing custom port:\n%s", wg)
 	}
 	user := domain.User{Username: "alice", WGPrivateKey: "priv", WGAddress: "10.66.0.2"}
@@ -194,7 +195,7 @@ func TestCustomL2TPAndWireGuardPorts(t *testing.T) {
 }
 
 func TestOpenVPNServerConfigUsesCustomPort(t *testing.T) {
-	cfg := openVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNPort: 8443})
+	cfg := config.OpenVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNPort: 8443})
 	if !strings.Contains(cfg, "port 8443\n") || strings.Contains(cfg, "port 1194\n") {
 		t.Errorf("server config did not use custom port:\n%s", cfg)
 	}
@@ -206,7 +207,7 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 		DNS:    []string{"223.5.5.5", "119.29.29.29"},
 		Users:  []domain.User{{Username: "alice", Password: "secret", Enabled: true}},
 	}
-	cfg := openVPNServerConfigText(st)
+	cfg := config.OpenVPNServerConfigText(st)
 	for _, want := range []string{
 		"port 1194",
 		"server 10.8.0.0 255.255.255.0 nopool",
@@ -242,12 +243,12 @@ func TestOpenVPNServerConfigText(t *testing.T) {
 
 func TestOpenVPNServerConfigLZOSwitch(t *testing.T) {
 	off := false
-	cfg := openVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &off})
+	cfg := config.OpenVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &off})
 	if !strings.Contains(cfg, "allow-compression no") || strings.Contains(cfg, "compress migrate") {
 		t.Errorf("LZO off config should disallow compression:\n%s", cfg)
 	}
 	on := true
-	cfg = openVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &on})
+	cfg = config.OpenVPNServerConfigText(domain.State{Schema: 8, DNS: []string{"223.5.5.5"}, OpenVPNLZO: &on})
 	if !strings.Contains(cfg, "compress migrate") || strings.Contains(cfg, "allow-compression no") {
 		t.Errorf("LZO on config should enable compression migration:\n%s", cfg)
 	}
@@ -257,7 +258,7 @@ func TestOpenVPNClientConfigText(t *testing.T) {
 	user := domain.User{Username: "alice", Password: "secret", Enabled: true,
 		OVPNClientCert: "-----BEGIN CERTIFICATE-----\nCLICERT\n-----END CERTIFICATE-----\n",
 		OVPNClientKey:  "-----BEGIN PRIVATE KEY-----\nCLIKEY\n-----END PRIVATE KEY-----\n"}
-	cfg := openVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", "-----BEGIN OpenVPN Static key V1-----\nKEY\n-----END OpenVPN Static key V1-----\n", user, 1194, domain.OpenVPNAdvanced{})
+	cfg := config.OpenVPNClientConfigText("vpn.example.com", "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----\n", "-----BEGIN OpenVPN Static key V1-----\nKEY\n-----END OpenVPN Static key V1-----\n", user, 1194, domain.OpenVPNAdvanced{})
 	for _, want := range []string{
 		"remote vpn.example.com 1194",
 		"auth-user-pass",
@@ -275,7 +276,7 @@ func TestOpenVPNClientConfigText(t *testing.T) {
 	if !strings.Contains(cfg, "<cert>\n-----BEGIN CERTIFICATE-----\nCLICERT") || !strings.Contains(cfg, "<key>\n-----BEGIN PRIVATE KEY-----\nCLIKEY") {
 		t.Error("client config must carry the per-user client certificate and key")
 	}
-	custom := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, domain.OpenVPNAdvanced{})
+	custom := config.OpenVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, domain.OpenVPNAdvanced{})
 	if !strings.Contains(custom, "remote vpn.example.com 8443") {
 		t.Errorf("client config did not use custom port:\n%s", custom)
 	}
@@ -283,7 +284,7 @@ func TestOpenVPNClientConfigText(t *testing.T) {
 
 func TestL2TPConfigTexts(t *testing.T) {
 	st := domain.State{PublicHost: "vpn.example.com", DNS: []string{"1.1.1.1", "8.8.8.8"}}
-	ppp := l2tpPPPOptionsText(st)
+	ppp := config.L2TPPPPOptionsText(st)
 	for _, want := range []string{
 		"name router-vpn",
 		"10.77.0.1:",
@@ -300,13 +301,13 @@ func TestL2TPConfigTexts(t *testing.T) {
 	if strings.Contains(ppp, "lcp-echo-interval 30") || strings.Contains(ppp, "lcp-echo-failure 4") {
 		t.Error("ppp options still enable LCP echo failure that iKuai clients fail")
 	}
-	xl2tpd := xl2tpdConfText(st)
+	xl2tpd := config.XL2TPDConfText(st)
 	for _, want := range []string{"force userspace = yes", "require chap = yes", "assign ip = yes", "ip range = 10.77.0.2-10.77.0.254", "pppoptfile = /etc/ppp/options.xl2tpd"} {
 		if !strings.Contains(xl2tpd, want) {
 			t.Errorf("xl2tpd config missing %q", want)
 		}
 	}
-	ipsec := l2tpIPSecConfigText(st)
+	ipsec := config.L2TPIPSecConfigText(st)
 	for _, want := range []string{"uniqueids=yes", "left=vpn.example.com", "leftprotoport=17/1701", "dpdaction=none"} {
 		if !strings.Contains(ipsec, want) {
 			t.Errorf("ipsec config missing %q", want)
@@ -321,7 +322,7 @@ func TestL2TPConfigTexts(t *testing.T) {
 	if strings.Contains(ipsec, "uniqueids=no") {
 		t.Error("ipsec config must replace old SAs from the same peer (uniqueids=yes)")
 	}
-	hook := pppUpHookText()
+	hook := config.PPPUpHookText()
 	for _, want := range []string{
 		"#!/bin/sh",
 		"PPP_IFACE",
@@ -345,7 +346,7 @@ func TestWireGuardConfigTextOnlyEnabledUsers(t *testing.T) {
 			{Username: "bob", Enabled: false, WGPublicKey: "BOBPUB", WGPreSharedKey: "BOBPSK", WGAddress: "10.66.0.3"},
 		},
 	}
-	cfg := wireGuardConfigText(st)
+	cfg := config.WireGuardConfigText(st)
 	for _, want := range []string{"PrivateKey = SERVERPRIVATE", "PublicKey = ALICEPUB", "PresharedKey = ALICEPSK", "AllowedIPs = 10.66.0.2/32"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("wg config missing %q", want)
@@ -361,7 +362,7 @@ func TestL2TPChapSecretsTextOnlyEnabledUsers(t *testing.T) {
 		{Username: "alice", Password: "pw1", Enabled: true, L2TPAddress: "10.77.0.2"},
 		{Username: "bob", Password: "pw2", Enabled: false, L2TPAddress: "10.77.0.3"},
 	}}
-	text := l2tpChapSecretsText(st)
+	text := config.L2TPChapSecretsText(st)
 	if !strings.Contains(text, `alice * "pw1" *`) {
 		t.Errorf("missing enabled user (with address wildcard): %q", text)
 	}
@@ -569,7 +570,7 @@ func TestSettingsUpdatesOpenVPNPort(t *testing.T) {
 }
 
 func TestNATScriptOpensUFWPorts(t *testing.T) {
-	script := natScriptText(domain.State{})
+	script := config.NATScriptText(domain.State{})
 	for _, want := range []string{
 		"net.ipv4.ip_forward=1",
 		"10.8.0.0/24", "10.66.0.0/24", "10.77.0.0/24",
@@ -582,7 +583,7 @@ func TestNATScriptOpensUFWPorts(t *testing.T) {
 			t.Errorf("nat.sh missing %q", want)
 		}
 	}
-	custom := natScriptText(domain.State{OpenVPNPort: 8443})
+	custom := config.NATScriptText(domain.State{OpenVPNPort: 8443})
 	if !strings.Contains(custom, "8443/udp") || strings.Contains(custom, "1194/udp") {
 		t.Errorf("nat.sh did not use custom OpenVPN port:\n%s", custom)
 	}
@@ -595,7 +596,7 @@ func TestPanelPortSetting(t *testing.T) {
 	if got := domain.PanelPortOf(domain.State{PanelPort: 28472}); got != 28472 {
 		t.Fatalf("custom panel port = %d, want 28472", got)
 	}
-	nat := natScriptText(domain.State{PanelPort: 28472})
+	nat := config.NATScriptText(domain.State{PanelPort: 28472})
 	if !strings.Contains(nat, "for rule in 28472/tcp ") {
 		t.Fatalf("NAT script should open custom panel port:\n%s", nat)
 	}
@@ -675,7 +676,10 @@ func TestOpenVPNCABundleTextIncludesUserCAs(t *testing.T) {
 		{Username: "alice", Enabled: true, AllowedServices: []string{"openvpn"}, OVPNCACert: "CERT-ALICE"},
 		{Username: "bob", Enabled: true, AllowedServices: []string{"l2tp"}, OVPNCACert: "CERT-BOB"},
 	}}
-	bundle := openVPNCABundleText(st)
+	bundle := config.OpenVPNCABundleText(st, "CERT-SERVER")
+	if !strings.Contains(bundle, "CERT-SERVER") {
+		t.Error("bundle missing server CA")
+	}
 	if !strings.Contains(bundle, "CERT-ALICE") {
 		t.Error("bundle missing enabled openvpn user CA")
 	}
@@ -768,7 +772,7 @@ func TestOpenVPNCertOnlyServerConfig(t *testing.T) {
 			VerifyClientCert: "require",
 		},
 	}
-	cfg := openVPNServerConfigText(st)
+	cfg := config.OpenVPNServerConfigText(st)
 	for _, want := range []string{
 		"tls-crypt /etc/router-vpn/openvpn/ta.key",
 		"verify-client-cert require",
@@ -793,14 +797,14 @@ func TestOpenVPNCertOnlyServerConfig(t *testing.T) {
 
 func TestOpenVPNCertOnlyClientConfig(t *testing.T) {
 	user := domain.User{Username: "ik", Password: "pw", Enabled: true, OVPNClientCert: "CERT", OVPNClientKey: "KEY"}
-	cfg := openVPNClientConfigText("h", "CA", "TA", user, 47941, domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
+	cfg := config.OpenVPNClientConfigText("h", "CA", "TA", user, 47941, domain.OpenVPNAdvanced{TLSMode: "tls-crypt", AuthMode: "cert-only"})
 	if strings.Contains(cfg, "auth-user-pass") {
 		t.Errorf("cert-only client config must not prompt for credentials\n%s", cfg)
 	}
 	if !strings.Contains(cfg, "<tls-crypt>") || !strings.Contains(cfg, "<cert>") || !strings.Contains(cfg, "<key>") {
 		t.Errorf("cert-only client config must carry tls-crypt and client cert/key\n%s", cfg)
 	}
-	up := openVPNClientConfigText("h", "CA", "TA", user, 47941, domain.OpenVPNAdvanced{TLSMode: "tls-crypt"})
+	up := config.OpenVPNClientConfigText("h", "CA", "TA", user, 47941, domain.OpenVPNAdvanced{TLSMode: "tls-crypt"})
 	if !strings.Contains(up, "auth-user-pass") {
 		t.Errorf("user-pass client config must prompt for credentials")
 	}
@@ -870,7 +874,7 @@ func TestOpenVPNAdvancedServerConfig(t *testing.T) {
 			PushRoutes:         []string{"192.168.10.0/24"},
 		},
 	}
-	cfg := openVPNServerConfigText(st)
+	cfg := config.OpenVPNServerConfigText(st)
 	for _, want := range []string{
 		"proto tcp-server",
 		"topology net30",
@@ -904,7 +908,7 @@ func TestOpenVPNAdvancedServerConfig(t *testing.T) {
 func TestOpenVPNAdvancedClientConfigMatchesServer(t *testing.T) {
 	user := domain.User{Username: "alice", Password: "secret", Enabled: true}
 	adv := domain.OpenVPNAdvanced{Proto: "tcp", TLSMode: "tls-crypt", DataCiphers: []string{"AES-128-CBC", "AES-256-GCM"}, AuthDigest: "SHA1", TLSVersionMin: "1.3", TUNMTU: 1420}
-	cfg := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, adv)
+	cfg := config.OpenVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, adv)
 	for _, want := range []string{
 		"proto tcp-client",
 		"remote vpn.example.com 8443",
@@ -924,7 +928,7 @@ func TestOpenVPNAdvancedClientConfigMatchesServer(t *testing.T) {
 		t.Error("tls-crypt client config must not carry tls-auth lines")
 	}
 	// tls-auth off: no tls block at all
-	off := openVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, domain.OpenVPNAdvanced{TLSMode: "off"})
+	off := config.OpenVPNClientConfigText("vpn.example.com", "CA", "KEY", user, 8443, domain.OpenVPNAdvanced{TLSMode: "off"})
 	if strings.Contains(off, "tls-auth") || strings.Contains(off, "tls-crypt") {
 		t.Error("tls auth off config must not carry tls blocks")
 	}
@@ -963,7 +967,7 @@ func TestNormalizeOpenVPNAdvanced(t *testing.T) {
 }
 
 func TestNATScriptTCPProtocol(t *testing.T) {
-	script := natScriptText(domain.State{OpenVPNPort: 46209, OpenVPNAdvanced: domain.OpenVPNAdvanced{Proto: "tcp"}})
+	script := config.NATScriptText(domain.State{OpenVPNPort: 46209, OpenVPNAdvanced: domain.OpenVPNAdvanced{Proto: "tcp"}})
 	if !strings.Contains(script, "46209/tcp") || strings.Contains(script, "46209/udp") {
 		t.Errorf("tcp proto should open tcp port only:\n%s", script)
 	}
@@ -977,7 +981,7 @@ func TestL2TPAdvancedConfigs(t *testing.T) {
 		IKESuites: "aes256-sha256-modp3072!", ESPSuites: "aes256-sha256!",
 		DisableCHAP: true, LCPEchoInterval: 20, LCPEchoFailure: 3,
 	}
-	ppp := l2tpPPPOptionsText(st)
+	ppp := config.L2TPPPPOptionsText(st)
 	for _, want := range []string{
 		"mtu 1360", "mru 1380",
 		"ms-dns 9.9.9.9",
@@ -994,7 +998,7 @@ func TestL2TPAdvancedConfigs(t *testing.T) {
 	if strings.Contains(ppp, "ms-dns 1.1.1.1") {
 		t.Error("custom L2TP DNS should override global DNS")
 	}
-	ipsec := l2tpIPSecConfigText(st)
+	ipsec := config.L2TPIPSecConfigText(st)
 	for _, want := range []string{
 		"leftid=router.example.com", "rightid=client.example.com",
 		"ike=aes256-sha256-modp3072!", "esp=aes256-sha256!",
@@ -1004,11 +1008,11 @@ func TestL2TPAdvancedConfigs(t *testing.T) {
 		}
 	}
 	// defaults keep the legacy strings
-	def := l2tpIPSecConfigText(domain.State{PublicHost: "vpn.example.com"})
+	def := config.L2TPIPSecConfigText(domain.State{PublicHost: "vpn.example.com"})
 	if !strings.Contains(def, domain.DefaultL2TPIKESuites) || !strings.Contains(def, domain.DefaultL2TPESPSuites) {
 		t.Error("default ipsec proposals must stay unchanged")
 	}
-	defPPP := l2tpPPPOptionsText(domain.State{DNS: []string{"8.8.8.8"}})
+	defPPP := config.L2TPPPPOptionsText(domain.State{DNS: []string{"8.8.8.8"}})
 	if !strings.Contains(defPPP, "require-mschap-v2\nrequire-chap\n") || strings.Contains(defPPP, "leftid") {
 		t.Error("default pppd auth lines must stay unchanged")
 	}
@@ -1042,7 +1046,7 @@ func TestNormalizeL2TPAdvanced(t *testing.T) {
 func TestWireGuardAdvancedConfig(t *testing.T) {
 	st := domain.State{WGServerPrivateKey: "SERVERPRIVATE", Users: []domain.User{{Username: "alice", Enabled: true, WGPublicKey: "ALICEPUB", WGPreSharedKey: "ALICEPSK", WGAddress: "10.66.0.2", WGPrivateKey: "ALICEPRIV"}}}
 	st.WireGuardAdvanced = domain.WireGuardAdvanced{MTU: 1380, Keepalive: 25, AllowedIPsMode: "tunnel", DisablePSK: true}
-	srv := wireGuardConfigText(st)
+	srv := config.WireGuardConfigText(st)
 	if !strings.Contains(srv, "MTU = 1380") || strings.Contains(srv, "PresharedKey") {
 		t.Errorf("server config should set MTU and omit PSK:\n%s", srv)
 	}
@@ -1056,7 +1060,7 @@ func TestWireGuardAdvancedConfig(t *testing.T) {
 		t.Error("client config must omit PSK when disabled")
 	}
 	// default: keepalive 10, MTU 1420, full tunnel, PSK on
-	defSrv := wireGuardConfigText(domain.State{WGServerPrivateKey: "P", Users: st.Users})
+	defSrv := config.WireGuardConfigText(domain.State{WGServerPrivateKey: "P", Users: st.Users})
 	if !strings.Contains(defSrv, "MTU = 1420") || !strings.Contains(defSrv, "PresharedKey = ALICEPSK") {
 		t.Errorf("default server config unexpected:\n%s", defSrv)
 	}
@@ -1142,13 +1146,13 @@ func TestExtraConfigRenderedInConfigs(t *testing.T) {
 	st.OpenVPNAdvanced = domain.OpenVPNAdvanced{ExtraConfig: "tcp-queue-limit 64"}
 	st.L2TPAdvanced = domain.L2TPAdvanced{ExtraConfig: "asyncmap 0"}
 	st.WireGuardAdvanced = domain.WireGuardAdvanced{ExtraConfig: "FwMark = 0x1234"}
-	if cfg := openVPNServerConfigText(st); !strings.Contains(cfg, "tcp-queue-limit 64\n") {
+	if cfg := config.OpenVPNServerConfigText(st); !strings.Contains(cfg, "tcp-queue-limit 64\n") {
 		t.Errorf("openvpn server config missing extra line:\n%s", cfg)
 	}
-	if ppp := l2tpPPPOptionsText(st); !strings.Contains(ppp, "asyncmap 0\n") {
+	if ppp := config.L2TPPPPOptionsText(st); !strings.Contains(ppp, "asyncmap 0\n") {
 		t.Errorf("l2tp ppp options missing extra line:\n%s", ppp)
 	}
-	if wg := wireGuardConfigText(st); !strings.Contains(wg, "FwMark = 0x1234\n") {
+	if wg := config.WireGuardConfigText(st); !strings.Contains(wg, "FwMark = 0x1234\n") {
 		t.Errorf("wireguard config missing extra line:\n%s", wg)
 	}
 }

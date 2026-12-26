@@ -15,7 +15,7 @@ import (
 //
 // 行（row）kind 取值：text | choice | toggle | pem | blank。
 
-// ikuaiOpenVPNTunnelCIDR 与 openVPNServerConfigText 里硬编码的
+// ikuaiOpenVPNTunnelCIDR 与 config.OpenVPNServerConfigText 里硬编码的
 // `server 10.8.0.0 255.255.255.0` 保持一致；将来网段可配时改从 state 派生。
 const ikuaiOpenVPNTunnelCIDR = "10.8.0.0/24"
 
