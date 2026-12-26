@@ -256,3 +256,14 @@ button.primary, .btn.primary {
   .health-rail { padding: 14px; }
   .health-refresh { margin-left: 0; padding-left: 0; border-left: 0; flex-basis: 100%; }
 }
+
+/* 粗指针或 ≤900px：首卡压缩的交互控件与复制弹窗按钮恢复 ≥44px 触控目标 */
+@media (pointer: coarse), (max-width: 900px) {
+  .protocol-pill { min-height: 32px; padding: 0 11px; font-size: 12.5px; }
+  #open-history-btn { min-height: 44px; padding: 0 12px; font-size: 13px; }
+  .health-refresh .refresh-switch { min-height: 44px; padding: 0 4px; font-size: 13px; }
+  .health-refresh select { min-height: 44px; padding-left: 8px; padding-right: 26px; font-size: 13px; }
+  .health-refresh #refresh-btn { min-height: 44px; padding: 0 12px; font-size: 13px; }
+  .auth-copy-fields button { min-height: 44px; }
+  .auth-copy-list > button.auth-copy-item { min-height: 44px; }
+}
