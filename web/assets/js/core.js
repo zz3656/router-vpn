@@ -105,6 +105,14 @@ import { showSetup } from './setup.js';
     // data 字段的响应（204 空体、dev/ui-fixture.js 造的假数据、旧后端）原样返回。
     const unwrapData = (body) => (body && typeof body === 'object' && !Array.isArray(body) && Object.prototype.hasOwnProperty.call(body, 'data') ? body.data : body);
 
+    // 统一的错误信封解包：message 用于提示文案，多带一个 code 供调用方按机器码分支
+    // （例如登录时的 auth.totp_required / auth.invalid_totp）。
+    function responseError(data, fallback) {
+      const err = new Error((data && data.error) || fallback);
+      if (data && typeof data.code === 'string' && data.code) err.code = data.code;
+      return err;
+    }
+
     async function api(path, opts = {}) {
       const method = opts.method || 'GET';
       const headers = { ...(opts.headers || {}) };
@@ -123,9 +131,9 @@ import { showSetup } from './setup.js';
       }
       if (res.status === 401) {
         if (path !== '/api/auth/login') showLogin();
-        throw new Error((data && data.error) || '登录已过期');
+        throw responseError(data, '登录已过期');
       }
-      if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
+      if (!res.ok) throw responseError(data, '请求失败 (' + res.status + ')');
       // 写操作成功 → 下一次 loadData 强制应用新数据并重绘（不被“未保存草稿”挡掉），
       // 保证加/改/删用户、计费、服务、设置之后列表与计数立即反映结果。
       if (method !== 'GET' && method !== 'HEAD') S.forceRender = true;
@@ -147,7 +155,7 @@ import { showSetup } from './setup.js';
       let data = null;
       const text = await res.text();
       if (text) { try { data = JSON.parse(text); } catch (_) { data = {}; } }
-      if (!res.ok) throw new Error((data && data.error) || ('请求失败 (' + res.status + ')'));
+      if (!res.ok) throw responseError(data, '请求失败 (' + res.status + ')');
       return unwrapData(data);
     }
 
@@ -156,6 +164,7 @@ import { showSetup } from './setup.js';
       S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false;
       S.problems = []; S.problemsAt = 0; S.history.points = []; S.history.error = ''; S.history.loading = false;
       const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
+      const openTOTP = $('#totp-dialog'); if (openTOTP && openTOTP.open) openTOTP.close();
       const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
       renderProblems();
       $('#app').hidden = true;
@@ -164,6 +173,11 @@ import { showSetup } from './setup.js';
       $('#login-view').hidden = false;
       closeDrawer();
       $('#login-error').textContent = '';
+      // 两步验证字段默认收起，仅在服务端要求时展开；退出/过期后清掉上次输入。
+      const loginTOTPField = $('#login-totp-field');
+      if (loginTOTPField) loginTOTPField.hidden = true;
+      const loginTOTP = $('#login-totp');
+      if (loginTOTP) loginTOTP.value = '';
       $('#sidebar-host').textContent = '—';
       setTimeout(() => $('#login-username').focus(), 0);
     }

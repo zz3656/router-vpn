@@ -6,6 +6,7 @@
     wireguard_port: 51820, panel_port: 8080, dns: ['223.5.5.5', '119.29.29.29'],
     openvpn_lzo: true, wg_server_public_key: 'Kq8v2mN4xP9cR7tL1wZ6yB3dF5hJ0sA2uE4gI6oM8nQ=',
     openvpn_ca: '-----BEGIN CERTIFICATE-----\nMIIB...demo...\n-----END CERTIFICATE-----',
+    totp_enabled: false,
     services: {
       openvpn: { active: true, enabled: true, port: 8443, state: 'running', protocol: 'udp', unit: 'router-vpn-openvpn.service' },
       l2tp: { active: true, enabled: true, port: 28471, state: 'running', protocol: 'udp', unit: 'strongswan-starter.service + xl2tpd.service' },

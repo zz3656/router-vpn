@@ -1,4 +1,4 @@
-import { S, $, showToast, api } from './core.js';
+import { S, $, showToast, api, loadData } from './core.js';
 
 function chooseDialog(title, options) {
   return new Promise((resolve) => {
@@ -179,6 +179,150 @@ async function submitPassword(ev) {
   }
 }
 
+// 管理员两步验证（TOTP）弹窗：未开启时走「密码 → 生成密钥 → 验证码确认」，
+// 已开启时输入「当前密码 + 验证码」关闭。pending 密钥只保存在服务端内存，
+// 这里仅在当前弹窗内展示 secret / otpauth 链接，关闭弹窗即清空。
+const normalizeTOTPCode = (value) => String(value || '').replace(/[\s-]/g, '');
+const isTOTPCode = (code) => /^\d{6}$/.test(code);
+let totpFlow = { mode: '', secret: '', uri: '' };
+
+function setTOTPStep(step) {
+  const passwordStep = $('#totp-password-step');
+  const enableStep = $('#totp-enable-step');
+  const disableStep = $('#totp-disable-step');
+  if (passwordStep) passwordStep.hidden = step !== 'setup';
+  if (enableStep) enableStep.hidden = step !== 'enable';
+  if (disableStep) disableStep.hidden = step !== 'disable';
+}
+
+function openTOTPDialog() {
+  $('#account-menu').hidden = true;
+  const form = $('#totp-form');
+  form.reset();
+  delete form.dataset.dirty;
+  $('#totp-error').textContent = '';
+  const secretInput = $('#totp-secret');
+  const uriInput = $('#totp-uri');
+  if (secretInput) secretInput.value = '';
+  if (uriInput) uriInput.value = '';
+  const enabled = !!(S.status && S.status.totp_enabled);
+  totpFlow = { mode: enabled ? 'disable' : 'setup', secret: '', uri: '' };
+  $('#totp-dialog-title').textContent = enabled ? '关闭管理员两步验证' : '开启管理员两步验证';
+  $('#totp-submit').textContent = enabled ? '关闭两步验证' : '下一步';
+  setTOTPStep(enabled ? 'disable' : 'setup');
+  $('#totp-dialog').showModal();
+  setTimeout(() => $(enabled ? '#totp-disable-password' : '#totp-password').focus(), 20);
+}
+
+function resetTOTPDialog() {
+  const form = $('#totp-form');
+  if (form) { form.reset(); delete form.dataset.dirty; }
+  const err = $('#totp-error');
+  if (err) err.textContent = '';
+  const secretInput = $('#totp-secret');
+  const uriInput = $('#totp-uri');
+  if (secretInput) secretInput.value = '';
+  if (uriInput) uriInput.value = '';
+  totpFlow = { mode: '', secret: '', uri: '' };
+  setTOTPStep('setup');
+  $('#totp-dialog-title').textContent = '管理员两步验证';
+  const btn = $('#totp-submit');
+  if (btn) { btn.disabled = false; btn.textContent = '下一步'; }
+}
+
+function restartTOTPSetup(message) {
+  totpFlow = { mode: 'setup', secret: '', uri: '' };
+  const ids = ['totp-secret', 'totp-uri', 'totp-password', 'totp-code'];
+  ids.forEach((id) => { const el = $('#' + id); if (el) el.value = ''; });
+  $('#totp-dialog-title').textContent = '开启管理员两步验证';
+  const btn = $('#totp-submit');
+  if (btn) { btn.disabled = false; btn.textContent = '下一步'; }
+  setTOTPStep('setup');
+  const err = $('#totp-error');
+  if (err) err.textContent = message || '';
+  const pw = $('#totp-password');
+  if (pw) pw.focus();
+}
+
+async function submitTOTPForm(ev) {
+  ev.preventDefault();
+  const err = $('#totp-error');
+  if (err) err.textContent = '';
+  const btn = $('#totp-submit');
+  if (totpFlow.mode === 'setup') {
+    const password = $('#totp-password').value;
+    if (!password) { if (err) err.textContent = '请输入当前密码'; $('#totp-password').focus(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = '验证中…'; }
+    try {
+      const res = await api('/api/auth/totp/setup', { method: 'POST', body: JSON.stringify({ password }) });
+      totpFlow = { mode: 'enable', secret: String((res && res.secret) || ''), uri: String((res && res.otpauth_uri) || '') };
+      $('#totp-secret').value = totpFlow.secret;
+      $('#totp-uri').value = totpFlow.uri;
+      $('#totp-code').value = '';
+      $('#totp-dialog-title').textContent = '完成两步验证绑定';
+      setTOTPStep('enable');
+      if (btn) { btn.disabled = false; btn.textContent = '确认开启'; }
+      $('#totp-code').focus();
+    } catch (e) {
+      if (err) err.textContent = e.message;
+      if (btn) { btn.disabled = false; btn.textContent = '下一步'; }
+    }
+    return;
+  }
+  if (totpFlow.mode === 'enable') {
+    const code = normalizeTOTPCode($('#totp-code').value);
+    if (!isTOTPCode(code)) { if (err) err.textContent = '请输入 6 位数字验证码'; $('#totp-code').focus(); $('#totp-code').select(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    try {
+      await api('/api/auth/totp/enable', { method: 'POST', body: JSON.stringify({ code }) });
+      delete $('#totp-form').dataset.dirty;
+      $('#totp-dialog').close();
+      showToast('管理员两步验证已开启', 'success');
+      await loadData();
+    } catch (e) {
+      if (e.code === 'auth.totp_setup_expired' || e.code === 'auth.totp_setup_failed') {
+        restartTOTPSetup(e.message);
+        return;
+      }
+      if (e.code === 'auth.totp_already_enabled') {
+        $('#totp-dialog').close();
+        showToast(e.message, 'error');
+        await loadData().catch(() => {});
+        return;
+      }
+      if (err) err.textContent = e.message;
+      if (btn) { btn.disabled = false; btn.textContent = '确认开启'; }
+      if (e.code === 'auth.invalid_totp') { $('#totp-code').focus(); $('#totp-code').select(); }
+    }
+    return;
+  }
+  if (totpFlow.mode === 'disable') {
+    const password = $('#totp-disable-password').value;
+    const code = normalizeTOTPCode($('#totp-disable-code').value);
+    if (!password) { if (err) err.textContent = '请输入当前密码'; $('#totp-disable-password').focus(); return; }
+    if (!isTOTPCode(code)) { if (err) err.textContent = '请输入 6 位数字验证码'; $('#totp-disable-code').focus(); $('#totp-disable-code').select(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = '关闭中…'; }
+    try {
+      await api('/api/auth/totp/disable', { method: 'POST', body: JSON.stringify({ password, code }) });
+      delete $('#totp-form').dataset.dirty;
+      $('#totp-dialog').close();
+      showToast('管理员两步验证已关闭', 'success');
+      await loadData();
+    } catch (e) {
+      if (e.code === 'auth.totp_not_enabled') {
+        $('#totp-dialog').close();
+        showToast(e.message, 'error');
+        await loadData().catch(() => {});
+        return;
+      }
+      if (err) err.textContent = e.message;
+      if (btn) { btn.disabled = false; btn.textContent = '关闭两步验证'; }
+      if (e.code === 'auth.invalid_totp') { $('#totp-disable-code').focus(); $('#totp-disable-code').select(); }
+      if (e.code === 'auth.wrong_password') { $('#totp-disable-password').focus(); $('#totp-disable-password').select(); }
+    }
+  }
+}
+
 export {
   chooseDialog,
   showTextDialog,
@@ -186,4 +330,7 @@ export {
   confirmDialog,
   openPasswordDialog,
   submitPassword,
+  openTOTPDialog,
+  resetTOTPDialog,
+  submitTOTPForm,
 };

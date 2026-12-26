@@ -1,7 +1,7 @@
 import { servicePort, esc, fmtTime, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
 import { S, $, showToast, copyText, unwrapData, api, loadData, render, resetDismissedProblems } from './core.js';
 import { setupRandomEntry } from './setup.js';
-import { confirmDialog, openPasswordDialog } from './dialogs.js';
+import { confirmDialog, openPasswordDialog, openTOTPDialog } from './dialogs.js';
 import { generateRandomPort } from './random.js';
 
 function renderSettings() {
@@ -16,6 +16,7 @@ function renderSettings() {
   const ca = status.openvpn_ca || '';
   const upd = S.update || {};
   const entryEnabled = !!status.entry_enabled;
+  const totpEnabled = !!status.totp_enabled;
   const entryPath = status.entry_path || '';
   const entryUrl = entryEnabled && entryPath ? `http://${host}:${panelPort}/${entryPath}` : '';
   const currentVersion = upd.current_version || (S.status && S.status.version) || '';
@@ -102,6 +103,7 @@ function renderSettings() {
         <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" data-copy="${esc(wgPublic)}">复制</button></div>
         <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn" href="/api/ca">下载 CA</a></span></div>
         <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" id="settings-password-btn">修改密码</button></div>
+        <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
         <div class="info-row"><span class="info-label">数据自动备份</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天下发快照到 <code>/var/lib/router-vpn/backup/state-YYYYMMDD.json</code>（保留 7 天）</span></div>
       </div>
     </section>
@@ -316,6 +318,8 @@ function bindSettingsPage() {
   });
   const passwordBtn = $('#settings-password-btn');
   if (passwordBtn) passwordBtn.addEventListener('click', openPasswordDialog);
+  const totpBtn = $('#settings-totp-btn');
+  if (totpBtn) totpBtn.addEventListener('click', openTOTPDialog);
   const entryForm = $('#entry-form');
   if (entryForm) {
     const en = $('#entry-enabled');

@@ -257,6 +257,24 @@ async function main() {
         const ok = !!section && !!checkBtn && !!document.querySelector('#settings-form');
         return JSON.stringify({ ok, hasSection: !!section, hasButton: !!checkBtn, hasNotes: !!notes });
       })()`],
+      ['totp-dialog', `(async () => {
+        const { S, goPage } = window.__rv.core;
+        goPage('settings'); await new Promise(r => setTimeout(r, 250));
+        const btn = document.querySelector('#settings-totp-btn');
+        if (!btn) return JSON.stringify({ ok: false, missing: true });
+        btn.click(); await new Promise(r => setTimeout(r, 120));
+        const dialog = document.querySelector('#totp-dialog');
+        const enabled = !!(S.status && S.status.totp_enabled);
+        const open = dialog.open;
+        const firstStep = enabled
+          ? !document.querySelector('#totp-disable-step').hidden
+          : !document.querySelector('#totp-password-step').hidden && document.querySelector('#totp-enable-step').hidden;
+        document.querySelector('#totp-cancel').click();
+        await new Promise(r => setTimeout(r, 80));
+        const closed = !dialog.open;
+        const secretCleared = document.querySelector('#totp-secret').value === '';
+        return JSON.stringify({ ok: open && firstStep && closed && secretCleared, open, firstStep, closed, secretCleared });
+      })()`],
       ['confirm-dialog', `(async () => {
         const { confirmDialog } = window.__rv.main;
         confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');
