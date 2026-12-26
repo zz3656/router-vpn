@@ -153,7 +153,7 @@ import { confirmDialog } from './dialogs.js';
         </div>
         <div class="field"><label for="rule-price">流量单价</label><input id="rule-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"><span class="field-hint">元/GiB，0 = 不按金额扣费</span></div>
         <p class="form-error" id="rule-error" role="alert"></p>
-        <div class="dialog-actions" style="justify-content:flex-start">
+        <div class="dialog-actions start">
           <button type="submit" class="primary">${isEdit ? '保存规则' : '创建规则'}</button>
           ${isEdit ? '<button type="button" class="danger" id="delete-rule-btn">删除规则</button>' : ''}
         </div>

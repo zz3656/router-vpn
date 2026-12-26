@@ -115,7 +115,7 @@ function renderUserDrawer(user) {
           <div>预付费余额：<strong>${fmtMoney(balanceCents)}</strong></div>
           <form id="recharge-form" class="field-row" style="margin-top:8px">
             <div class="field"><label for="recharge-amount">管理员手工充值</label><input id="recharge-amount" type="number" min="0.01" step="0.01" placeholder="例如 50"><span class="field-hint">元</span></div>
-            <button type="submit">立即充值</button>
+            <div class="field setup-field-auto"><label>&nbsp;</label><button type="submit">立即充值</button></div>
           </form>
           <p class="form-error" id="recharge-error" role="alert"></p>
           <div class="subtle">充值立即生效，不属于“保存更改”。</div>
@@ -132,7 +132,7 @@ function renderUserDrawer(user) {
         </div><div class="subtle">凭据按需读取：点“显示”或“复制”时才向服务端索取，并记入审计日志。</div></div>
         <div class="field-row">
           <div class="field"><label for="reset-password-input">设置新密码</label><div class="password-input-line"><input id="reset-password-input" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" required><button type="button" id="reset-random-password" title="随机生成密码">随机</button></div></div>
-          <button type="button" id="reset-password-submit" class="primary">重置密码</button>
+          <div class="field setup-field-auto"><label>&nbsp;</label><button type="button" id="reset-password-submit" class="primary">重置密码</button></div>
         </div>
         <div class="field"><label>L2TP 预共享密钥</label><div class="password-line">
           <code class="password-value" id="user-l2tp-psk">••••••••</code>
@@ -141,7 +141,7 @@ function renderUserDrawer(user) {
         </div><div class="subtle" id="user-l2tp-psk-note">${l2tpAllowed ? (user.has_l2tp_psk ? '该用户独立的 L2TP/IPsec 预共享密钥。' : '该账号没有个人 PSK，拨号时使用全局兼容 PSK。') : '未开通 L2TP，此密钥暂不生效。'}</div></div>
         <div class="field-row">
           <div class="field"><label for="reset-l2tp-psk-input">设置新 L2TP PSK</label><div class="password-input-line"><input id="reset-l2tp-psk-input" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" required><button type="button" id="reset-random-l2tp-psk" title="随机生成 L2TP 预共享密钥">随机</button></div></div>
-          <button type="button" id="reset-l2tp-psk-submit" class="primary">重置 PSK</button>
+          <div class="field setup-field-auto"><label>&nbsp;</label><button type="button" id="reset-l2tp-psk-submit" class="primary">重置 PSK</button></div>
         </div>
         <p class="form-error" id="drawer-error" role="alert"></p>
         <div class="subtle">重置凭据立即生效并与“保存更改”无关，请确认后再操作。</div>

@@ -184,7 +184,7 @@
 .content { max-width: 1220px; padding: 26px 40px 88px; }
 
 /* 概览首卡：健康状态条做成真正的卡片；刷新控制放这里（Phase 6d/6e）
-   整条压成一行：胶囊/计数/按钮/刷新控件统一缩到 26–28px 高、12px 字号 */
+   胶囊是状态徽标（非按钮），交互控件沿用全局 44px 高度 */
 .health-rail {
   align-items: center;
   padding: 10px 16px;
@@ -199,15 +199,7 @@
 .health-pills { gap: 6px; }
 .protocol-pill { min-height: 26px; padding: 0 8px; gap: 5px; font-size: 12px; }
 .health-meta { gap: 4px 10px; font-size: 12px; }
-#open-history-btn { min-height: 28px; padding: 0 8px; font-size: 12px; }
 .health-refresh { margin-left: 2px; padding-left: 10px; gap: 0; }
-.health-refresh .refresh-switch { min-height: 28px; padding: 0 2px; gap: 5px; font-size: 12px; }
-.health-refresh .refresh-switch .switch-track { width: 30px; height: 16px; flex-basis: 30px; }
-.health-refresh .refresh-switch .switch-track::after { width: 12px; height: 12px; top: 2px; left: 2px; }
-.health-refresh .refresh-switch input:checked + .switch-track::after { transform: translateX(14px); }
-.health-refresh select { min-height: 28px; min-width: 46px; padding-left: 6px; padding-right: 20px; font-size: 12px; background-size: 10px 10px; background-position: right 6px center; }
-.health-refresh #refresh-btn { min-height: 28px; padding: 0 8px; gap: 4px; font-size: 12px; }
-.health-refresh #refresh-btn svg { width: 14px; height: 14px; }
 
 /* 卡片与面板：统一大圆角 + 柔和阴影（体量而不是边框分层） */
 .panel, .event-list-panel, .guide-item, .section-fold, .drawer-user-summary { border-radius: var(--radius-md); }
@@ -243,7 +235,7 @@ button.primary, .btn.primary {
 .auth-copy-list > button.auth-copy-item + button.auth-copy-item { margin-top: 2px; }
 .auth-copy-caption { margin: 4px 0 -2px; }
 .auth-copy-fields { display: flex; gap: 8px; }
-.auth-copy-fields button { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 8px; font-size: 12.5px; white-space: nowrap; }
+.auth-copy-fields button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 8px; font-size: 12.5px; white-space: nowrap; }
 .auth-copy-list button.is-copied { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
 @media (max-width: 560px) {
   .auth-copy-fields { flex-wrap: wrap; }
@@ -257,13 +249,7 @@ button.primary, .btn.primary {
   .health-refresh { margin-left: 0; padding-left: 0; border-left: 0; flex-basis: 100%; }
 }
 
-/* 粗指针或 ≤900px：首卡压缩的交互控件与复制弹窗按钮恢复 ≥44px 触控目标 */
+/* 粗指针或 ≤900px：状态胶囊放宽触控区 */
 @media (pointer: coarse), (max-width: 900px) {
   .protocol-pill { min-height: 32px; padding: 0 11px; font-size: 12.5px; }
-  #open-history-btn { min-height: 44px; padding: 0 12px; font-size: 13px; }
-  .health-refresh .refresh-switch { min-height: 44px; padding: 0 4px; font-size: 13px; }
-  .health-refresh select { min-height: 44px; padding-left: 8px; padding-right: 26px; font-size: 13px; }
-  .health-refresh #refresh-btn { min-height: 44px; padding: 0 12px; font-size: 13px; }
-  .auth-copy-fields button { min-height: 44px; }
-  .auth-copy-list > button.auth-copy-item { min-height: 44px; }
 }

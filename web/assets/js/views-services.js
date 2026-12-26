@@ -146,8 +146,10 @@ import { confirmDialog } from './dialogs.js';
         <div class="field-row">
           <div class="field"><label for="adv-max-clients">最大客户端数</label><input id="adv-max-clients" type="number" min="0" max="4096" step="1" value="${esc(String(v.max_clients || 0))}"><span class="field-hint">0 = 不限</span></div>
           <div class="field"><label>连接限制</label>
-            <label class="service-check"><input type="checkbox" id="adv-client-to-client" ${v.client_to_client ? 'checked' : ''}><span>允许客户端互通</span></label>
-            <label class="service-check"><input type="checkbox" id="adv-single-login" ${v.disable_duplicate_cn ? 'checked' : ''}><span>禁止同一账号多设备同时连接</span></label>
+            <div class="service-checks">
+              <label class="service-check"><input type="checkbox" id="adv-client-to-client" ${v.client_to_client ? 'checked' : ''}><span>允许客户端互通</span></label>
+              <label class="service-check"><input type="checkbox" id="adv-single-login" ${v.disable_duplicate_cn ? 'checked' : ''}><span>禁止同一账号多设备同时连接</span></label>
+            </div>
           </div>
         </div>
         <div class="subtle">keepalive 默认 5 / 180 是按丢包链路调过的值，别随意改小；重协商默认 0（历史掉线根因，改大可能再次掉线）。</div>
@@ -190,8 +192,10 @@ import { confirmDialog } from './dialogs.js';
         <h3>认证与保活</h3>
         <div class="field-row">
           <div class="field"><label>PPP 认证方式</label>
-            <label class="service-check"><input type="checkbox" id="adv-l2tp-chap" ${v.disable_chap ? '' : 'checked'}><span>允许 CHAP</span></label>
-            <label class="service-check"><input type="checkbox" id="adv-l2tp-mschapv2" ${v.disable_mschapv2 ? '' : 'checked'}><span>允许 MSCHAPv2</span></label>
+            <div class="service-checks">
+              <label class="service-check"><input type="checkbox" id="adv-l2tp-chap" ${v.disable_chap ? '' : 'checked'}><span>允许 CHAP</span></label>
+              <label class="service-check"><input type="checkbox" id="adv-l2tp-mschapv2" ${v.disable_mschapv2 ? '' : 'checked'}><span>允许 MSCHAPv2</span></label>
+            </div>
           </div>
         </div>
         <div class="field-row">
@@ -234,7 +238,7 @@ import { confirmDialog } from './dialogs.js';
           ${opt('custom', '自定义网段（下方逐行填写）', mode)}
         </select><span class="field-hint">写入客户端配置的 AllowedIPs。</span></div>
         <div class="field" id="adv-wg-allowed-wrap"><label for="adv-wg-allowed">自定义允许目标网段</label><textarea id="adv-wg-allowed" rows="2" placeholder="192.168.10.0/24">${esc((v.allowed_ips || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，仅“自定义”模式生效</span></div>
-        <label class="service-check"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span>使用预共享密钥</span></label>
+        <div class="service-checks"><label class="service-check"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span>使用预共享密钥</span></label></div>
         <span class="field-hint">PresharedKey，两端须一致。</span>
         <div class="subtle">关闭后服务端与客户端配置都不再带 PresharedKey，仅靠公私钥配对（兼容只用公钥的客户端）。</div>
       </div>
@@ -269,13 +273,13 @@ import { confirmDialog } from './dialogs.js';
           <h3>基础</h3>
           <div class="field-row">
             <div class="field"><label for="service-port-${name}">监听端口</label><div class="password-input-line"><input id="service-port-${name}" data-service-port-input="${name}" type="number" min="1" max="65535" step="1" value="${port}" inputmode="numeric"><button type="button" data-service-port-random="${name}" title="随机生成非常用端口">随机</button></div></div>
-            <div class="field"><label>开机启动</label><label class="service-check"><input type="checkbox" id="svc-adv-autostart" ${svc.enabled ? 'checked' : ''}><span>开机自启该服务</span></label></div>
+            <div class="field"><label>开机启动</label><div class="service-checks"><label class="service-check"><input type="checkbox" id="svc-adv-autostart" ${svc.enabled ? 'checked' : ''}><span>开机自启该服务</span></label></div></div>
           </div>
           <div class="field-row">
             <div class="field"><label for="service-pool-start-${name}">地址池起始 IP</label><input id="service-pool-start-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}"></div>
             <div class="field"><label for="service-pool-end-${name}">地址池结束 IP</label><input id="service-pool-end-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}"></div>
           </div>
-          ${name === 'openvpn' ? `<label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 兼容</span></label>
+          ${name === 'openvpn' ? `<div class="service-checks"><label class="service-check"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span>LZO 兼容</span></label></div>
           <span class="field-hint">migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no。</span>` : ''}
           <div class="subtle">端口、地址池、开机自启、LZO 兼容与协议参数一起保存：写配置 → 重放防火墙端口 → 重启该服务。</div>
         </div>

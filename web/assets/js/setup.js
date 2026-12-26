@@ -116,8 +116,7 @@ import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.
             <label class="service-check"><input type="checkbox" id="setup-entry-enabled" ${d.entry_enabled ? 'checked' : ''}><span><strong>启用安全入口</strong></span></label>
             <span class="field-hint">只有地址后带上安全入口才能打开面板。</span>
             <div class="field-row">
-              <div class="field"><label for="setup-entry-path">安全入口</label><input id="setup-entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(d.entry_path || '')}" placeholder="例如 ${esc(setupRandomEntry())}"><span class="field-hint">6-32 位小写字母或数字</span></div>
-              <div class="field"><label>&nbsp;</label><button type="button" id="setup-entry-gen">随机生成</button></div>
+              <div class="field"><label for="setup-entry-path">安全入口</label><div class="password-input-line"><input id="setup-entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(d.entry_path || '')}" placeholder="例如 ${esc(setupRandomEntry())}"><button type="button" id="setup-entry-gen">随机生成</button></div><span class="field-hint">6-32 位小写字母或数字</span></div>
             </div>
             <div class="subtle">安全访问地址：<code id="setup-entry-url">${esc(d.entry_url || '')}</code>。访问 <code>http://${esc(host)}:${esc(String(port))}/</code>（不带入口）会返回 404。之后可在「设置 → 安全入口」里修改或关闭。</div>
           </div>

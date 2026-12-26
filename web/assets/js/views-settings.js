@@ -33,12 +33,12 @@ function renderSettings() {
           <div class="field">
             <label for="settings-host">公网访问地址</label>
             <input id="settings-host" type="text" value="${esc(host)}" placeholder="172.16.0.2" autocomplete="off" required>
-            <span class="subtle">IP 或域名，不含端口；用于客户端配置和 L2TP 本地标识。</span>
+            <span class="field-hint">IP 或域名，不含端口；用于客户端配置和 L2TP 本地标识。</span>
           </div>
           <div class="field">
             <label for="settings-dns">DNS 服务器</label>
             <input id="settings-dns" type="text" value="${esc(dns)}" placeholder="223.5.5.5, 119.29.29.29" autocomplete="off" required>
-            <span class="subtle">IPv4，逗号或空格分隔，最多 4 个。</span>
+            <span class="field-hint">IPv4，逗号或空格分隔，最多 4 个。</span>
           </div>
           <div class="field">
             <label for="settings-panel-port">面板监听端口</label>
@@ -57,12 +57,16 @@ function renderSettings() {
     <section class="section" id="entry-section">
       <div class="section-head"><h2>安全入口</h2><span class="subtle">开启后只有地址带安全入口才能打开面板，未带入口返回 404</span></div>
       <form class="panel settings-form" id="entry-form" autocomplete="off">
-        <label class="service-check"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span>启用安全入口</span></label>
-        <div class="field-row">
-          <div class="field"><label for="entry-path">安全入口</label><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="至少 6 位"><span class="field-hint">6-32 位小写字母或数字</span></div>
-          <div class="field"><label>&nbsp;</label><button type="button" id="entry-gen">随机生成</button></div>
+        <div class="service-checks"><label class="service-check"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span>启用安全入口</span></label></div>
+        <div class="field">
+          <label for="entry-path">安全入口</label>
+          <div class="password-input-line"><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="至少 6 位"><button type="button" id="entry-gen">随机生成</button></div>
+          <span class="field-hint">6-32 位小写字母或数字</span>
         </div>
-        <div class="subtle">安全访问地址：<code id="entry-url">${esc(entryUrl || '（未启用）')}</code> ${entryUrl ? `<button type="button" class="btn-sm" data-copy="${esc(entryUrl)}">复制</button>` : ''}</div>
+        <div class="subtle copy-row">
+          <span>安全访问地址：<code id="entry-url">${esc(entryUrl || '（未启用）')}</code></span>
+          <button type="button" class="btn-sm" id="entry-copy" data-copy="${esc(entryUrl)}" ${entryUrl ? '' : 'hidden'}>复制</button>
+        </div>
         <div class="subtle">修改或重新生成后旧入口与旧访问 cookie 立即失效；当前浏览器会自动拿到新入口 cookie，其它设备需用新地址访问。</div>
         <p class="form-error" id="entry-error" role="alert"></p>
         <div class="settings-actions"><button type="submit" class="primary" id="entry-save">保存安全入口</button></div>
@@ -325,12 +329,17 @@ function bindSettingsPage() {
     const en = $('#entry-enabled');
     const ep = $('#entry-path');
     const urlEl = $('#entry-url');
+    const copyEl = $('#entry-copy');
     const host = (S.status && S.status.public_host) || location.hostname;
     const port = (S.status && S.status.panel_port) || Number(location.port) || 80;
     const syncEntryUrl = () => {
-      if (!urlEl) return;
       const path = (ep && ep.value.trim().toLowerCase()) || '';
-      urlEl.textContent = (en && en.checked && path) ? `http://${host}:${port}/${path}` : '（未启用）';
+      const url = (en && en.checked && path) ? `http://${host}:${port}/${path}` : '';
+      if (urlEl) urlEl.textContent = url || '（未启用）';
+      if (copyEl) {
+        copyEl.hidden = !url;
+        copyEl.dataset.copy = url;
+      }
     };
     if (en) en.addEventListener('change', syncEntryUrl);
     if (ep) ep.addEventListener('input', syncEntryUrl);
