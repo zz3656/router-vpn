@@ -80,7 +80,7 @@ SSH_OPTS="-b 172.16.0.2 -o StrictHostKeyChecking=accept-new" \
   - TCP：面板端口（默认 `8080`）
   - UDP：IPsec 固定 `500`、`4500`；OpenVPN / L2TP / WireGuard 为安装时随机分配的非常用端口（20000–59999），以安装输出与向导第 2 步显示为准
 - 用带安全入口的地址登录面板（首次登录按向导改密码），再按需修改公网地址、DNS、端口，创建用户
-- 数据备份：每次保存 state 前保留上一版 `/var/lib/router-vpn/state.json.bak`，并按天在 `/var/lib/router-vpn/backup/state-YYYYMMDD.json` 存快照（保留 7 天）
+- 数据备份：每次保存 state 前保留上一版 `/var/lib/router-vpn/state.json.bak`，并按天在 `/var/lib/router-vpn/backup/state-YYYYMMDD.json` 存快照（保留 7 天）；也可在面板「设置 → 访问信息与凭据 → 数据备份与恢复」导出/导入完整 `.zip` 备份（含 `state.key`，请妥善保管；导入会先自动存快照、替换受管数据并重启面板，需用备份中的管理员账号登录），或停面板后用 `router-vpn snapshot` / `router-vpn restore <快照目录>` 离线操作
 - 长期公网使用建议配置域名和 HTTPS 反向代理，模板见 [`reverse-proxy.md`](reverse-proxy.md)
 - 如本机 UFW 开启，NAT 服务会自动尝试放行面板和 VPN 端口
 

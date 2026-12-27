@@ -291,6 +291,29 @@ async function main() {
         const secretCleared = document.querySelector('#totp-secret').value === '';
         return JSON.stringify({ ok: open && firstStep && closed && secretCleared, open, firstStep, closed, secretCleared });
       })()`],
+      ['backup-dialog', `(async () => {
+        const { goPage } = window.__rv.core;
+        const { openBackupImportDialog } = window.__rv.main;
+        goPage('settings'); await new Promise(r => setTimeout(r, 250));
+        const exportBtn = document.querySelector('#backup-export-btn');
+        const importBtn = document.querySelector('#backup-import-btn');
+        const fileInput = document.querySelector('#backup-import-file');
+        const sectionOk = !!exportBtn && !!importBtn && !!fileInput && fileInput.type === 'file';
+        openBackupImportDialog(new File(['zip'], 'router-vpn-backup.zip', { type: 'application/zip' }));
+        await new Promise(r => setTimeout(r, 120));
+        const dialog = document.querySelector('#backup-import-dialog');
+        const open = dialog.open;
+        const nameInput = document.querySelector('#backup-import-filename');
+        const pwInput = document.querySelector('#backup-import-password');
+        const fields = !!nameInput && nameInput.readOnly && nameInput.value === 'router-vpn-backup.zip'
+          && !!pwInput && pwInput.type === 'password' && pwInput.value === ''
+          && document.querySelector('#backup-import-submit').textContent === '导入并重启';
+        document.querySelector('#backup-import-cancel').click();
+        await new Promise(r => setTimeout(r, 80));
+        const closed = !dialog.open;
+        const cleared = nameInput.value === '' && pwInput.value === '' && document.querySelector('#backup-import-meta').textContent === '';
+        return JSON.stringify({ ok: sectionOk && open && fields && closed && cleared, sectionOk, open, fields, closed, cleared });
+      })()`],
       ['wireguard-qr-dialog', `(async () => {
         const { S, goPage } = window.__rv.core;
         const { openDrawer, closeDrawer } = window.__rv.drawer;

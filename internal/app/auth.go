@@ -214,6 +214,9 @@ var eventsFlushDelay = time.Second
 // already hold a.mu. 事件只在内存里追加并标脏，最多 1s 后由 flushEvents
 // 整写一次，避免每次连接/断开都在锁内 fsync 整个事件环形缓冲。
 func (a *App) markEventsDirtyLocked() {
+	if a.frozen.Load() {
+		return
+	}
 	if !a.eventsDirty {
 		a.eventsDirty = true
 		a.eventsFlushPath = eventsPath
@@ -231,7 +234,7 @@ func (a *App) flushEvents() {
 	defer a.eventsFileMu.Unlock()
 	a.mu.Lock()
 	a.eventsTimer = nil
-	if !a.eventsDirty {
+	if !a.eventsDirty || a.frozen.Load() {
 		a.mu.Unlock()
 		return
 	}

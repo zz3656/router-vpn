@@ -99,6 +99,9 @@ func sameLocalDay(rfc3339 string, now time.Time) bool {
 }
 
 func (a *App) checkForUpdates() update.Status {
+	if a.frozen.Load() {
+		return a.updateStatus()
+	}
 	a.updateMu.Lock()
 	if a.update.Checking || a.update.Applying {
 		st := a.update

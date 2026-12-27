@@ -143,8 +143,14 @@ func normalizeDNS(input []string) ([]string, error) {
 	return out, nil
 }
 
+// panelCanRestart reports whether this process may hand a restart to systemd
+// (it must run as root on a real deployment, not the preview harness).
+func panelCanRestart() bool {
+	return os.Getenv("ROUTER_VPN_PREVIEW") != "1" && os.Geteuid() == 0
+}
+
 func schedulePanelRestart() {
-	if os.Getenv("ROUTER_VPN_PREVIEW") == "1" || os.Geteuid() != 0 {
+	if !panelCanRestart() {
 		return
 	}
 	// The HTTP response has already been written by the caller. Queue the

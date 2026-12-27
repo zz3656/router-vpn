@@ -80,6 +80,10 @@ type Manager struct {
 	untrusted       bool
 	untrustedReason string
 	lastWarnAt      time.Time
+
+	// frozen stops all writes to usage.json (set after importing a backup so
+	// the restored ledger survives until the panel restarts).
+	frozen bool
 }
 
 func newUsageStore() usageStore {
@@ -255,13 +259,27 @@ func logBillingWarn(msg string) {
 }
 
 func (m *Manager) saveLocked() error {
-	if m.path == "" {
+	if m.path == "" || m.frozen {
 		return nil
 	}
 	if m.untrusted {
 		return errLedgerUntrusted
 	}
 	return store.WriteJSON(m.path, m.store, store.FilePerm)
+}
+
+// Freeze stops all further ledger writes; used after a backup import.
+func (m *Manager) Freeze() {
+	m.mu.Lock()
+	m.frozen = true
+	m.mu.Unlock()
+}
+
+// Unfreeze re-enables ledger writes (rollback after a failed import).
+func (m *Manager) Unfreeze() {
+	m.mu.Lock()
+	m.frozen = false
+	m.mu.Unlock()
 }
 
 // Save writes the current in-memory ledger to disk under the manager lock.

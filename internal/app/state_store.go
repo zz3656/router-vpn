@@ -14,6 +14,9 @@ import (
 )
 
 func (a *App) saveLocked() error {
+	if a.frozen.Load() {
+		return errPersistenceFrozen
+	}
 	data, err := json.MarshalIndent(a.State, "", "  ")
 	if err != nil {
 		return err

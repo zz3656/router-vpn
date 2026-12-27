@@ -145,6 +145,9 @@ func (a *App) runL2TPReaper() {
 	defer ticker.Stop()
 	misses := make(map[string]int)
 	for range ticker.C {
+		if a.frozen.Load() {
+			continue
+		}
 		remotes := l2tpRemoteEndpoints()
 		if len(remotes) == 0 {
 			misses = make(map[string]int)

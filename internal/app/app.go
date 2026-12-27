@@ -81,6 +81,11 @@ type App struct {
 	updateMu sync.Mutex
 	update   update.Status
 
+	// 导入备份后的冻结状态：backupMu 串行化导入；frozen 置位后后台循环与
+	// 持久化写点全部跳过/拒绝，防止把刚恢复的文件覆盖回旧数据，直到面板重启。
+	backupMu sync.Mutex
+	frozen   atomic.Bool
+
 	// Short-lived caches for the 2-second status poll (systemctl show costs
 	// ~40ms per call). Generations are bumped on mutations so actions show up
 	// immediately; TTL bounds staleness otherwise.

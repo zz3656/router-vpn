@@ -46,6 +46,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/api/sessions/close", a.withSession(a.handleSessionClose))
 	mux.HandleFunc("/api/events", a.withSession(a.handleEvents))
 	mux.HandleFunc("/api/settings", a.withSession(a.handleSettings))
+	mux.HandleFunc("/api/backup/export", a.withSession(a.handleBackupExport))
+	mux.HandleFunc("/api/backup/import", a.withSession(a.handleBackupImport))
 	mux.HandleFunc("/api/settings/l2tp-psk", a.withSession(a.handleSettingsPSK))
 	mux.HandleFunc("/api/users", a.withSession(a.handleUsers))
 	mux.HandleFunc("/api/users/", a.withSession(a.handleUserSub))
@@ -180,11 +182,13 @@ func serve() {
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Printf("shutdown warning: %v", err)
 		}
-		if a.system != nil {
-			a.system.FlushHistory()
+		if !a.frozen.Load() {
+			if a.system != nil {
+				a.system.FlushHistory()
+			}
+			a.appendEvent("info", "面板停止")
+			a.flushEventsNow()
 		}
-		a.appendEvent("info", "面板停止")
-		a.flushEventsNow()
 	}
 }
 

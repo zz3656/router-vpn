@@ -4,4 +4,4 @@ export { renderUsers, userRows, syncUserRows, syncUserSelectionUI } from './view
 export { filteredSessions, connectionsSummaryParts, connectionsSummaryStrip, connectionsSessionChips, syncConnectionsLive, renderConnections } from './views-connections.js';
 export { filteredEvents, renderLogs, syncEventRows } from './views-logs.js';
 export { generateRandomPassword, generateRandomUsername, generateRandomPSK, generateRandomPort } from './random.js';
-export { renderSettings, waitForPanelPort, saveSettings, checkForUpdate, applyUpdate, bindSettingsPage } from './views-settings.js';
+export { renderSettings, exportBackup, waitForPanelPort, saveSettings, checkForUpdate, applyUpdate, bindSettingsPage } from './views-settings.js';

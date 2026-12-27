@@ -223,7 +223,7 @@ func (s *Sampler) FlushHistory() {
 }
 
 func (s *Sampler) persistHistoryLocked() {
-	if s.historyPath == "" {
+	if s.historyPath == "" || s.frozen.Load() {
 		return
 	}
 	file := persistedHistory{Version: 1, SavedAt: time.Now().Unix(), Points: s.minuteHistory, RawPoints: s.rawHistory}

@@ -11,6 +11,8 @@ import (
 	"router-vpn/internal/usage"
 )
 
+const validStateFixture = `{"v":1,"admin_user":"admin","admin_password_hash":"hash"}`
+
 // withDataPaths points every managed data file at a temporary directory and
 // restores the package variables afterwards.
 func withDataPaths(t *testing.T, dir string) {
@@ -19,6 +21,7 @@ func withDataPaths(t *testing.T, dir string) {
 	t.Cleanup(func() {
 		statePath, usagePath, eventsPath, historyPath, updateCache = origState, origUsage, origEvents, origHistory, origUpdate
 	})
+	t.Setenv("ROUTER_VPN_STATE_KEY", "")
 	statePath = filepath.Join(dir, "state.json")
 	usagePath = filepath.Join(dir, "usage.json")
 	eventsPath = filepath.Join(dir, "events.json")
@@ -30,22 +33,22 @@ func TestSnapshotNamesCoversManagedFilesInDataDir(t *testing.T) {
 	dir := t.TempDir()
 	withDataPaths(t, dir)
 	got := snapshotNames(dir)
-	want := []string{"state.json", "usage.json", "events.json", "history.json", "update.json"}
+	want := []string{"state.json", "state.key", "usage.json", "events.json", "history.json", "update.json"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("snapshotNames = %v, want %v", got, want)
 	}
 	// A file redirected outside the data directory must be left out rather
 	// than written into the snapshot under the wrong name.
 	usagePath = filepath.Join(t.TempDir(), "usage.json")
-	if got := snapshotNames(dir); len(got) != 4 {
-		t.Fatalf("snapshotNames with an outside file = %v, want 4 entries", got)
+	if got := snapshotNames(dir); len(got) != 5 {
+		t.Fatalf("snapshotNames with an outside file = %v, want 5 entries", got)
 	}
 }
 
 func TestRestoreDataRefusesUnknownFiles(t *testing.T) {
 	dir := t.TempDir()
 	withDataPaths(t, dir)
-	if err := os.WriteFile(statePath, []byte(`{"v":1}`), 0600); err != nil {
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "rogue.json"), []byte(`{}`), 0600); err != nil {
@@ -64,7 +67,7 @@ func TestRestoreDataRefusesUnknownFiles(t *testing.T) {
 func TestRestoreDataRefusesWhilePanelHoldsTheLock(t *testing.T) {
 	dir := t.TempDir()
 	withDataPaths(t, dir)
-	if err := os.WriteFile(statePath, []byte(`{"v":1}`), 0600); err != nil {
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := store.Snapshot(dir, []string{"state.json"}, 0)
@@ -81,7 +84,7 @@ func TestRestoreDataRefusesWhilePanelHoldsTheLock(t *testing.T) {
 	}
 	// The live file must be untouched by the refused restore.
 	data, err := os.ReadFile(statePath)
-	if err != nil || string(data) != `{"v":1}` {
+	if err != nil || string(data) != validStateFixture {
 		t.Fatalf("state changed after a refused restore: %q %v", data, err)
 	}
 }
@@ -89,7 +92,7 @@ func TestRestoreDataRefusesWhilePanelHoldsTheLock(t *testing.T) {
 func TestSnapshotDataWritesEveryManagedFile(t *testing.T) {
 	dir := t.TempDir()
 	withDataPaths(t, dir)
-	if err := os.WriteFile(statePath, []byte(`{"v":1}`), 0600); err != nil {
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := snapshotData(); err != nil {
@@ -163,7 +166,7 @@ func TestResetLedgerRequiresMarkerAndKeepsTheBrokenFile(t *testing.T) {
 func TestRestoreClearsTheUntrustedMarker(t *testing.T) {
 	dir := t.TempDir()
 	withDataPaths(t, dir)
-	if err := os.WriteFile(statePath, []byte(`{"v":1}`), 0600); err != nil {
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(usagePath, []byte(`{"version":2,"periods":{},"cursors":{}}`), 0600); err != nil {
@@ -187,5 +190,155 @@ func TestRestoreClearsTheUntrustedMarker(t *testing.T) {
 	}
 	if ok, reason := usage.Load(usagePath).Trusted(); !ok {
 		t.Fatalf("restored ledger still untrusted: %s", reason)
+	}
+}
+
+func TestRestoreDataRefusesSnapshotWithoutState(t *testing.T) {
+	dir := t.TempDir()
+	withDataPaths(t, dir)
+	if err := os.WriteFile(usagePath, []byte(`{"version":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.Snapshot(dir, []string{"usage.json"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(snap); err == nil || !strings.Contains(err.Error(), "state.json") {
+		t.Fatalf("restoreData error = %v, want refusal naming state.json", err)
+	}
+}
+
+func TestRestoreDataRefusesUnusableState(t *testing.T) {
+	dir := t.TempDir()
+	withDataPaths(t, dir)
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.Snapshot(dir, []string{"state.json"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the snapshot's state with a syntactically valid JSON that has no
+	// panel credentials and update its manifest so checksums still match.
+	bad := []byte(`{"admin_user":""}`)
+	if err := os.WriteFile(filepath.Join(snap, "state.json"), bad, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := store.ReadManifest(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Files[0].Size = int64(len(bad))
+	manifest.Files[0].SHA256 = sha256HexOf(bad)
+	if err := store.WriteJSON(filepath.Join(snap, "manifest.json"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(snap); err == nil || !strings.Contains(err.Error(), "凭据") {
+		t.Fatalf("restoreData error = %v, want credential refusal", err)
+	}
+	// Refused before writing anything.
+	if got, _ := os.ReadFile(statePath); string(got) != validStateFixture {
+		t.Fatalf("state changed after refused restore: %q", got)
+	}
+}
+
+func TestRestoreDataRemovesManagedFilesAbsentFromSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	withDataPaths(t, dir)
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(usagePath, []byte(`{"version":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.Snapshot(dir, []string{"state.json", "usage.json"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(historyPath, []byte(`{"points":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(snap); err != nil {
+		t.Fatalf("restoreData: %v", err)
+	}
+	if _, err := os.Stat(historyPath); !os.IsNotExist(err) {
+		t.Fatalf("managed history.json absent from snapshot survived: %v", err)
+	}
+	// Repeat restore is a no-op and must not add another pre-restore snapshot.
+	snapsBefore, err := store.ListSnapshots(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(snap); err != nil {
+		t.Fatalf("second restoreData: %v", err)
+	}
+	snapsAfter, err := store.ListSnapshots(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapsAfter) != len(snapsBefore) {
+		t.Fatalf("idempotent restore took a snapshot: %d -> %d", len(snapsBefore), len(snapsAfter))
+	}
+}
+
+func TestRestoreDataBundlesAndPreservesStateKey(t *testing.T) {
+	dir := t.TempDir()
+	withDataPaths(t, dir)
+	keyPath := stateKeyFile()
+	keyA := []byte(strings.Repeat("A", 32))
+	if err := os.WriteFile(keyPath, keyA, 0600); err != nil {
+		t.Fatal(err)
+	}
+	enc, err := stateCipher().Encrypt([]byte(validStateFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, enc, 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.Snapshot(dir, []string{"state.json", "state.key"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate moving to another machine: new key, new state.
+	keyB := []byte(strings.Repeat("B", 32))
+	if err := os.WriteFile(keyPath, keyB, 0600); err != nil {
+		t.Fatal(err)
+	}
+	other, err := stateCipher().Encrypt([]byte(validStateFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, other, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(snap); err != nil {
+		t.Fatalf("restoreData: %v", err)
+	}
+	if got, _ := os.ReadFile(keyPath); string(got) != string(keyA) {
+		t.Fatalf("state.key not restored from snapshot: %q", got)
+	}
+	plain, encrypted, err := stateCipher().Decrypt(enc)
+	if err != nil || !encrypted || string(plain) != validStateFixture {
+		t.Fatalf("restored state does not decrypt with restored key: %v %q", err, plain)
+	}
+
+	// Legacy snapshot without state.key: the live key must be preserved so an
+	// encrypted state captured before state.key was bundled stays readable.
+	legacy, err := store.Snapshot(dir, []string{"state.json"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, []byte(validStateFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(legacy); err != nil {
+		t.Fatalf("legacy restoreData: %v", err)
+	}
+	if got, _ := os.ReadFile(keyPath); string(got) != string(keyA) {
+		t.Fatalf("legacy restore replaced state.key: %q", got)
+	}
+	if got, _ := os.ReadFile(statePath); string(got) != string(enc) {
+		t.Fatalf("legacy restore state = %q, want encrypted snapshot", got)
 	}
 }

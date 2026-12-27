@@ -1,4 +1,4 @@
-import { S, $, showToast, copyText, api, apiText, loadData } from './core.js';
+import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, apiText, loadData } from './core.js';
 
 function chooseDialog(title, options) {
   return new Promise((resolve) => {
@@ -364,6 +364,157 @@ function restartTOTPSetup(message) {
   if (pw) pw.focus();
 }
 
+// 备份导入：文件对象只保存在内存，不进 DOM 属性；关闭弹窗或成功后清空引用与密码框。
+let backupImportFile = null;
+let backupImportBusy = false;
+
+function formatBackupSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function setBackupImportBusy(busy) {
+  backupImportBusy = busy;
+  const submit = $('#backup-import-submit');
+  const cancel = $('#backup-import-cancel');
+  if (submit) {
+    submit.disabled = busy;
+    submit.textContent = busy ? '正在导入…' : '导入并重启';
+  }
+  if (cancel) cancel.disabled = busy;
+}
+
+function openBackupImportDialog(file) {
+  const dialog = $('#backup-import-dialog');
+  if (!dialog || !file) return;
+  $('#account-menu').hidden = true;
+  backupImportFile = file;
+  const form = $('#backup-import-form');
+  if (form) { form.reset(); delete form.dataset.dirty; }
+  const nameInput = $('#backup-import-filename');
+  if (nameInput) nameInput.value = file.name || 'backup.zip';
+  const meta = $('#backup-import-meta');
+  if (meta) meta.textContent = `文件大小 ${formatBackupSize(file.size)} · 导入完成后面板会重启并要求重新登录`;
+  const pw = $('#backup-import-password');
+  if (pw) pw.value = '';
+  const err = $('#backup-import-error');
+  if (err) err.textContent = '';
+  setBackupImportBusy(false);
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => { if (pw) pw.focus(); }, 20);
+}
+
+function resetBackupImportDialog() {
+  backupImportFile = null;
+  setBackupImportBusy(false);
+  const dialog = $('#backup-import-dialog');
+  if (dialog && dialog.open) dialog.close();
+  const form = $('#backup-import-form');
+  if (form) { form.reset(); delete form.dataset.dirty; }
+  const pw = $('#backup-import-password');
+  if (pw) pw.value = '';
+  const nameInput = $('#backup-import-filename');
+  if (nameInput) nameInput.value = '';
+  const meta = $('#backup-import-meta');
+  if (meta) meta.textContent = '';
+  const err = $('#backup-import-error');
+  if (err) err.textContent = '';
+}
+
+async function waitForPanelRestartThenLogin() {
+  let sawDown = false;
+  for (let i = 0; i < 90; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    let res;
+    try {
+      res = await fetch('/api/me?_=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' });
+    } catch (_) {
+      sawDown = true;
+      continue;
+    }
+    if (res.status === 401) {
+      showLogin();
+      showToast('面板已重启，请使用备份中的管理员账号重新登录', 'success');
+      return;
+    }
+    if (sawDown && res.ok) { location.reload(); return; }
+    if (sawDown && res.status === 404) {
+      showLogin();
+      showToast('面板已重启；若安全入口或端口已变更，请改用备份中的访问地址登录', 'success');
+      return;
+    }
+  }
+  showLogin();
+  showToast('面板重启超时，请刷新页面并使用备份中的管理员账号登录', 'error');
+}
+
+async function submitBackupImport(ev) {
+  ev.preventDefault();
+  if (backupImportBusy) return;
+  const err = $('#backup-import-error');
+  const pwInput = $('#backup-import-password');
+  if (err) err.textContent = '';
+  if (!backupImportFile) {
+    if (err) err.textContent = '请重新选择备份文件';
+    return;
+  }
+  const password = pwInput ? pwInput.value : '';
+  if (!password) {
+    if (err) err.textContent = '请输入当前管理员密码';
+    if (pwInput) pwInput.focus();
+    return;
+  }
+  setBackupImportBusy(true);
+  let result = null;
+  try {
+    const body = new FormData();
+    body.append('file', backupImportFile, backupImportFile.name || 'backup.zip');
+    body.append('password', password);
+    const headers = {};
+    if (S.csrf) headers['X-CSRF-Token'] = S.csrf;
+    let res;
+    try {
+      res = await fetch('/api/backup/import', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers,
+        body,
+      });
+    } catch (_) {
+      throw new Error('无法连接面板，请确认网络与访问地址后重试');
+    }
+    const text = await res.text();
+    let data = null;
+    if (text) { try { data = JSON.parse(text); } catch (_) { data = { error: text }; } }
+    if (res.status === 401) {
+      backupImportBusy = false;
+      showLogin();
+      return;
+    }
+    if (!res.ok) throw responseError(data, '导入失败 (' + res.status + ')');
+    result = unwrapData(data) || {};
+  } catch (e) {
+    setBackupImportBusy(false);
+    if (err) err.textContent = (e && e.message) || '导入失败';
+    if (e && e.code === 'auth.wrong_password' && pwInput) {
+      pwInput.focus();
+      pwInput.select();
+    }
+    return;
+  }
+  setBackupImportBusy(false);
+  if (pwInput) pwInput.value = '';
+  backupImportFile = null;
+  const dialog = $('#backup-import-dialog');
+  if (dialog && dialog.open) dialog.close();
+  else resetBackupImportDialog();
+  showToast(result.message || '备份已导入', 'success');
+  if (result.restarting) await waitForPanelRestartThenLogin();
+}
+
 async function submitTOTPForm(ev) {
   ev.preventDefault();
   const err = $('#totp-error');
@@ -458,4 +609,7 @@ export {
   openTOTPDialog,
   resetTOTPDialog,
   submitTOTPForm,
+  openBackupImportDialog,
+  resetBackupImportDialog,
+  submitBackupImport,
 };

@@ -50,6 +50,9 @@ func (a *App) runSessionWatcher() {
 	lastProbe := time.Time{}
 	probeWarned := make(map[string]bool)
 	for range ticker.C {
+		if a.frozen.Load() {
+			continue
+		}
 		sessions := a.collectSessions()
 		now := time.Now()
 		a.settleUsage(sessions, now)

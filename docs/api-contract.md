@@ -20,6 +20,7 @@
 | `204 No Content`（删用户、删计费规则、favicon） | 空体，前端 `api()` 得到 `null` |
 | `text/plain` 的 OpenVPN / WireGuard 客户端配置 | 浏览器直接下载保存 |
 | `application/x-pem-file` 的 `GET /api/ca` | 浏览器直接下载保存 |
+| `application/zip` 的 `GET /api/backup/export` | 浏览器直接下载保存（`Content-Disposition: attachment`，`Cache-Control: no-store`） |
 | 面板 HTML 与 `/assets/` 静态资源 | 非 API |
 
 ## 状态码与机器码
@@ -38,7 +39,7 @@
 | 500 | `internal` |
 | 502 / 503 | `bad_gateway` / `unavailable` |
 
-显式业务码按前缀分组（当前共 106 个）：
+显式业务码按前缀分组（当前共 114 个）：
 
 - `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `invalid_username` `same_username` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save`
 - `user.*`：`invalid_username` `invalid_password` `exists` `not_found` `empty_patch` `note` `l2tp_psk` `l2tp_psk_required` `pool` `pool_full` `bandwidth` `cycle` `quota` `price` `max_sessions` `billing_rule` `service_disabled` `services` `save` `apply_files` `openvpn_config` `wg_key`
@@ -50,6 +51,7 @@
 - `setup.*`：`bad_json` `step_password` `step_services` `password` `services` `apply` `save` `done`
 - `entry.*`：`bad_json` `generate` `invalid_path` `save`
 - `update.*`：`check_failed` `no_release` `version_changed` `in_progress` `apply_failed` `env`
+- `backup.*`：`export_failed` `bad_upload` `missing_file` `invalid_archive` `too_large` `in_progress` `restart_required` `apply_failed`
 - 其它：`bad_json`（请求体不是合法 JSON） `ca.missing` `history.unavailable` `system.unavailable` `internal`
 
 ## 变更预览（`dry_run`）与计划
@@ -109,6 +111,8 @@
 | GET | `/api/events?limit=&category=` | `{events}` | |
 | GET / PUT | `/api/settings` | 设置 | 不含 `l2tp_psk`；PUT 支持 `dry_run`，返回 `plan` |
 | GET | `/api/settings/l2tp-psk` | `{l2tp_psk}` | 按需读取，写审计事件 |
+| GET | `/api/backup/export` | `application/zip` 备份归档（含 `manifest.json` 与 `state.json` / `state.key` 等受管数据文件） | 不走信封；每次现打快照并校验，写审计事件；导入后重启前返回 409 `backup.restart_required` |
+| POST | `/api/backup/import` | `{ok, restarting, files, written, removed, message}` | multipart 字段 `file`（zip 备份）与 `password`（当前管理员密码）；需登录 + CSRF；校验清单/校验和与 state 可解密、含凭据后原子替换（备份中缺少的受管文件会被删除，导入先自动预快照），随后冻结所有数据写盘并重启面板；错误码 `auth.wrong_password`、`backup.too_large`、`backup.bad_upload`、`backup.missing_file`、`backup.invalid_archive`、`backup.in_progress`、`backup.restart_required`、`backup.apply_failed` |
 | GET / POST | `/api/users` | `{users}` / `{user}` | 脱敏 DTO |
 | DELETE | `/api/users/{name}` | 204 空体 | |
 | PATCH | `/api/users/{name}` | `{user}` | |

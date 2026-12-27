@@ -234,6 +234,9 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .dialog-actions.start { justify-content: flex-start; }
 .wg-qr-dialog form > p { line-height: 1.6; font-size: 12.5px; }
 .wg-qr-dialog p strong { color: var(--ink); font-weight: 600; }
+.backup-import-dialog form > p { line-height: 1.6; font-size: 12.5px; }
+.backup-import-dialog form > p.form-error { color: var(--red); }
+.backup-import-dialog code { color: var(--ink); }
 .wg-qr-frame { display: flex; align-items: center; justify-content: center; min-height: 300px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: #555; }
 .wg-qr-frame img { width: min(100%, 320px); height: auto; }
 .wg-qr-loading { font-size: 13px; }

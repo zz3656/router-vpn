@@ -110,6 +110,19 @@ func (c StateCipher) Decrypt(data []byte) (plain []byte, encrypted bool, err err
 	if err != nil {
 		return nil, true, err
 	}
+	return DecryptStateWithKey(data, key)
+}
+
+// DecryptStateWithKey 用调用方提供的 32 字节主密钥解密 state 密文。它不读写
+// state.key，供校验导入的备份（密钥来自快照或当前数据目录）使用；输入不是
+// 密文（旧版明文）时原样返回且 encrypted=false。
+func DecryptStateWithKey(data, key []byte) (plain []byte, encrypted bool, err error) {
+	if !bytes.HasPrefix(data, []byte(StateCipherMagic)) {
+		return data, false, nil
+	}
+	if len(key) != stateKeyLen {
+		return nil, true, errors.New("state.key 缺失或长度不对（需要 32 字节）")
+	}
 	aead, err := newStateAEAD(key)
 	if err != nil {
 		return nil, true, err

@@ -5,7 +5,7 @@ import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
 import { openServiceAdvanced } from './views-services.js';
 import { openDrawer, requestCloseDrawer } from './drawer.js';
 import { showSetup } from './setup.js';
-import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardQRDialog, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog } from './dialogs.js';
+import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardQRDialog, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog, openBackupImportDialog, resetBackupImportDialog, submitBackupImport } from './dialogs.js';
 import { closeSession, copyUserAuthInfo, handleServiceAction, restartAllVPN, handleLogout, bulkUserAction } from './actions.js';
 import { renderCommandResults, openCommand, runCommandIndex } from './command.js';
 
@@ -134,6 +134,21 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#wg-qr-close').addEventListener('click', () => wgQrDialog.close());
     $('#wg-qr-copy').addEventListener('click', copyWireGuardQRConfig);
     wgQrDialog.addEventListener('close', resetWireGuardQRDialog);
+  }
+  const backupImportDialog = $('#backup-import-dialog');
+  if (backupImportDialog) {
+    $('#backup-import-cancel').addEventListener('click', resetBackupImportDialog);
+    $('#backup-import-form').addEventListener('submit', submitBackupImport);
+    backupImportDialog.addEventListener('close', resetBackupImportDialog);
+    backupImportDialog.addEventListener('cancel', (ev) => {
+      const submit = $('#backup-import-submit');
+      if (submit && submit.disabled) ev.preventDefault();
+    });
+    backupImportDialog.addEventListener('click', (ev) => {
+      if (ev.target !== backupImportDialog) return;
+      const submit = $('#backup-import-submit');
+      if (!submit || !submit.disabled) backupImportDialog.close();
+    });
   }
   const totpDialog = $('#totp-dialog');
   if (totpDialog) {
@@ -366,6 +381,9 @@ export {
   openTOTPDialog,
   submitTOTPForm,
   resetTOTPDialog,
+  openBackupImportDialog,
+  resetBackupImportDialog,
+  submitBackupImport,
 } from './dialogs.js';
 export {
   closeSession,

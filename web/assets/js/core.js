@@ -192,6 +192,7 @@ import { showSetup } from './setup.js';
       const openUsername = $('#username-dialog'); if (openUsername && openUsername.open) openUsername.close();
       const openPassword = $('#password-dialog'); if (openPassword && openPassword.open) openPassword.close();
       const openWGQR = $('#wg-qr-dialog'); if (openWGQR && openWGQR.open) openWGQR.close();
+      const openBackupImport = $('#backup-import-dialog'); if (openBackupImport && openBackupImport.open) openBackupImport.close();
       const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
       renderProblems();
       $('#app').hidden = true;
@@ -617,6 +618,7 @@ export {
   showToast,
   copyText,
   unwrapData,
+  responseError,
   api,
   apiText,
   authRequest,

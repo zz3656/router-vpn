@@ -332,6 +332,29 @@
     </form>
   </dialog>
 
+  <dialog id="backup-import-dialog" class="dialog backup-import-dialog" aria-labelledby="backup-import-dialog-title">
+    <form id="backup-import-form" autocomplete="off">
+      <h2 id="backup-import-dialog-title">导入数据备份</h2>
+      <p>导入会用备份中的受管数据替换当前面板数据（备份中没有的受管文件会被删除），面板将自动重启，并需要重新登录。</p>
+      <p>备份包含管理员凭据与 <code>state.key</code>，请妥善保管。导入前会自动保存一份当前数据快照；若备份中的安全入口或面板端口与当前不同，请使用对应访问地址。</p>
+      <div class="field field-md">
+        <label for="backup-import-filename">备份文件</label>
+        <input id="backup-import-filename" type="text" readonly spellcheck="false" autocomplete="off">
+        <span class="field-hint" id="backup-import-meta"></span>
+      </div>
+      <div class="field field-md">
+        <label for="backup-import-password">当前管理员密码</label>
+        <input id="backup-import-password" type="password" autocomplete="current-password" required>
+        <span class="field-hint">用于确认导入操作由当前管理员发起。</span>
+      </div>
+      <p class="form-error" id="backup-import-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="backup-import-cancel">取消</button>
+        <button type="submit" class="primary" id="backup-import-submit">导入并重启</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="command-dialog" class="dialog command-dialog" aria-labelledby="command-title">
     <div class="command-shell">
       <div class="section-head">

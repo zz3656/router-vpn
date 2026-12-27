@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -88,6 +89,7 @@ type cpuCounters struct {
 
 type Sampler struct {
 	mu             sync.Mutex
+	frozen         atomic.Bool // 导入备份后冻结写盘，等待进程重启
 	current        Snapshot
 	history        []HistoryPoint
 	historyPath    string
@@ -100,6 +102,17 @@ type Sampler struct {
 	prevCPU        cpuCounters
 	hadCPU         bool
 	startedAt      time.Time
+}
+
+// Freeze stops the sampler from writing history.json (used after importing a
+// backup: the restored files must not be overwritten before the panel restarts).
+func (s *Sampler) Freeze() {
+	s.frozen.Store(true)
+}
+
+// Unfreeze re-enables history persistence (rollback after a failed import).
+func (s *Sampler) Unfreeze() {
+	s.frozen.Store(false)
 }
 
 func NewSampler() *Sampler {

@@ -156,52 +156,34 @@ func ReadManifest(snapshotDir string) (Manifest, error) {
 	if manifest.Version != ManifestVersion {
 		return Manifest{}, fmt.Errorf("snapshot manifest version %d is not supported", manifest.Version)
 	}
+	if len(manifest.Files) == 0 {
+		return Manifest{}, errors.New("snapshot contains no files")
+	}
+	seen := make(map[string]bool, len(manifest.Files))
+	for _, entry := range manifest.Files {
+		if err := validateSnapshotName(entry.Name); err != nil {
+			return Manifest{}, err
+		}
+		if seen[entry.Name] {
+			return Manifest{}, fmt.Errorf("snapshot manifest lists %q twice", entry.Name)
+		}
+		seen[entry.Name] = true
+		if entry.Size < 0 {
+			return Manifest{}, fmt.Errorf("snapshot file %s has a negative size", entry.Name)
+		}
+	}
 	return manifest, nil
 }
 
 // Restore verifies snapshotDir against its manifest and then atomically writes
-// every file back into dir. The current contents are snapshotted first, so a
-// restore can itself be undone. Nothing is written unless every checksum
-// matches.
+// every file back into dir. It is the plain "make dir match this snapshot"
+// form used by the CLI; managed files absent from the snapshot are not
+// touched. The current contents are snapshotted first so a restore can itself
+// be undone; if dir already matches the snapshot nothing is written and no
+// pre-restore snapshot is taken.
 func Restore(dir, snapshotDir string) error {
-	manifest, err := ReadManifest(snapshotDir)
-	if err != nil {
-		return err
-	}
-	if len(manifest.Files) == 0 {
-		return errors.New("snapshot contains no files")
-	}
-	type payload struct {
-		entry FileEntry
-		data  []byte
-	}
-	payloads := make([]payload, 0, len(manifest.Files))
-	for _, entry := range manifest.Files {
-		if entry.Name == "" || filepath.Base(entry.Name) != entry.Name {
-			return fmt.Errorf("snapshot manifest holds an unsafe file name %q", entry.Name)
-		}
-		data, err := os.ReadFile(filepath.Join(snapshotDir, entry.Name))
-		if err != nil {
-			return fmt.Errorf("snapshot file %s: %w", entry.Name, err)
-		}
-		if int64(len(data)) != entry.Size || sha256Hex(data) != entry.SHA256 {
-			return fmt.Errorf("snapshot file %s does not match its manifest checksum", entry.Name)
-		}
-		payloads = append(payloads, payload{entry: entry, data: data})
-	}
-	names := make([]string, 0, len(payloads))
-	for _, p := range payloads {
-		names = append(names, p.entry.Name)
-	}
-	if _, err := Snapshot(dir, names, 0); err != nil {
-		return fmt.Errorf("pre-restore snapshot: %w", err)
-	}
-	for _, p := range payloads {
-		if err := WriteFileAtomic(filepath.Join(dir, p.entry.Name), p.data, FilePerm); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := RestoreManaged(dir, snapshotDir, RestoreOptions{})
+	return err
 }
 
 // ListSnapshots returns the snapshots under <dir>/backup, newest first.

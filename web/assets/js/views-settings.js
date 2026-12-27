@@ -1,7 +1,7 @@
 import { servicePort, esc, fmtTime, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
-import { S, $, showToast, copyText, unwrapData, api, loadData, render, resetDismissedProblems } from './core.js';
+import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, loadData, render, resetDismissedProblems } from './core.js';
 import { setupRandomEntry } from './setup.js';
-import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog } from './dialogs.js';
+import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog, openBackupImportDialog } from './dialogs.js';
 import { generateRandomPort } from './random.js';
 
 function renderSettings() {
@@ -109,7 +109,7 @@ function renderSettings() {
         <div class="info-row"><span class="info-label">管理员用户名</span><span class="subtle">登录面板使用的用户名：<code id="settings-admin-user">${esc(S.user || 'admin')}</code></span><button type="button" class="btn-sm" id="settings-username-btn">修改用户名</button></div>
         <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" class="btn-sm" id="settings-password-btn">修改密码</button></div>
         <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" class="btn-sm" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
-        <div class="info-row"><span class="info-label">数据自动备份</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天下发快照到 <code>/var/lib/router-vpn/backup/state-YYYYMMDD.json</code>（保留 7 天）</span></div>
+        <div class="info-row"><span class="info-label">数据备份与恢复</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天保留快照（7 天）。可导出完整备份（含管理员凭据与 <code>state.key</code>，请妥善保管）；导入会替换数据并重启面板。</span><span class="actions-inline"><button type="button" class="btn-sm" id="backup-export-btn">导出备份</button><button type="button" class="btn-sm" id="backup-import-btn">导入备份</button><input type="file" id="backup-import-file" accept=".zip,application/zip" hidden></span></div>
       </div>
     </section>
     <section class="section">
@@ -270,6 +270,42 @@ async function applyUpdate() {
   showToast('面板重启超时，请刷新页面确认版本', 'error');
 }
 
+async function exportBackup() {
+  const btn = $('#backup-export-btn');
+  if (btn) btn.disabled = true;
+  try {
+    let res;
+    try {
+      res = await fetch('/api/backup/export', { credentials: 'same-origin', cache: 'no-store' });
+    } catch (_) {
+      throw new Error('无法连接面板，请确认网络与访问地址后重试');
+    }
+    if (!res.ok) {
+      let data = null;
+      try { data = await res.json(); } catch (_) {}
+      if (res.status === 401) { showLogin(); return; }
+      throw responseError(data, '导出失败 (' + res.status + ')');
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const fallbackName = 'router-vpn-backup-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.zip';
+    const link = document.createElement('a');
+    const objectUrl = URL.createObjectURL(blob);
+    link.href = objectUrl;
+    link.download = (match && match[1]) || fallbackName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    showToast('备份已导出，请妥善保管（内含管理员凭据与 state.key）', 'success');
+  } catch (e) {
+    showToast((e && e.message) || '导出失败', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function bindSettingsPage() {
   const form = $('#settings-form');
   if (form) form.addEventListener('submit', saveSettings);
@@ -369,6 +405,21 @@ function bindSettingsPage() {
       } catch (e) { if (err) err.textContent = e.message; }
     });
   }
+  const backupExportBtn = $('#backup-export-btn');
+  if (backupExportBtn) backupExportBtn.addEventListener('click', exportBackup);
+  const backupImportBtn = $('#backup-import-btn');
+  const backupImportFile = $('#backup-import-file');
+  if (backupImportBtn && backupImportFile) {
+    backupImportBtn.addEventListener('click', () => {
+      backupImportFile.value = '';
+      backupImportFile.click();
+    });
+    backupImportFile.addEventListener('change', () => {
+      const file = backupImportFile.files && backupImportFile.files[0];
+      if (file) openBackupImportDialog(file);
+      backupImportFile.value = '';
+    });
+  }
   const resetProblemsBtn = $('#reset-dismissed-problems');
   if (resetProblemsBtn) resetProblemsBtn.addEventListener('click', () => {
     resetDismissedProblems();
@@ -378,6 +429,7 @@ function bindSettingsPage() {
 
 export {
   renderSettings,
+  exportBackup,
   waitForPanelPort,
   saveSettings,
   checkForUpdate,

@@ -158,7 +158,7 @@ for (const svc of ['openvpn', 'l2tp', 'wireguard']) {
   add({ name: `d-dark-advanced-${svc}-bottom`, page: 'services', theme: 'dark', drawer: 'advanced', service: svc, drawerBottom: true });
 }
 // ---- dialogs (desktop dark) ----
-for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history']) {
+for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history', 'backup-import']) {
   add({ name: `d-dark-dialog-${d}`, page: 'overview', theme: 'dark', dialog: d });
 }
 add({ name: 'd-light-dialog-auth-copy', page: 'overview', theme: 'light', dialog: 'auth-copy' });
@@ -179,7 +179,7 @@ for (const step of [1, 2, 3]) add({ name: `m-light-user-add-step${step}`, ...M, 
 add({ name: 'm-light-rule-edit', ...M, page: 'billing', drawer: 'rule-edit' });
 add({ name: 'm-light-rule-add-step2', ...M, page: 'billing', drawer: 'rule-add', ruleStep: 2 });
 add({ name: 'm-light-advanced-openvpn', ...M, page: 'services', drawer: 'advanced', service: 'openvpn' });
-for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'totp-setup']) {
+for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'totp-setup', 'backup-import']) {
   add({ name: `m-light-dialog-${d}`, ...M, page: 'overview', dialog: d });
 }
 add({ name: 'm-light-more', ...M, page: 'overview', mobileMore: true });
@@ -194,7 +194,7 @@ function renderExpression(item) {
     const { applyTheme, syncDashboardUI, renderHistoryGrid } = window.__rv.dashboard;
     const { syncEventRows } = window.__rv.views;
     const { renderDrawer, showModalDialog } = window.__rv.drawer;
-    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openTOTPDialog, authCopyDialog } = window.__rv.main;
+    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openTOTPDialog, openBackupImportDialog, authCopyDialog } = window.__rv.main;
     const { openRuleDrawer } = window.__rv.viewsBilling;
     const setup = window.__rv.setup;
     const kind = ${JSON.stringify(item.kind || 'app')};
@@ -324,6 +324,8 @@ function renderExpression(item) {
       } else if (dialogCase === 'totp-disable') {
         S.status.totp_enabled = true;
         openTOTPDialog();
+      } else if (dialogCase === 'backup-import') {
+        openBackupImportDialog(new File(['zip'], 'router-vpn-backup-20261227-120000.zip', { type: 'application/zip' }));
       } else if (${JSON.stringify(!!item.mobileMore)}) {
         document.querySelector('#mobile-more-dialog').showModal();
       }
