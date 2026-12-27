@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/problems"
 	"router-vpn/internal/throttle"
 )
 
@@ -91,7 +92,7 @@ type App struct {
 	problemsCacheAt   time.Time
 	problemsCacheGen  uint64
 	problemsCacheSeen uint64
-	problemsCache     []Problem
+	problemsCache     []problems.Problem
 
 	// collectSessions 的短命快照（1s）：同一轮询 tick 内 /api/sessions、
 	// /api/problems、/metrics 共用一次采集（wg show / ip / journalctl 不再重复起

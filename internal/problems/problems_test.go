@@ -1,17 +1,18 @@
-package app
+package problems
 
 import (
-	"router-vpn/internal/session"
 	"strings"
 	"testing"
+
+	"router-vpn/internal/session"
 )
 
-func healthyProblemInput() problemInput {
-	return problemInput{
-		Services: map[string]serviceView{
-			"openvpn":   {Active: true, Enabled: true, State: "running", Unit: "router-vpn-openvpn.service"},
-			"l2tp":      {Active: true, Enabled: true, State: "running", Unit: "strongswan-starter.service + xl2tpd.service"},
-			"wireguard": {Active: true, Enabled: true, State: "running", Unit: "wg-quick@wg0.service"},
+func healthyInput() Input {
+	return Input{
+		Services: map[string]ServiceState{
+			"openvpn":   {Active: true, Unit: "router-vpn-openvpn.service"},
+			"l2tp":      {Active: true, Unit: "strongswan-starter.service + xl2tpd.service"},
+			"wireguard": {Active: true, Unit: "wg-quick@wg0.service"},
 		},
 		WANFound:    true,
 		WANName:     "enp2s0",
@@ -25,25 +26,23 @@ func healthyProblemInput() problemInput {
 	}
 }
 
-func TestBuildProblemsHealthy(t *testing.T) {
-	if got := buildProblems(healthyProblemInput()); len(got) != 0 {
+func TestBuildHealthy(t *testing.T) {
+	if got := Build(healthyInput()); len(got) != 0 {
 		t.Fatalf("expected no problems, got %+v", got)
 	}
 }
 
-func TestBuildProblemsServiceStates(t *testing.T) {
-	in := healthyProblemInput()
+func TestBuildServiceStates(t *testing.T) {
+	in := healthyInput()
 	svc := in.Services["openvpn"]
 	svc.Active = false
-	svc.State = "stopped"
 	in.Services["openvpn"] = svc
 	svc = in.Services["l2tp"]
 	svc.Failed = true
 	svc.Active = false
-	svc.State = "failed"
 	in.Services["l2tp"] = svc
 
-	items := buildProblems(in)
+	items := Build(in)
 	if len(items) != 2 {
 		t.Fatalf("items = %+v", items)
 	}
@@ -58,14 +57,14 @@ func TestBuildProblemsServiceStates(t *testing.T) {
 	}
 }
 
-func TestBuildProblemsNetworkAndResources(t *testing.T) {
-	in := healthyProblemInput()
+func TestBuildNetworkAndResources(t *testing.T) {
+	in := healthyInput()
 	in.WANUp = false
 	in.DiskPercent = 93
 	in.DiskUsed = 93 << 30
 	in.DiskTotal = 100 << 30
 	in.MemPercent = 95
-	items := buildProblems(in)
+	items := Build(in)
 	codes := map[string]Problem{}
 	for _, p := range items {
 		codes[p.Code] = p
@@ -80,22 +79,22 @@ func TestBuildProblemsNetworkAndResources(t *testing.T) {
 		t.Errorf("mem.high = %+v", p)
 	}
 
-	missing := healthyProblemInput()
+	missing := healthyInput()
 	missing.WANFound = false
-	if got := buildProblems(missing); len(got) != 1 || got[0].Code != "wan.missing" {
+	if got := Build(missing); len(got) != 1 || got[0].Code != "wan.missing" {
 		t.Errorf("missing WAN = %+v", got)
 	}
 }
 
-func TestBuildProblemsDuplicateL2TP(t *testing.T) {
-	in := healthyProblemInput()
+func TestBuildDuplicateL2TP(t *testing.T) {
+	in := healthyInput()
 	in.Sessions = []session.VPNSession{
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp3", Online: true},
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp1", Online: true},
 		{Protocol: "l2tp", Username: "bob", Interface: "ppp2", Online: true},
 		{Protocol: "openvpn", Username: "alice", Online: true},
 	}
-	items := buildProblems(in)
+	items := Build(in)
 	if len(items) != 1 {
 		t.Fatalf("items = %+v", items)
 	}
@@ -111,46 +110,45 @@ func TestBuildProblemsDuplicateL2TP(t *testing.T) {
 	}
 
 	in.Sessions = in.Sessions[:1]
-	if got := buildProblems(in); len(got) != 0 {
+	if got := Build(in); len(got) != 0 {
 		t.Errorf("single session should be fine, got %+v", got)
 	}
 }
 
-func TestBuildProblemsPoolThreshold(t *testing.T) {
-	in := healthyProblemInput()
-	in.WGUsed = poolWarnThreshold
-	in.L2TPUsed = poolWarnThreshold + 10
-	items := buildProblems(in)
+func TestBuildPoolThreshold(t *testing.T) {
+	in := healthyInput()
+	in.WGUsed = PoolWarnThreshold
+	in.L2TPUsed = PoolWarnThreshold + 10
+	items := Build(in)
 	if len(items) != 2 || items[0].Code != "pool.wireguard" || items[1].Code != "pool.l2tp" {
 		t.Fatalf("items = %+v", items)
 	}
 	if !strings.Contains(items[0].Title, "253") {
 		t.Errorf("title = %q", items[0].Title)
 	}
-	in.WGUsed = poolWarnThreshold - 1
-	in.L2TPUsed = poolWarnThreshold - 1
-	if got := buildProblems(in); len(got) != 0 {
+	in.WGUsed = PoolWarnThreshold - 1
+	in.L2TPUsed = PoolWarnThreshold - 1
+	if got := Build(in); len(got) != 0 {
 		t.Errorf("under threshold should be fine, got %+v", got)
 	}
 }
 
-func TestBuildProblemsActionsStayInternal(t *testing.T) {
-	in := healthyProblemInput()
+func TestBuildActionsStayInternal(t *testing.T) {
+	in := healthyInput()
 	in.LedgerUntrusted = true
 	in.LedgerReason = "账本损坏"
 	svc := in.Services["openvpn"]
 	svc.Active = false
 	svc.Failed = true
-	svc.State = "failed"
 	in.Services["openvpn"] = svc
 	in.Sessions = []session.VPNSession{
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp3", Online: true},
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp1", Online: true},
 	}
-	in.WGUsed = poolWarnThreshold
-	in.L2TPUsed = poolWarnThreshold
+	in.WGUsed = PoolWarnThreshold
+	in.L2TPUsed = PoolWarnThreshold
 	seen := map[string]bool{}
-	for _, p := range buildProblems(in) {
+	for _, p := range Build(in) {
 		if p.Action == "" {
 			continue
 		}
@@ -174,8 +172,8 @@ func TestFormatBytes(t *testing.T) {
 		3 << 30: "3.0 GB",
 	}
 	for in, want := range cases {
-		if got := formatBytes(in); got != want {
-			t.Errorf("formatBytes(%d) = %q, want %q", in, got, want)
+		if got := FormatBytes(in); got != want {
+			t.Errorf("FormatBytes(%d) = %q, want %q", in, got, want)
 		}
 	}
 }

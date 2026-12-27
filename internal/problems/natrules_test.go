@@ -1,4 +1,4 @@
-package app
+package problems
 
 import (
 	"strings"
@@ -17,7 +17,7 @@ func TestMissingNATRulesComplete(t *testing.T) {
 -A FORWARD -s 10.66.0.0/24 -j ACCEPT
 -A FORWARD -s 10.77.0.0/24 -j ACCEPT
 `
-	if missing := missingNATRules(postrouting, forward); len(missing) != 0 {
+	if missing := MissingNATRules(postrouting, forward); len(missing) != 0 {
 		t.Fatalf("complete rules reported missing: %v", missing)
 	}
 }
@@ -25,7 +25,7 @@ func TestMissingNATRulesComplete(t *testing.T) {
 func TestMissingNATRulesDetectsFlushedRules(t *testing.T) {
 	postrouting := "-P POSTROUTING ACCEPT\n-A POSTROUTING -s 10.8.0.0/24 -o enp2s0 -j MASQUERADE\n"
 	forward := "-P FORWARD DROP\n-A FORWARD -s 10.77.0.0/24 -j ACCEPT\n"
-	missing := missingNATRules(postrouting, forward)
+	missing := MissingNATRules(postrouting, forward)
 	joined := strings.Join(missing, "\n")
 	for _, want := range []string{
 		"10.66.0.0/24 缺少 POSTROUTING MASQUERADE",

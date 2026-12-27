@@ -33,7 +33,7 @@ func effectiveEnabledServices(m map[string]bool) map[string]bool {
 }
 
 // serviceEnabledIn mirrors effectiveEnabledServices for a single protocol; it
-// is used by buildProblems (pure function) and the status view.
+// is used by the status view.
 func serviceEnabledIn(m map[string]bool, name string) bool {
 	if len(m) == 0 {
 		return true

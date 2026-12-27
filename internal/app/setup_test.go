@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/problems"
 	"router-vpn/internal/service"
 )
 
@@ -185,13 +186,13 @@ func TestSetupAllowedRequest(t *testing.T) {
 }
 
 func TestProblemsSkipDisabledServices(t *testing.T) {
-	svcs := map[string]serviceView{
-		"openvpn":   {Active: true, State: "running"},
-		"l2tp":      {Active: false, State: "stopped"},
-		"wireguard": {Active: false, State: "stopped"},
+	svcs := map[string]problems.ServiceState{
+		"openvpn":   {Active: true},
+		"l2tp":      {Active: false},
+		"wireguard": {Active: false},
 	}
-	in := problemInput{Services: svcs, EnabledServices: map[string]bool{"openvpn": true, "l2tp": false, "wireguard": false}}
-	out := buildProblems(in)
+	in := problems.Input{Services: svcs, EnabledServices: map[string]bool{"openvpn": true, "l2tp": false, "wireguard": false}}
+	out := problems.Build(in)
 	for _, p := range out {
 		if strings.HasPrefix(p.Code, "service.") {
 			t.Errorf("disabled services should not raise problems: %+v", p)
@@ -200,7 +201,7 @@ func TestProblemsSkipDisabledServices(t *testing.T) {
 	// enabled but stopped still reports
 	in.EnabledServices = map[string]bool{"openvpn": true, "l2tp": true, "wireguard": false}
 	found := false
-	for _, p := range buildProblems(in) {
+	for _, p := range problems.Build(in) {
 		if p.Code == "service.stopped" && p.Protocol == "l2tp" {
 			found = true
 		}
@@ -212,8 +213,8 @@ func TestProblemsSkipDisabledServices(t *testing.T) {
 		t.Error("enabled but stopped l2tp should report service.stopped")
 	}
 	// legacy nil map = all enabled
-	in2 := problemInput{Services: svcs}
-	if len(buildProblems(in2)) == 0 {
+	in2 := problems.Input{Services: svcs}
+	if len(problems.Build(in2)) == 0 {
 		t.Error("legacy nil map should still report stopped services")
 	}
 }
@@ -247,7 +248,7 @@ func TestSetupMutatingEndpointsClosedAfterComplete(t *testing.T) {
 
 func TestProblemsCacheHonorsGeneration(t *testing.T) {
 	app := &App{}
-	app.problemsCache = []Problem{{Code: "cached.test", Level: "info", Title: "cached"}}
+	app.problemsCache = []problems.Problem{{Code: "cached.test", Level: "info", Title: "cached"}}
 	app.problemsCacheAt = time.Now()
 	app.problemsCacheSeen = atomic.LoadUint64(&app.problemsCacheGen)
 	got := app.collectProblemsCached()
