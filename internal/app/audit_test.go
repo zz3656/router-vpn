@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
 		t.Fatalf(".bak should decrypt to valid JSON: %v", err)
 	}
 	var bakHash string
-	if err := json.Unmarshal(bakState["admin_password_hash"], &bakHash); err != nil || !verifyAdminPasswordHash("pw1", bakHash) {
+	if err := json.Unmarshal(bakState["admin_password_hash"], &bakHash); err != nil || !auth.VerifyPassword("pw1", bakHash) {
 		t.Errorf(".bak should hold the hashed previous password: %s", bakPlain)
 	}
 	cur, _ := os.ReadFile(statePath)

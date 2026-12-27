@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestLoginLimiterWindowExpires(t *testing.T) {
 
 func TestHandleLoginRateLimitsByRemoteIP(t *testing.T) {
 	app := &App{
-		State:    domain.State{Schema: 3, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("correct-password")},
+		State:    domain.State{Schema: 3, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("correct-password")},
 		sessions: make(map[string]*adminSession),
 	}
 	badBody := `{"username":"admin","password":"wrong"}`
@@ -163,7 +164,7 @@ func TestLoginAccountLockAcrossIPs(t *testing.T) {
 
 	mkApp := func() *App {
 		return &App{
-			State:    domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("correct-password")},
+			State:    domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("correct-password")},
 			sessions: make(map[string]*adminSession),
 		}
 	}
@@ -199,7 +200,7 @@ func TestLoginAccountLockAcrossIPs(t *testing.T) {
 // TestLoginRejectsMalformedUsername：形状不对的用户名直接 401，不写事件（防日志注入
 // 与事件膨胀），也不消耗限速额度以外的资源。
 func TestLoginRejectsMalformedUsername(t *testing.T) {
-	app := &App{State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("x-pass-1234")},
+	app := &App{State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("x-pass-1234")},
 		sessions: map[string]*adminSession{}}
 	for _, name := range []string{"", "a\nb", "a b", strings.Repeat("x", 65), `ad"min`, "adm\tin"} {
 		body := fmt.Sprintf(`{"username":%q,"password":"x-pass-1234"}`, name)

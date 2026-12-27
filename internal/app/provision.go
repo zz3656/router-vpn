@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strconv"
 	"strings"
 
@@ -151,7 +152,7 @@ func initInstall() error {
 	st := domain.State{
 		Schema:            11,
 		AdminUser:         adminUser,
-		AdminPasswordHash: hashAdminPassword(adminPass),
+		AdminPasswordHash: auth.HashPassword(adminPass),
 		PublicHost:        publicHost,
 		OpenVPNPort:       ovpnPort,
 		L2TPPort:          l2tpPort,

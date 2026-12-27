@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestSetupWizardEnableServiceGeneratesSecrets(t *testing.T) {
 	defer func() { statePath = oldState }()
 
 	app := &App{
-		State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("initpass1234"),
+		State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("initpass1234"),
 			InitialPassword: false, SetupDone: false,
 			PanelPort:       8080,
 			EnabledServices: map[string]bool{"openvpn": false, "l2tp": false, "wireguard": false}},
@@ -80,7 +81,7 @@ func TestHandleSetupServicesProvisionsSelected(t *testing.T) {
 	defer func() { statePath = oldState }()
 
 	app := &App{
-		State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("initpass1234"),
+		State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("initpass1234"),
 			InitialPassword: false, SetupDone: false,
 			PanelPort:       8080,
 			EnabledServices: map[string]bool{"openvpn": false, "l2tp": false, "wireguard": false}},

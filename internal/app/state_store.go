@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"time"
 
@@ -120,7 +121,7 @@ func sanitizeStateForBackup(raw []byte) []byte {
 			_ = json.Unmarshal(hRaw, &existing)
 		}
 		if existing == "" {
-			hashRaw, err := json.Marshal(hashAdminPassword(plain))
+			hashRaw, err := json.Marshal(auth.HashPassword(plain))
 			if err != nil {
 				return raw
 			}

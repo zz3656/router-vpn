@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"router-vpn/internal/auth"
 	"strconv"
 	"strings"
 	"sync"
@@ -554,7 +555,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 			api.WriteAPIError(w, http.StatusUnauthorized, "auth.totp_required", "请输入两步验证码")
 			return
 		}
-		step, valid := verifyTOTP(a.State.AdminTOTPSecret, req.TOTPCode, now, a.State.AdminTOTPLastStep)
+		step, valid := auth.VerifyTOTP(a.State.AdminTOTPSecret, req.TOTPCode, now, a.State.AdminTOTPLastStep)
 		if !valid {
 			a.rejectLoginLocked(w, ip, req.Username, userKey, limits, now,
 				"管理员登录两步验证失败", "auth.invalid_totp", "两步验证码错误或已过期")
@@ -570,7 +571,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		a.State.AdminTOTPLastStep = totpStep
 		stateDirty = true
 	}
-	if adminPasswordNeedsUpgrade(a.State.AdminPasswordHash) {
+	if auth.PasswordNeedsUpgrade(a.State.AdminPasswordHash) {
 		// 旧哈希（加盐单次 SHA-256 或迭代次数偏低）在登录成功后顺手升级。
 		setAdminPassword(&a.State, req.Password)
 		stateDirty = true

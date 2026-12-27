@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func newContractApp(t *testing.T) *App {
 			PublicHost:        "vpn.example.com",
 			DNS:               []string{"1.1.1.1"},
 			AdminUser:         "admin",
-			AdminPasswordHash: hashAdminPassword("pass1234"),
+			AdminPasswordHash: auth.HashPassword("pass1234"),
 			OpenVPNPort:       1194,
 			L2TPPort:          1701,
 			WireGuardPort:     51820,

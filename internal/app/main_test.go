@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 	"time"
@@ -477,7 +478,7 @@ func TestTrustedProxyClientIP(t *testing.T) {
 func TestLoginCookieSecureFlag(t *testing.T) {
 	newApp := func() *App {
 		return &App{
-			State:    domain.State{Schema: 3, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("pass")},
+			State:    domain.State{Schema: 3, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("pass")},
 			sessions: make(map[string]*adminSession),
 		}
 	}
@@ -550,7 +551,7 @@ func TestHandleSessionCloseValidation(t *testing.T) {
 
 func TestWithSessionRejectsMissingCSRF(t *testing.T) {
 	app := &App{
-		State:    domain.State{AdminUser: "admin", AdminPasswordHash: hashAdminPassword("pass")},
+		State:    domain.State{AdminUser: "admin", AdminPasswordHash: auth.HashPassword("pass")},
 		sessions: map[string]*adminSession{},
 	}
 	called := false

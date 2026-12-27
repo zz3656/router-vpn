@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 )
@@ -28,7 +29,7 @@ func TestSanitizeStateForBackupHashesPlaintextPassword(t *testing.T) {
 	if err := json.Unmarshal(parsed["admin_password_hash"], &hash); err != nil || hash == "" {
 		t.Fatalf("missing admin_password_hash: %s", out)
 	}
-	if !verifyAdminPasswordHash("hunter2-legacy", hash) {
+	if !auth.VerifyPassword("hunter2-legacy", hash) {
 		t.Fatalf("hash does not match original password")
 	}
 	// other fields must be kept verbatim
@@ -89,7 +90,7 @@ func TestSanitizeBackupFilesScrubsExistingSnapshots(t *testing.T) {
 			t.Fatalf("%s invalid JSON: %v", p, err)
 		}
 		var gotHash string
-		if err := json.Unmarshal(parsed["admin_password_hash"], &gotHash); err != nil || !verifyAdminPasswordHash("snap-pass", gotHash) {
+		if err := json.Unmarshal(parsed["admin_password_hash"], &gotHash); err != nil || !auth.VerifyPassword("snap-pass", gotHash) {
 			t.Fatalf("%s hash wrong: %s", p, plain)
 		}
 	}

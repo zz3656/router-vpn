@@ -6,6 +6,7 @@ package app
 
 import (
 	"net/http"
+	"router-vpn/internal/auth"
 	"strings"
 	"time"
 
@@ -65,7 +66,7 @@ func (a *App) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		api.WriteAPIError(w, http.StatusBadRequest, "auth.wrong_password", "当前密码错误")
 		return
 	}
-	secret, err := generateTOTPSecret()
+	secret, err := auth.GenerateTOTPSecret()
 	if err != nil {
 		a.mu.Unlock()
 		api.WriteAPIError(w, http.StatusInternalServerError, "auth.totp_generate", "无法生成两步验证密钥")
@@ -83,11 +84,11 @@ func (a *App) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	api.WriteData(w, http.StatusOK, map[string]interface{}{
 		"secret":      secret,
-		"otpauth_uri": totpProvisioningURI(account, secret),
+		"otpauth_uri": auth.ProvisioningURI(account, secret),
 		"account":     account,
-		"issuer":      totpIssuer,
-		"period":      totpPeriod,
-		"digits":      totpDigits,
+		"issuer":      auth.Issuer,
+		"period":      auth.Period,
+		"digits":      auth.Digits,
 	})
 }
 
@@ -127,7 +128,7 @@ func (a *App) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		api.WriteAPIError(w, http.StatusConflict, "auth.totp_setup_expired", "绑定已过期，请重新生成密钥")
 		return
 	}
-	step, ok := verifyTOTP(a.totpPendingSecret, req.Code, now, 0)
+	step, ok := auth.VerifyTOTP(a.totpPendingSecret, req.Code, now, 0)
 	if !ok {
 		a.totpPendingFails++
 		if a.totpPendingFails >= totpPendingMaxFailures {
@@ -193,7 +194,7 @@ func (a *App) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	// lastStep-1：允许直接使用刚登录用过的当前验证码（关闭仍要求密码）。
 	now := time.Now()
-	if _, ok := verifyTOTP(a.State.AdminTOTPSecret, req.Code, now, a.State.AdminTOTPLastStep-1); !ok {
+	if _, ok := auth.VerifyTOTP(a.State.AdminTOTPSecret, req.Code, now, a.State.AdminTOTPLastStep-1); !ok {
 		a.appendEventLockedC("warn", "auth", "关闭管理员两步验证失败：验证码错误",
 			"user="+user+" remote="+remote)
 		a.mu.Unlock()

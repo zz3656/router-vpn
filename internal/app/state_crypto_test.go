@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"testing"
 
 	"router-vpn/internal/domain"
@@ -19,7 +20,7 @@ func TestStateAtRestIsEncrypted(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 
 	a := &App{State: domain.State{
-		Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("pw-123456"),
+		Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("pw-123456"),
 		L2TPPSK: "GLOBAL-SECRET-PSK",
 		Users:   []domain.User{{Username: "u1", Password: "USER-SECRET-PW", Enabled: true}},
 	}}
@@ -77,7 +78,7 @@ func TestLoadAppMigratesPlaintextStateToEncrypted(t *testing.T) {
 	defer func() { statePath, eventsPath, historyPath = oldState, oldEvents, oldHistory }()
 
 	st := domain.State{
-		Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("pw-123456"),
+		Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("pw-123456"),
 		SetupDone: true, DNS: []string{"1.1.1.1"},
 		OpenVPNPort: 1194, L2TPPort: 1701, WireGuardPort: 51820, PanelPort: 8080,
 		OpenVPNPoolStart: "10.8.0.2", OpenVPNPoolEnd: "10.8.0.253",
@@ -118,7 +119,7 @@ func TestResetAdminPasswordWorksOnEncryptedState(t *testing.T) {
 	statePath, eventsPath = filepath.Join(dir, "state.json"), filepath.Join(dir, "events.json")
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 
-	a := &App{State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("old-pass-123"), SetupDone: true}}
+	a := &App{State: domain.State{Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("old-pass-123"), SetupDone: true}}
 	if err := a.saveLocked(); err != nil {
 		t.Fatal(err)
 	}

@@ -1,13 +1,12 @@
 package app
 
 import (
-	"encoding/base32"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
+	"router-vpn/internal/auth"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +16,9 @@ import (
 
 func totpTestSecret(t *testing.T) string {
 	t.Helper()
-	secret, err := generateTOTPSecret()
+	secret, err := auth.GenerateTOTPSecret()
 	if err != nil {
-		t.Fatalf("generateTOTPSecret: %v", err)
+		t.Fatalf("auth.GenerateTOTPSecret: %v", err)
 	}
 	return secret
 }
@@ -31,7 +30,7 @@ func totpTestWrongCode(secret string, now time.Time) string {
 	for i := 0; i < 10; i++ {
 		clash := false
 		for d := int64(-1); d <= 1; d++ {
-			if c, err := totpCodeAt(secret, step+d); err == nil && c == candidate {
+			if c, err := auth.CodeAt(secret, step+d); err == nil && c == candidate {
 				clash = true
 				break
 			}
@@ -74,116 +73,6 @@ func totpTestAddSession(a *App, token, csrf string) {
 
 // TestTOTPRFC6238Vectors 用 RFC 6238 附录 B 的 SHA1 测试向量校验 8 位 HOTP/TOTP
 // 截断算法，同时确认 6 位码取的是同一个动态截断值模 10^6。
-func TestTOTPRFC6238Vectors(t *testing.T) {
-	key := []byte("12345678901234567890")
-	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(key)
-	if secret != "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" {
-		t.Fatalf("RFC 6238 SHA1 secret = %q", secret)
-	}
-	vectors := []struct {
-		unix int64
-		want string
-	}{
-		{59, "94287082"},
-		{1111111109, "07081804"},
-		{1111111111, "14050471"},
-		{1234567890, "89005924"},
-		{2000000000, "69279037"},
-		{20000000000, "65353130"},
-	}
-	for _, v := range vectors {
-		counter := uint64(v.unix / 30)
-		got, err := hotpCodeDigits(key, counter, 8)
-		if err != nil {
-			t.Fatalf("hotpCodeDigits(%d): %v", v.unix, err)
-		}
-		if got != v.want {
-			t.Errorf("TOTP(%d) = %s, want %s", v.unix, got, v.want)
-		}
-	}
-	got, err := totpCodeAt(secret, 1)
-	if err != nil {
-		t.Fatalf("totpCodeAt: %v", err)
-	}
-	if got != "287082" {
-		t.Fatalf("6 位 TOTP(59s) = %q, want 287082", got)
-	}
-	// 用户手动输入带空格 / 连字符 / 尾部 padding / 小写，都应可校验。
-	for _, candidate := range []string{secret, strings.ToLower(secret), secret + "=", "gezd gnbv gy3t qojq gezd gnbv gy3t qojq"} {
-		if _, ok := verifyTOTP(candidate, "287082", time.Unix(59, 0), 0); !ok {
-			t.Errorf("secret %q 应能校验 287082", candidate)
-		}
-	}
-}
-
-func TestTOTPVerifyWindowAndReplay(t *testing.T) {
-	secret := totpTestSecret(t)
-	const step = int64(1000)
-	now := time.Unix(step*30+5, 0)
-
-	codeAt := func(s int64) string {
-		code, err := totpCodeAt(secret, s)
-		if err != nil {
-			t.Fatalf("totpCodeAt(%d): %v", s, err)
-		}
-		return code
-	}
-	if matched, ok := verifyTOTP(secret, codeAt(step), now, 0); !ok || matched != step {
-		t.Fatalf("当前步验证失败：matched=%d ok=%v", matched, ok)
-	}
-	if matched, ok := verifyTOTP(secret, codeAt(step-1), now, 0); !ok || matched != step-1 {
-		t.Fatalf("上一步应被接受：matched=%d ok=%v", matched, ok)
-	}
-	if matched, ok := verifyTOTP(secret, codeAt(step+1), now, 0); !ok || matched != step+1 {
-		t.Fatalf("下一步应被接受：matched=%d ok=%v", matched, ok)
-	}
-	if _, ok := verifyTOTP(secret, codeAt(step-2), now, 0); ok {
-		t.Fatal("±1 步窗口之外的验证码不应被接受")
-	}
-	// 防重放：matched <= lastStep 必须拒绝。
-	if _, ok := verifyTOTP(secret, codeAt(step), now, step); ok {
-		t.Fatal("同一时间步的验证码不应被重放")
-	}
-	if _, ok := verifyTOTP(secret, codeAt(step-1), now, step-1); ok {
-		t.Fatal("已用过的更早时间步不应被接受")
-	}
-	if matched, ok := verifyTOTP(secret, codeAt(step+1), now, step); !ok || matched != step+1 {
-		t.Fatal("新的时间步应被接受")
-	}
-	// 输入格式容错与拒绝。
-	if _, ok := verifyTOTP(secret, " "+codeAt(step)[:3]+" "+codeAt(step)[3:]+" ", now, 0); !ok {
-		t.Fatal("带空格的验证码应被接受")
-	}
-	if _, ok := verifyTOTP(secret, "abc123", now, 0); ok {
-		t.Fatal("非数字验证码应被拒绝")
-	}
-	if _, ok := verifyTOTP(secret, "12345", now, 0); ok {
-		t.Fatal("长度不足的验证码应被拒绝")
-	}
-	if _, ok := verifyTOTP("not-base32-secret!", codeAt(step), now, 0); ok {
-		t.Fatal("非法 secret 不应通过")
-	}
-}
-
-func TestTOTPProvisioningURI(t *testing.T) {
-	uri := totpProvisioningURI("admin", "JBSWY3DPEHPK3PXP")
-	u, err := url.Parse(uri)
-	if err != nil {
-		t.Fatalf("parse uri: %v", err)
-	}
-	if u.Scheme != "otpauth" || u.Host != "totp" {
-		t.Fatalf("uri = %q", uri)
-	}
-	if u.Path != "/RouterVPN:admin" {
-		t.Fatalf("path = %q, want /RouterVPN:admin", u.Path)
-	}
-	q := u.Query()
-	if q.Get("secret") != "JBSWY3DPEHPK3PXP" || q.Get("issuer") != "RouterVPN" ||
-		q.Get("algorithm") != "SHA1" || q.Get("digits") != "6" || q.Get("period") != "30" {
-		t.Fatalf("query = %v", q)
-	}
-}
-
 func TestTOTPEnableFlow(t *testing.T) {
 	a := newContractApp(t)
 	defer a.flushEventsNow()
@@ -273,7 +162,7 @@ func TestTOTPEnableFlow(t *testing.T) {
 		Digits     int    `json:"digits"`
 	}{}
 	decodeData(t, rec, &setupData)
-	code, err := totpCodeAt(setupData.Secret, time.Now().Unix()/30)
+	code, err := auth.CodeAt(setupData.Secret, time.Now().Unix()/30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +219,7 @@ func TestTOTPDisableFlow(t *testing.T) {
 	defer a.flushEventsNow()
 	secret := totpTestSecret(t)
 	step := time.Now().Unix() / 30
-	code, err := totpCodeAt(secret, step)
+	code, err := auth.CodeAt(secret, step)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +306,7 @@ func TestLoginWithTOTP(t *testing.T) {
 		http.StatusUnauthorized, "auth.invalid_totp")
 
 	// 正确验证码：登录成功、落盘 lastStep。
-	code, err := totpCodeAt(secret, step)
+	code, err := auth.CodeAt(secret, step)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +348,7 @@ func TestLoginWithTOTP(t *testing.T) {
 		http.StatusUnauthorized, "auth.invalid_totp")
 
 	// 下一步的新验证码可以登录（验证 ±1 窗口与 lastStep 推进）。
-	nextCode, err := totpCodeAt(secret, step+1)
+	nextCode, err := auth.CodeAt(secret, step+1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +371,7 @@ func TestResetAdminTOTP(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 
 	a := &App{State: domain.State{
-		Schema: 11, AdminUser: "admin", AdminPasswordHash: hashAdminPassword("old-pass-123"),
+		Schema: 11, AdminUser: "admin", AdminPasswordHash: auth.HashPassword("old-pass-123"),
 		SetupDone: true, AdminTOTPSecret: totpTestSecret(t), AdminTOTPLastStep: 12345,
 	}}
 	if err := a.saveLocked(); err != nil {
