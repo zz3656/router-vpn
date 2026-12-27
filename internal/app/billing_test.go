@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/usage"
 )
 
 func TestBillingPeriodNaturalMonth(t *testing.T) {
@@ -107,7 +108,7 @@ func TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised(t *testing.T) {
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 6, Users: []domain.User{{Username: "pkg", Password: "pass1234", Enabled: true, CycleMode: "none", QuotaBytes: 1000}}}, skipApplyFiles: true}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "pkg", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
 	a.settleUsage([]session.VPNSession{sess}, t0)
@@ -117,7 +118,7 @@ func TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised(t *testing.T) {
 	if u.Enabled || u.DisabledReason != "quota" {
 		t.Fatalf("quota package user = enabled:%v reason:%q", u.Enabled, u.DisabledReason)
 	}
-	if snap := a.usage.snapshot(u, t0.Add(2*time.Second)); snap.PeriodKey != "total" || snap.PeriodStart != "" {
+	if snap := a.usage.Snapshot(u, t0.Add(2*time.Second)); snap.PeriodKey != "total" || snap.PeriodStart != "" {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 	// Months later there is still no reset; traffic package stays exhausted.
@@ -172,13 +173,13 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 			QuotaBytes: 1 << 40, PricePerGBCents: 100, BalanceCents: 1000,
 		}},
 	}}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 
 	// First sight with zero counters establishes the cursor without adding bytes.
 	a.settleUsage([]session.VPNSession{sess}, now)
-	snap := a.usage.snapshot(a.State.Users[0], now)
+	snap := a.usage.Snapshot(a.State.Users[0], now)
 	if snap.TotalBytes != 0 {
 		t.Fatalf("zero baseline counted %d bytes", snap.TotalBytes)
 	}
@@ -188,7 +189,7 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 	a.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
 	a.settleUsage([]session.VPNSession{sess}, now.Add(4*time.Second))
 	user := a.State.Users[0]
-	snap = a.usage.snapshot(user, now.Add(4*time.Second))
+	snap = a.usage.Snapshot(user, now.Add(4*time.Second))
 	if snap.RxBytes != 700 || snap.TxBytes != 500 || snap.TotalBytes != 1200 {
 		t.Fatalf("usage = %+v", snap)
 	}
@@ -205,14 +206,14 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 	sess2.Since = "2026-12-22 10:05:00"
 	sess2.BytesRx, sess2.BytesTx = 50, 25
 	a.settleUsage([]session.VPNSession{sess2}, now.Add(6*time.Second))
-	snap = a.usage.snapshot(a.State.Users[0], now.Add(6*time.Second))
+	snap = a.usage.Snapshot(a.State.Users[0], now.Add(6*time.Second))
 	if snap.TotalBytes != 1275 {
 		t.Fatalf("new session total = %d, want 1275", snap.TotalBytes)
 	}
 
 	// Reloading the ledger from disk keeps the durable period counters.
-	reloaded := loadUsageManager(filepath.Join(tmp, "usage.json"))
-	if s2 := reloaded.snapshot(a.State.Users[0], now.Add(6*time.Second)); s2.TotalBytes != 1275 {
+	reloaded := usage.Load(filepath.Join(tmp, "usage.json"))
+	if s2 := reloaded.Snapshot(a.State.Users[0], now.Add(6*time.Second)); s2.TotalBytes != 1275 {
 		t.Fatalf("reloaded total = %d", s2.TotalBytes)
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "usage.json")); err != nil {
@@ -228,7 +229,7 @@ func TestSettleUsageTracksWireGuardRoamingEndpoint(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "bob", Enabled: true, QuotaBytes: 1 << 40}}}}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	s1 := session.VPNSession{Protocol: "wireguard", Username: "bob", TunnelIP: "10.66.0.2", Remote: "1.1.1.1:1111", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	a.settleUsage([]session.VPNSession{s1}, now)
@@ -238,13 +239,13 @@ func TestSettleUsageTracksWireGuardRoamingEndpoint(t *testing.T) {
 	a.settleUsage([]session.VPNSession{s2}, now.Add(2*time.Second))
 	s2.BytesRx, s2.BytesTx = 600, 400
 	a.settleUsage([]session.VPNSession{s2}, now.Add(4*time.Second))
-	snap := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second))
+	snap := a.usage.Snapshot(a.State.Users[0], now.Add(4*time.Second))
 	if snap.RxBytes != 600 || snap.TxBytes != 400 {
 		t.Fatalf("roaming usage = %+v", snap)
 	}
 }
 
-func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
+func TestSettleUsageCountsInitialSession(t *testing.T) {
 	tmp := t.TempDir()
 	oldState, oldEvents := statePath, eventsPath
 	statePath = filepath.Join(tmp, "state.json")
@@ -252,7 +253,7 @@ func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 7, Users: []domain.User{{Username: "live", Enabled: true}}}, skipApplyFiles: true}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	sess := session.VPNSession{
 		Protocol: "openvpn", ClientID: "c1", Username: "live", TunnelIP: "10.8.0.2",
@@ -261,26 +262,15 @@ func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
 	// A session that predates the panel must have its whole counter included
 	// in the period total on first sight; otherwise 本期累计 < 本次连接.
 	a.settleUsage([]session.VPNSession{sess}, now)
-	snap := a.usage.snapshot(a.State.Users[0], now)
+	snap := a.usage.Snapshot(a.State.Users[0], now)
 	if snap.RxBytes != 123456 || snap.TxBytes != 654321 {
 		t.Fatalf("initial session usage = %+v", snap)
 	}
 	a.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
-	if snap2 := a.usage.snapshot(a.State.Users[0], now.Add(2*time.Second)); snap2.RxBytes != 123456 || snap2.TxBytes != 654321 {
+	if snap2 := a.usage.Snapshot(a.State.Users[0], now.Add(2*time.Second)); snap2.RxBytes != 123456 || snap2.TxBytes != 654321 {
 		t.Fatalf("unchanged tick double counted: %+v", snap2)
 	}
 
-	// Simulate an older ledger that stored only a small baseline: the next
-	// tick heals the shortfall once so the period covers the live session.
-	a.usage.mu.Lock()
-	periodKey, _, _ := domain.BillingPeriod(a.State.Users[0], now.Add(4*time.Second))
-	rec := ensureUsageRecord(&a.usage.store, periodKey, "live")
-	rec.RxBytes, rec.TxBytes = 10, 20
-	a.usage.mu.Unlock()
-	a.settleUsage([]session.VPNSession{sess}, now.Add(4*time.Second))
-	if healed := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second)); healed.RxBytes != 123456 || healed.TxBytes != 654321 {
-		t.Fatalf("short ledger not healed: %+v", healed)
-	}
 }
 
 func TestRechargeUserAndValidation(t *testing.T) {
@@ -323,7 +313,7 @@ func TestQuotaAutoDisableAndNextPeriodReenable(t *testing.T) {
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "dave", Password: "pass1234", Enabled: true, QuotaBytes: 1000}}}, skipApplyFiles: true}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
 	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "dave", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	a.settleUsage([]session.VPNSession{sess}, t0)
@@ -353,7 +343,7 @@ func TestBalanceAutoDisableAndRecharge(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "erin", Password: "pass1234", Enabled: true, PricePerGBCents: 200, BalanceCents: 1}}}, skipApplyFiles: true}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
 	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c2", Username: "erin", TunnelIP: "10.8.0.3", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	a.settleUsage([]session.VPNSession{sess}, now)
@@ -386,7 +376,7 @@ func TestBillingRuleCRUDSyncAndApplyToNewUser(t *testing.T) {
 	defer func() { statePath, eventsPath = oldState, oldEvents }()
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 5, PublicHost: "vpn.example.com"}, skipApplyFiles: true}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 
 	rule, err := a.addBillingRule(domain.BillingRuleInput{
 		Name: "标准 100G", Description: "测试规则", QuotaBytes: 100 * domain.BytesPerGiB,

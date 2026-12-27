@@ -73,7 +73,7 @@ func (a *App) metricsInput() metrics.Input {
 	in.WireGuardSessions = counts["wireguard"]
 
 	if a.usage != nil {
-		if trusted, _ := a.usage.isTrusted(); trusted {
+		if trusted, _ := a.usage.Trusted(); trusted {
 			in.LedgerTrusted = true
 		}
 	}

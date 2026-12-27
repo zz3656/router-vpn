@@ -1,12 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"router-vpn/internal/store"
+	"router-vpn/internal/usage"
 )
 
 // withDataPaths points every managed data file at a temporary directory and
@@ -116,21 +118,32 @@ func TestResetLedgerRequiresMarkerAndKeepsTheBrokenFile(t *testing.T) {
 	if err := os.WriteFile(usagePath, []byte("{broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(usageMarkerPath(usagePath), []byte(`{"reason":"测试"}`), 0600); err != nil {
+	if err := os.WriteFile(usage.MarkerPath(usagePath), []byte(`{"reason":"测试"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := resetLedger(); err != nil {
 		t.Fatalf("resetLedger: %v", err)
 	}
-	if _, err := os.Stat(usageMarkerPath(usagePath)); !os.IsNotExist(err) {
+	if _, err := os.Stat(usage.MarkerPath(usagePath)); !os.IsNotExist(err) {
 		t.Fatalf("marker survived the reset: %v", err)
 	}
-	m := loadUsageManager(usagePath)
-	if ok, reason := m.isTrusted(); !ok {
+	m := usage.Load(usagePath)
+	if ok, reason := m.Trusted(); !ok {
 		t.Fatalf("ledger still untrusted after reset: %s", reason)
 	}
-	if m.store.Version != usageSchemaVersion || len(m.store.Periods) != 0 {
-		t.Fatalf("fresh ledger = version %d, %d periods", m.store.Version, len(m.store.Periods))
+	data, err := os.ReadFile(usagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Version int                        `json:"version"`
+		Periods map[string]json.RawMessage `json:"periods"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw.Version != usage.SchemaVersion || len(raw.Periods) != 0 {
+		t.Fatalf("fresh ledger = version %d, %d periods", raw.Version, len(raw.Periods))
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -163,16 +176,16 @@ func TestRestoreClearsTheUntrustedMarker(t *testing.T) {
 	if err := os.WriteFile(usagePath, []byte("{broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(usageMarkerPath(usagePath), []byte(`{"reason":"测试"}`), 0600); err != nil {
+	if err := os.WriteFile(usage.MarkerPath(usagePath), []byte(`{"reason":"测试"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := restoreData(snap); err != nil {
 		t.Fatalf("restoreData: %v", err)
 	}
-	if _, err := os.Stat(usageMarkerPath(usagePath)); !os.IsNotExist(err) {
+	if _, err := os.Stat(usage.MarkerPath(usagePath)); !os.IsNotExist(err) {
 		t.Fatalf("a restored ledger must clear the marker: %v", err)
 	}
-	if ok, reason := loadUsageManager(usagePath).isTrusted(); !ok {
+	if ok, reason := usage.Load(usagePath).Trusted(); !ok {
 		t.Fatalf("restored ledger still untrusted: %s", reason)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/usage"
 )
 
 // newLedgerApp builds an App whose data files all live in dir.
@@ -21,7 +22,7 @@ func newLedgerApp(t *testing.T, dir string, users ...domain.User) *App {
 	t.Cleanup(func() { statePath, eventsPath = oldState, oldEvents })
 	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 11, Users: users}, skipApplyFiles: true}
-	a.usage = loadUsageManager(filepath.Join(dir, "usage.json"))
+	a.usage = usage.Load(filepath.Join(dir, "usage.json"))
 	return a
 }
 
@@ -43,10 +44,10 @@ func TestCorruptLedgerDoesNotLiftBans(t *testing.T) {
 		Username: "banned", Password: "pass1234", Enabled: false,
 		DisabledReason: "quota", QuotaBytes: 1000,
 	})
-	if trusted, _ := a.usage.isTrusted(); trusted {
+	if trusted, _ := a.usage.Trusted(); trusted {
 		t.Fatal("a truncated ledger must not be trusted")
 	}
-	if _, err := os.Stat(usageMarkerPath(usageFile)); err != nil {
+	if _, err := os.Stat(usage.MarkerPath(usageFile)); err != nil {
 		t.Fatalf("untrusted marker missing: %v", err)
 	}
 
@@ -73,65 +74,6 @@ func TestCorruptLedgerDoesNotLiftBans(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no error event recorded for the untrusted ledger: %+v", a.events)
-	}
-}
-
-func TestUnreadableAndNewerLedgersAreUntrusted(t *testing.T) {
-	dir := t.TempDir()
-	// A directory in place of the ledger is unreadable, which must not be
-	// mistaken for "no ledger yet".
-	unreadable := filepath.Join(dir, "usage-dir")
-	if err := os.Mkdir(unreadable, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if m := loadUsageManager(unreadable); func() bool { ok, _ := m.isTrusted(); return ok }() {
-		t.Fatal("an unreadable ledger must be untrusted")
-	}
-
-	newer := filepath.Join(dir, "usage.json")
-	body := `{"version":99,"periods":{},"cursors":{}}`
-	if err := os.WriteFile(newer, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m := loadUsageManager(newer)
-	if ok, reason := m.isTrusted(); ok {
-		t.Fatal("a ledger from a newer build must be untrusted")
-	} else if !strings.Contains(reason, "99") {
-		t.Fatalf("reason should name the version: %q", reason)
-	}
-	if got, err := os.ReadFile(newer); err != nil || string(got) != body {
-		t.Fatalf("newer ledger was modified: %q %v", got, err)
-	}
-
-	// The marker keeps the state across restarts even after the broken file is
-	// gone, so a restart cannot silently start from an empty ledger.
-	if err := os.Remove(newer); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := loadUsageManager(newer).isTrusted(); ok {
-		t.Fatal("an unhandled marker must keep the ledger untrusted")
-	}
-}
-
-func TestLedgerV1MigratesToV2(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "usage.json")
-	legacy := `{"version":1,"periods":{"month:2026-12":{"u":{"rx_bytes":10,"tx_bytes":20}}},"cursors":{}}`
-	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m := loadUsageManager(path)
-	if ok, reason := m.isTrusted(); !ok {
-		t.Fatalf("a v1 ledger must migrate, got %q", reason)
-	}
-	if m.store.Version != usageSchemaVersion {
-		t.Fatalf("version = %d, want %d", m.store.Version, usageSchemaVersion)
-	}
-	if m.store.Archived == nil {
-		t.Fatal("v2 must initialise the archive bucket")
-	}
-	rec := m.store.Periods["month:2026-12"]["u"]
-	if rec == nil || rec.RxBytes != 10 || rec.TxBytes != 20 {
-		t.Fatalf("migration lost data: %+v", rec)
 	}
 }
 
@@ -210,7 +152,7 @@ func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &App{State: st, skipApplyFiles: true}
-	b.usage = loadUsageManager(filepath.Join(dir, "usage.json"))
+	b.usage = usage.Load(filepath.Join(dir, "usage.json"))
 	b.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
 	if got := b.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("restart double charged: balance = %d, want 900", got)
@@ -241,116 +183,46 @@ func TestDeletingUserArchivesLedgerAndFreesTheName(t *testing.T) {
 	now := time.Now()
 	a.settleUsage([]session.VPNSession{liveSession("gone", 700, 300, "2026-12-26 10:00:00")}, now)
 	periodKey, _, _ := domain.BillingPeriod(a.State.Users[0], now)
-	if rec := a.usage.store.Periods[periodKey]["gone"]; rec == nil || rec.RxBytes != 700 {
-		t.Fatalf("setup did not record usage: %+v", rec)
+	if snap := a.usage.Snapshot(a.State.Users[0], now); snap.RxBytes != 700 || snap.TxBytes != 300 {
+		t.Fatalf("setup did not record usage: %+v", snap)
 	}
 	if err := a.removeUser("gone"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.usage.store.Periods[periodKey]["gone"]; ok {
+	data, err := os.ReadFile(filepath.Join(dir, "usage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Periods  map[string]map[string]json.RawMessage `json:"periods"`
+		Archived map[string][]struct {
+			Username string `json:"username"`
+			Record   struct {
+				RxBytes int64 `json:"rx_bytes"`
+			} `json:"record"`
+		} `json:"archived"`
+		Cursors map[string]json.RawMessage `json:"cursors"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw.Periods[periodKey]["gone"]; ok {
 		t.Fatal("deleted account still has live ledger rows")
 	}
-	archived := a.usage.store.Archived[periodKey]
+	archived := raw.Archived[periodKey]
 	if len(archived) != 1 || archived[0].Username != "gone" || archived[0].Record.RxBytes != 700 {
 		t.Fatalf("archive = %+v", archived)
 	}
-	for key := range a.usage.store.Cursors {
-		if cursorBelongsTo(key, "gone") {
-			t.Fatalf("cursor of a deleted account survived: %q", key)
-		}
+	if len(raw.Cursors) != 0 {
+		t.Fatalf("cursor of a deleted account survived: %+v", raw.Cursors)
 	}
 
 	// A new account with the same name starts from zero instead of inheriting
 	// the old traffic (and an instant quota ban).
 	a.State.Users = []domain.User{{Username: "gone", Password: "pass1234", Enabled: true, QuotaBytes: 1 << 40}}
 	a.settleUsage([]session.VPNSession{liveSession("gone", 100, 0, "2026-12-26 11:00:00")}, now.Add(time.Minute))
-	snap := a.usage.snapshot(a.State.Users[0], now.Add(time.Minute))
+	snap := a.usage.Snapshot(a.State.Users[0], now.Add(time.Minute))
 	if snap.TotalBytes != 100 {
 		t.Fatalf("recreated account inherited history: %+v", snap)
-	}
-}
-
-func TestPeriodEndTimeAndRetention(t *testing.T) {
-	t.Setenv("ROUTER_VPN_BILLING_TZ", "Asia/Shanghai")
-	loc, _ := time.LoadLocation("Asia/Shanghai")
-	cases := []struct {
-		key  string
-		want time.Time
-		ok   bool
-	}{
-		{"month:2026-12", time.Date(2027, 1, 1, 0, 0, 0, 0, loc), true},
-		{"quarter:2026-Q4", time.Date(2027, 1, 1, 0, 0, 0, 0, loc), true},
-		{"year:2026", time.Date(2027, 1, 1, 0, 0, 0, 0, loc), true},
-		{"week:2026-W52", time.Date(2026, 12, 28, 0, 0, 0, 0, loc), true},
-		{"total", time.Time{}, false},
-		{"custom:2020-01-01", time.Time{}, false},
-		{"month:garbage", time.Time{}, false},
-	}
-	for _, c := range cases {
-		got, ok := periodEndTime(c.key, loc)
-		if ok != c.ok || (ok && !got.Equal(c.want)) {
-			t.Errorf("periodEndTime(%q) = %v %v, want %v %v", c.key, got, ok, c.want, c.ok)
-		}
-	}
-
-	m := &UsageManager{path: filepath.Join(t.TempDir(), "usage.json"), store: newUsageStore()}
-	row := map[string]*usageRecord{"u": {RxBytes: 1}}
-	m.store.Periods["month:2020-01"] = row
-	m.store.Periods["month:2026-12"] = row
-	m.store.Periods["total"] = row
-	m.store.Periods["custom:2020-01-01"] = row
-	m.store.Archived["month:2019-01"] = []archivedUsage{{Username: "u"}}
-	m.store.Archived["month:2026-12"] = []archivedUsage{{Username: "u"}}
-
-	if removed := m.prunePeriodsLocked(time.Date(2026, 12, 26, 0, 0, 0, 0, loc)); removed != 2 {
-		t.Fatalf("pruned %d buckets, want 2", removed)
-	}
-	if _, ok := m.store.Periods["month:2020-01"]; ok {
-		t.Error("closed period older than the retention window survived")
-	}
-	for _, keep := range []string{"month:2026-12", "total", "custom:2020-01-01"} {
-		if _, ok := m.store.Periods[keep]; !ok {
-			t.Errorf("period %q must be kept", keep)
-		}
-	}
-	if _, ok := m.store.Archived["month:2019-01"]; ok {
-		t.Error("old archive bucket survived")
-	}
-	if _, ok := m.store.Archived["month:2026-12"]; !ok {
-		t.Error("current archive bucket was pruned")
-	}
-
-	// Retention can be switched off entirely.
-	t.Setenv("ROUTER_VPN_USAGE_RETENTION_DAYS", "0")
-	m.store.Periods["month:2020-01"] = row
-	if removed := m.prunePeriodsLocked(time.Date(2026, 12, 26, 0, 0, 0, 0, loc)); removed != 0 {
-		t.Fatalf("retention 0 pruned %d buckets", removed)
-	}
-}
-
-func TestCursorOwnershipMatchesSessionKeyLayout(t *testing.T) {
-	cases := []struct {
-		key, user string
-		want      bool
-	}{
-		{"openvpn|c1|alice|10.8.0.2|1.2.3.4:1194|2026-12-26 10:00:00", "alice", true},
-		{"openvpn|c1|alice|10.8.0.2|1.2.3.4:1194|2026-12-26 10:00:00", "bob", false},
-		{"l2tp|ppp0|alice|10.77.0.2|2026-12-26 10:00:00", "alice", true},
-		{"wireguard|alice|10.66.0.2", "alice", true},
-		{"wireguard|bob|10.66.0.3", "alice", false},
-		{"garbage", "alice", false},
-	}
-	for _, c := range cases {
-		if got := cursorBelongsTo(c.key, c.user); got != c.want {
-			t.Errorf("cursorBelongsTo(%q, %q) = %v, want %v", c.key, c.user, got, c.want)
-		}
-	}
-	// The real key builders must agree with the matcher.
-	if !cursorBelongsTo(usageCursorKey(liveSession("alice", 0, 0, "s")), "alice") {
-		t.Error("openvpn session key not recognised")
-	}
-	wg := session.VPNSession{Protocol: "wireguard", Username: "alice", TunnelIP: "10.66.0.2", Online: true}
-	if !cursorBelongsTo(usageCursorKey(wg), "alice") {
-		t.Error("wireguard session key not recognised")
 	}
 }

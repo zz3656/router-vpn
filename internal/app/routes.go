@@ -19,6 +19,7 @@ import (
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
 	"router-vpn/internal/system"
+	"router-vpn/internal/usage"
 )
 
 // routes 组装面板的 HTTP 路由表与中间件链：访问日志 → 安全入口门禁 → 安全响应头 →
@@ -120,8 +121,8 @@ func serve() {
 			log.Printf("sync NAT script warning: %v", err)
 		}
 	}
-	a.usage = loadUsageManager(usagePath)
-	if trusted, reason := a.usage.isTrusted(); !trusted {
+	a.usage = usage.Load(usagePath)
+	if trusted, reason := a.usage.Trusted(); !trusted {
 		a.appendEventC("error", "billing", "流量账本不可信，已停止记账与自动封禁/解封："+reason, "usage="+usagePath)
 	}
 	a.system = system.NewSamplerWithHistory(historyPath)

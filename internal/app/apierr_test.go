@@ -14,6 +14,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/usage"
 )
 
 // decodeEnvelope 解析错误信封，并断言它只有 error 与 code 两个字段、且都是
@@ -95,7 +96,7 @@ func newContractApp(t *testing.T) *App {
 		sessions:       map[string]*adminSession{},
 		skipApplyFiles: true,
 	}
-	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
+	a.usage = usage.Load(filepath.Join(tmp, "usage.json"))
 	return a
 }
 

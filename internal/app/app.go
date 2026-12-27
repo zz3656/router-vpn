@@ -19,6 +19,7 @@ import (
 	"router-vpn/internal/problems"
 	"router-vpn/internal/system"
 	"router-vpn/internal/throttle"
+	"router-vpn/internal/usage"
 )
 
 // statePath and panelListen default to the systemd deployment paths; the
@@ -67,7 +68,7 @@ type App struct {
 	rates     *session.RateCache
 	ratesOnce sync.Once
 
-	usage          *UsageManager
+	usage          *usage.Manager
 	bandwidthMu    sync.Mutex
 	bandwidthSig   string
 	skipApplyFiles bool // tests only: avoid writing system VPN configs

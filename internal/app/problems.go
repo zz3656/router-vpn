@@ -46,7 +46,7 @@ func (a *App) collectProblems() []problems.Problem {
 		L2TPUsed:        l2tpUsed,
 		EnabledServices: a.enabledServicesSnapshot(),
 	}
-	if trusted, reason := a.usage.isTrusted(); !trusted {
+	if trusted, reason := a.usage.Trusted(); !trusted {
 		in.LedgerUntrusted = true
 		in.LedgerReason = reason
 	}

@@ -569,7 +569,7 @@ func (a *App) removeUser(username string) error {
 	// Keep the deleted account's ledger rows in the archive and drop its
 	// cursors, so an account created later with the same name does not inherit
 	// the old traffic (and an instant quota ban).
-	a.usage.archiveUser(username, time.Now())
+	a.usage.ArchiveUser(username, time.Now())
 	if n := terminateL2TPSessionsForAccount(username, removed.L2TPAddress); n > 0 {
 		a.appendEventC("info", "user", fmt.Sprintf("断开用户 %s 的 %d 个 L2TP 会话", username, n), "user="+username+" l2tp="+removed.L2TPAddress)
 	}

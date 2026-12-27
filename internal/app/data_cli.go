@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"router-vpn/internal/store"
+	"router-vpn/internal/usage"
 )
 
 // snapshotKeep is how many bundle snapshots are retained under
@@ -81,7 +82,7 @@ func restoreData(snapshotDir string) error {
 	// panel would stay in the untrusted state after a successful recovery.
 	for _, f := range manifest.Files {
 		if f.Name == filepath.Base(usagePath) {
-			removeUsageMarker(usagePath)
+			usage.RemoveMarker(usagePath)
 		}
 	}
 	fmt.Printf("restored %d files from %s; start the panel to load them\n", len(manifest.Files), snapshotDir)
@@ -93,7 +94,7 @@ func restoreData(snapshotDir string) error {
 // accident, and it keeps the broken file for inspection.
 func resetLedger() error {
 	dir := filepath.Dir(statePath)
-	if _, err := os.Stat(usageMarkerPath(usagePath)); err != nil {
+	if _, err := os.Stat(usage.MarkerPath(usagePath)); err != nil {
 		if os.IsNotExist(err) {
 			return errors.New("账本没有不可信标记，无需重置；若要恢复历史请用 restore <snapshot-dir>")
 		}
@@ -110,14 +111,11 @@ func resetLedger() error {
 			return fmt.Errorf("无法保留损坏的账本文件：%w", err)
 		}
 	}
-	fresh := &UsageManager{path: usagePath, store: newUsageStore()}
-	fresh.mu.Lock()
-	err = fresh.saveLocked()
-	fresh.mu.Unlock()
-	if err != nil {
+	fresh := usage.New(usagePath)
+	if err = fresh.Save(); err != nil {
 		return err
 	}
-	removeUsageMarker(usagePath)
+	usage.RemoveMarker(usagePath)
 	if moved != "" {
 		fmt.Printf("损坏的账本已保留为 %s\n", moved)
 	}
