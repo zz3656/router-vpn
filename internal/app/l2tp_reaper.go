@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"router-vpn/internal/probe"
 	"router-vpn/internal/session"
 	"router-vpn/internal/sysops"
 	"strconv"
@@ -171,7 +172,7 @@ func (a *App) runL2TPReaper() {
 			// handshake cannot complete (e.g. replies filtered on the path).
 			// Keep such a session as long as its tunnel probe still succeeds
 			// and only reap interfaces that stopped answering.
-			if l2tpProbeAlive(iface, now) {
+			if probe.L2TPAlive(iface, now) {
 				continue
 			}
 			staleSet[iface] = true

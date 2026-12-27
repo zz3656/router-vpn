@@ -15,6 +15,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/probe"
 )
 
 var openVPNStatusPath = envOrDefault("ROUTER_VPN_OPENVPN_STATUS", "/var/lib/router-vpn/openvpn-status.txt")
@@ -135,7 +136,7 @@ func (a *App) collectSessions() []session.VPNSession {
 	}
 	now2 := time.Now()
 	a.applySessionRates(sessions, now2)
-	applySessionProbes(sessions, now2)
+	probe.Apply(sessions, now2)
 	return sessions
 }
 

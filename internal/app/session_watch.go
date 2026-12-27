@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"os"
+	"router-vpn/internal/probe"
 	"router-vpn/internal/session"
 	"strings"
 	"time"
@@ -53,10 +54,10 @@ func (a *App) runSessionWatcher() {
 		now := time.Now()
 		a.settleUsage(sessions, now)
 		a.syncBandwidth(sessions)
-		if now.Sub(lastProbe) >= sessionProbeInterval {
+		if now.Sub(lastProbe) >= probe.Interval {
 			lastProbe = now
 			snapshot := sessions
-			go a.probeSessions(snapshot)
+			go probe.Sessions(snapshot)
 		}
 		cur := make(map[string]session.VPNSession, len(sessions))
 		for _, s := range sessions {
@@ -90,7 +91,7 @@ func (a *App) runSessionWatcher() {
 			}
 			details := ev.Details
 			if ev.Offline {
-				if sum := probeHistorySummary(ev.Key); sum != "" {
+				if sum := probe.Summary(ev.Key); sum != "" {
 					details += " " + sum
 				}
 			}
@@ -100,10 +101,10 @@ func (a *App) runSessionWatcher() {
 		for k := range cur {
 			live[k] = true
 		}
-		pruneSessionProbeHistory(live)
+		probe.Prune(live)
 		for _, s := range cur {
 			k := session.Key(s)
-			if trailingProbeFailures(k, now) >= 3 {
+			if probe.TrailingFailures(k, now) >= 3 {
 				if !probeWarned[k] {
 					probeWarned[k] = true
 					a.appendEventC("warn", "client", "客户端隧道探测连续 3 次无响应："+session.EventMessage("探测异常", s), session.EventDetails(s))

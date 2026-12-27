@@ -13,6 +13,7 @@ import (
 	"router-vpn/internal/api"
 	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/probe"
 	"router-vpn/internal/service"
 )
 
@@ -691,21 +692,21 @@ func TestDefaultVersion(t *testing.T) {
 
 func TestProbeStats(t *testing.T) {
 	now := time.Now()
-	samples := []sessionProbeSample{
+	samples := []probe.Sample{
 		{At: now.Add(-30 * time.Second), OK: true, RTTms: 10},
 		{At: now.Add(-20 * time.Second), OK: false},
 		{At: now.Add(-10 * time.Second), OK: true, RTTms: 20},
 		{At: now.Add(-90 * time.Second), OK: false},
 	}
-	count, fails, loss, rtt := probeStats(samples, now)
+	count, fails, loss, rtt := probe.Stats(samples, now)
 	if count != 3 || fails != 1 {
-		t.Fatalf("probeStats count=%d fails=%d, want 3/1", count, fails)
+		t.Fatalf("probe.Stats count=%d fails=%d, want 3/1", count, fails)
 	}
 	if loss < 33 || loss > 34 {
-		t.Errorf("probeStats loss=%v, want ~33.3", loss)
+		t.Errorf("probe.Stats loss=%v, want ~33.3", loss)
 	}
 	if rtt != 15 {
-		t.Errorf("probeStats avgRtt=%v, want 15", rtt)
+		t.Errorf("probe.Stats avgRtt=%v, want 15", rtt)
 	}
 }
 
