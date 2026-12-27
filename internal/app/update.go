@@ -3,17 +3,15 @@ package app
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
+	"router-vpn/internal/update"
 	"strings"
 	"time"
 
@@ -29,23 +27,6 @@ var (
 	updateBinary  = envOrDefault("ROUTER_VPN_BINARY_PATH", filepath.Join(baseDir, "router-vpn"))
 )
 
-const updateAssetName = "router-vpn-linux-amd64"
-
-type UpdateStatus struct {
-	CurrentVersion  string `json:"current_version"`
-	LatestVersion   string `json:"latest_version"`
-	LatestTag       string `json:"latest_tag"`
-	ReleaseNotes    string `json:"release_notes"`
-	ReleaseURL      string `json:"release_url"`
-	PublishedAt     string `json:"published_at"`
-	CheckedAt       string `json:"checked_at"`
-	NextCheckAt     string `json:"next_check_at"`
-	UpdateAvailable bool   `json:"update_available"`
-	Error           string `json:"error,omitempty"`
-	Checking        bool   `json:"checking,omitempty"`
-	Applying        bool   `json:"applying,omitempty"`
-}
-
 type updateCacheFile struct {
 	LatestVersion string `json:"latest_version,omitempty"`
 	LatestTag     string `json:"latest_tag,omitempty"`
@@ -54,21 +35,6 @@ type updateCacheFile struct {
 	PublishedAt   string `json:"published_at,omitempty"`
 	CheckedAt     string `json:"checked_at,omitempty"`
 	Error         string `json:"error,omitempty"`
-}
-
-type githubRelease struct {
-	TagName     string `json:"tag_name"`
-	Name        string `json:"name"`
-	Body        string `json:"body"`
-	HTMLURL     string `json:"html_url"`
-	PublishedAt string `json:"published_at"`
-	Assets      []struct {
-		Name               string `json:"name"`
-		URL                string `json:"url"`
-		BrowserDownloadURL string `json:"browser_download_url"`
-		Digest             string `json:"digest"`
-		Size               int64  `json:"size"`
-	} `json:"assets"`
 }
 
 func loadUpdateCache() updateCacheFile {
@@ -87,61 +53,14 @@ func saveUpdateCache(c updateCacheFile) {
 	}
 }
 
-func normalizeVersion(v string) string {
-	v = strings.TrimSpace(v)
-	v = strings.TrimPrefix(v, "v")
-	v = strings.TrimPrefix(v, "V")
-	return v
-}
-
-func parseVersion(v string) ([3]int, bool) {
-	var out [3]int
-	parts := strings.Split(normalizeVersion(v), ".")
-	if len(parts) == 0 || len(parts) > 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		if p == "" {
-			return out, false
-		}
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
-}
-
-// isNewerVersion reports whether latest is numerically newer than current.
-func isNewerVersion(latest, current string) bool {
-	l, lok := parseVersion(latest)
-	c, cok := parseVersion(current)
-	if !lok || !cok {
-		return false
-	}
-	for i := 0; i < 3; i++ {
-		if l[i] != c[i] {
-			return l[i] > c[i]
-		}
-	}
-	return false
-}
-
-// nextMidnight returns the next local 00:00:00 strictly after now.
-func nextMidnight(now time.Time) time.Time {
-	y, m, d := now.Date()
-	return time.Date(y, m, d+1, 0, 0, 0, 0, now.Location())
-}
-
-func (a *App) updateStatus() UpdateStatus {
+func (a *App) updateStatus() update.Status {
 	now := time.Now()
 	a.updateMu.Lock()
 	st := a.update
 	a.updateMu.Unlock()
 	st.CurrentVersion = version
-	st.UpdateAvailable = st.LatestVersion != "" && isNewerVersion(st.LatestVersion, version)
-	st.NextCheckAt = nextMidnight(now).Format(time.RFC3339)
+	st.UpdateAvailable = st.LatestVersion != "" && update.IsNewerVersion(st.LatestVersion, version)
+	st.NextCheckAt = update.NextMidnight(now).Format(time.RFC3339)
 	return st
 }
 
@@ -158,7 +77,7 @@ func (a *App) startUpdateScheduler() {
 	}
 	go func() {
 		for {
-			wait := time.Until(nextMidnight(time.Now()))
+			wait := time.Until(update.NextMidnight(time.Now()))
 			if wait < time.Second {
 				wait = time.Second
 			}
@@ -179,14 +98,14 @@ func sameLocalDay(rfc3339 string, now time.Time) bool {
 	return y1 == y2 && m1 == m2 && d1 == d2
 }
 
-func (a *App) checkForUpdates() UpdateStatus {
+func (a *App) checkForUpdates() update.Status {
 	a.updateMu.Lock()
 	if a.update.Checking || a.update.Applying {
 		st := a.update
 		a.updateMu.Unlock()
 		st.CurrentVersion = version
-		st.UpdateAvailable = st.LatestVersion != "" && isNewerVersion(st.LatestVersion, version)
-		st.NextCheckAt = nextMidnight(time.Now()).Format(time.RFC3339)
+		st.UpdateAvailable = st.LatestVersion != "" && update.IsNewerVersion(st.LatestVersion, version)
+		st.NextCheckAt = update.NextMidnight(time.Now()).Format(time.RFC3339)
 		return st
 	}
 	a.update.Checking = true
@@ -211,12 +130,12 @@ func (a *App) checkForUpdates() UpdateStatus {
 	}
 	st.Error = ""
 	st.LatestTag = rel.TagName
-	st.LatestVersion = normalizeVersion(rel.TagName)
+	st.LatestVersion = update.NormalizeVersion(rel.TagName)
 	st.ReleaseNotes = rel.Body
 	st.ReleaseURL = rel.HTMLURL
 	st.PublishedAt = rel.PublishedAt
 	st.CurrentVersion = version
-	st.UpdateAvailable = isNewerVersion(st.LatestVersion, version)
+	st.UpdateAvailable = update.IsNewerVersion(st.LatestVersion, version)
 	a.update = st
 	a.updateMu.Unlock()
 
@@ -230,7 +149,7 @@ func (a *App) checkForUpdates() UpdateStatus {
 	return a.updateStatus()
 }
 
-func fetchLatestRelease() (*githubRelease, error) {
+func fetchLatestRelease() (*update.Release, error) {
 	url := strings.TrimRight(updateRepoAPI, "/") + "/releases/latest"
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -251,14 +170,14 @@ func fetchLatestRelease() (*githubRelease, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rel githubRelease
+	var rel update.Release
 	if err := json.Unmarshal(data, &rel); err != nil {
 		return nil, err
 	}
 	if rel.TagName == "" {
 		return nil, errors.New("Release 缺少版本号")
 	}
-	if _, ok := parseVersion(rel.TagName); !ok {
+	if _, ok := update.ParseVersion(rel.TagName); !ok {
 		return nil, fmt.Errorf("无法识别版本号 %q", rel.TagName)
 	}
 	return &rel, nil
@@ -298,7 +217,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	st := a.update
 	a.updateMu.Unlock()
 
-	if st.LatestVersion == "" || !isNewerVersion(st.LatestVersion, version) {
+	if st.LatestVersion == "" || !update.IsNewerVersion(st.LatestVersion, version) {
 		st = a.checkForUpdates()
 	}
 	if st.LatestVersion == "" {
@@ -309,7 +228,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		api.WriteAPIError(w, http.StatusBadRequest, "update.no_release", msg)
 		return
 	}
-	if !isNewerVersion(st.LatestVersion, version) {
+	if !update.IsNewerVersion(st.LatestVersion, version) {
 		api.WriteData(w, http.StatusOK, map[string]interface{}{
 			"ok": true, "restarting": false, "version": version,
 			"message": "当前已是最新版本",
@@ -322,7 +241,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		api.WriteAPIError(w, http.StatusBadGateway, "update.check_failed", "获取最新 Release 失败："+err.Error())
 		return
 	}
-	if normalizeVersion(rel.TagName) != st.LatestVersion {
+	if update.NormalizeVersion(rel.TagName) != st.LatestVersion {
 		// A new release appeared between check and apply; refuse to install an
 		// unexpected version and ask the user to refresh the check result.
 		a.checkForUpdates()
@@ -348,74 +267,26 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		a.updateMu.Lock()
 		a.update.Error = "更新失败：" + err.Error()
 		a.updateMu.Unlock()
-		a.appendEvent("error", "更新到 "+normalizeVersion(rel.TagName)+" 失败："+err.Error())
+		a.appendEvent("error", "更新到 "+update.NormalizeVersion(rel.TagName)+" 失败："+err.Error())
 		api.WriteAPIError(w, http.StatusInternalServerError, "update.apply_failed", "更新失败："+err.Error())
 		return
 	}
-	a.appendEvent("info", fmt.Sprintf("已安装新版本 %s，正在重启面板", normalizeVersion(rel.TagName)))
+	a.appendEvent("info", fmt.Sprintf("已安装新版本 %s，正在重启面板", update.NormalizeVersion(rel.TagName)))
 	api.WriteData(w, http.StatusOK, map[string]interface{}{
-		"ok": true, "restarting": true, "version": normalizeVersion(rel.TagName),
+		"ok": true, "restarting": true, "version": update.NormalizeVersion(rel.TagName),
 	})
 	schedulePanelRestart()
 }
 
-func releaseAsset(rel *githubRelease, name string) (url, digest string, ok bool) {
-	for _, asset := range rel.Assets {
-		if asset.Name != name {
-			continue
-		}
-		url = asset.BrowserDownloadURL
-		if url == "" {
-			url = asset.URL
-		}
-		return url, asset.Digest, url != ""
-	}
-	return "", "", false
-}
-
-// parseUpdateDigest 解析 GitHub Release 资产的 digest 字段（形如
-// "sha256:<64 位十六进制>"）。缺失、算法未知或格式不对一律拒绝：自更新必须校验
-// 摘要，不能因为上游没提供就跳过校验（Phase 4a）。
-func parseUpdateDigest(digest string) ([]byte, error) {
-	algo, hexPart, ok := strings.Cut(strings.TrimSpace(digest), ":")
-	if !ok || !strings.EqualFold(algo, "sha256") {
-		return nil, fmt.Errorf("Release 未提供可用的 sha256 摘要，拒绝安装更新包")
-	}
-	want, err := hex.DecodeString(strings.ToLower(strings.TrimSpace(hexPart)))
-	if err != nil || len(want) != sha256.Size {
-		return nil, fmt.Errorf("Release 提供的 sha256 摘要格式不正确，拒绝安装更新包")
-	}
-	return want, nil
-}
-
-// updateURLAllowed 拒绝从明文 http 下载更新包（防止 TLS 降级/中间人替换）。
-// 回环地址例外：单测和本机镜像都跑在 127.0.0.1，不涉及网络攻击面。
-func updateURLAllowed(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return fmt.Errorf("更新包下载地址无效")
-	}
-	switch u.Scheme {
-	case "https":
-		return nil
-	case "http":
-		switch u.Hostname() {
-		case "127.0.0.1", "::1", "localhost":
-			return nil
-		}
-	}
-	return fmt.Errorf("更新包下载地址必须使用 https（当前：%s）", u.Scheme)
-}
-
-func downloadAndInstallRelease(rel *githubRelease, binaryPath string) error {
-	assetURL, digest, ok := releaseAsset(rel, updateAssetName)
+func downloadAndInstallRelease(rel *update.Release, binaryPath string) error {
+	assetURL, digest, ok := update.ReleaseAsset(rel, update.AssetName)
 	if !ok {
-		return fmt.Errorf("Release %s 中找不到资产 %s", rel.TagName, updateAssetName)
+		return fmt.Errorf("Release %s 中找不到资产 %s", rel.TagName, update.AssetName)
 	}
-	if err := updateURLAllowed(assetURL); err != nil {
+	if err := update.URLAllowed(assetURL); err != nil {
 		return err
 	}
-	wantDigest, err := parseUpdateDigest(digest)
+	wantDigest, err := update.ParseDigest(digest)
 	if err != nil {
 		return err
 	}
@@ -465,20 +336,13 @@ func downloadAndInstallRelease(rel *githubRelease, binaryPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := validateUpdateBinary(data); err != nil {
+	if err := update.ValidateBinary(data); err != nil {
 		return err
 	}
 	if subtle.ConstantTimeCompare(h.Sum(nil), wantDigest) != 1 {
 		return fmt.Errorf("更新包校验失败（sha256 不匹配）")
 	}
 	return replaceBinary(tmp, binaryPath)
-}
-
-func validateUpdateBinary(data []byte) error {
-	if len(data) < 4 || string(data[:4]) != "\x7fELF" {
-		return errors.New("下载的文件不是有效的 ELF 二进制")
-	}
-	return nil
 }
 
 func replaceBinary(tmp, binaryPath string) error {

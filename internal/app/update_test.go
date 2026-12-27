@@ -8,46 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/update"
 	"strings"
 	"testing"
 	"time"
 
 	"router-vpn/internal/domain"
 )
-
-func TestIsNewerVersion(t *testing.T) {
-	cases := []struct {
-		latest, current string
-		want            bool
-	}{
-		{"1.2.0", "1.1.1", true},
-		{"v1.2.0", "1.1.1", true},
-		{"1.1.1", "1.1.1", false},
-		{"1.1.0", "1.1.1", false},
-		{"2.0.0", "1.9.9", true},
-		{"1.10.0", "1.9.0", true},
-		{"bad", "1.0.0", false},
-	}
-	for _, tc := range cases {
-		if got := isNewerVersion(tc.latest, tc.current); got != tc.want {
-			t.Errorf("isNewerVersion(%q,%q)=%v want %v", tc.latest, tc.current, got, tc.want)
-		}
-	}
-}
-
-func TestNextMidnight(t *testing.T) {
-	loc := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 12, 23, 23, 59, 30, 0, loc)
-	got := nextMidnight(now)
-	want := time.Date(2026, 12, 24, 0, 0, 0, 0, loc)
-	if !got.Equal(want) {
-		t.Fatalf("nextMidnight=%v want %v", got, want)
-	}
-	now = time.Date(2026, 12, 24, 0, 0, 0, 0, loc)
-	if got := nextMidnight(now); !got.Equal(time.Date(2026, 12, 25, 0, 0, 0, 0, loc)) {
-		t.Fatalf("midnight edge nextMidnight=%v", got)
-	}
-}
 
 func TestUpdateCheckUsesReleaseNotesAndCache(t *testing.T) {
 	oldAPI, oldCache := updateRepoAPI, updateCache
@@ -68,7 +35,7 @@ func TestUpdateCheckUsesReleaseNotesAndCache(t *testing.T) {
 			"html_url":     "https://github.com/zz3656/router-vpn/releases/tag/v9.8.7",
 			"published_at": "2026-12-24T00:00:00Z",
 			"assets": []map[string]interface{}{
-				{"name": updateAssetName, "browser_download_url": "http://example.invalid/bin", "digest": "sha256:abc"},
+				{"name": update.AssetName, "browser_download_url": "http://example.invalid/bin", "digest": "sha256:abc"},
 			},
 		})
 	}))
@@ -109,7 +76,7 @@ func TestReleaseAssetAndDigest(t *testing.T) {
 	defer srv.Close()
 	assetURL = srv.URL + "/download"
 
-	var rel githubRelease
+	var rel update.Release
 	rel.TagName = "v2.0.0"
 	rel.Assets = append(rel.Assets, struct {
 		Name               string `json:"name"`
@@ -117,7 +84,7 @@ func TestReleaseAssetAndDigest(t *testing.T) {
 		BrowserDownloadURL string `json:"browser_download_url"`
 		Digest             string `json:"digest"`
 		Size               int64  `json:"size"`
-	}{Name: updateAssetName, BrowserDownloadURL: assetURL, Digest: "sha256:" + hex.EncodeToString(sum[:])})
+	}{Name: update.AssetName, BrowserDownloadURL: assetURL, Digest: "sha256:" + hex.EncodeToString(sum[:])})
 
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "router-vpn")
@@ -172,15 +139,15 @@ func TestUpdateRequiresDigestAndHTTPS(t *testing.T) {
 	defer srv.Close()
 	assetURL := srv.URL + "/download"
 
-	mk := func(url, digest string) *githubRelease {
-		rel := &githubRelease{TagName: "v2.0.0"}
+	mk := func(url, digest string) *update.Release {
+		rel := &update.Release{TagName: "v2.0.0"}
 		rel.Assets = append(rel.Assets, struct {
 			Name               string `json:"name"`
 			URL                string `json:"url"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 			Digest             string `json:"digest"`
 			Size               int64  `json:"size"`
-		}{Name: updateAssetName, BrowserDownloadURL: url, Digest: digest})
+		}{Name: update.AssetName, BrowserDownloadURL: url, Digest: digest})
 		return rel
 	}
 	dir := t.TempDir()

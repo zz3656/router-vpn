@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"router-vpn/internal/session"
+	"router-vpn/internal/update"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +73,7 @@ type App struct {
 	applyUserFilesHook func(st domain.State) error
 
 	updateMu sync.Mutex
-	update   UpdateStatus
+	update   update.Status
 
 	// Short-lived caches for the 2-second status poll (systemctl show costs
 	// ~40ms per call). Generations are bumped on mutations so actions show up

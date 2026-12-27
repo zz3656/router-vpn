@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"router-vpn/internal/update"
 	"strconv"
 	"strings"
 	"syscall"
@@ -124,7 +125,7 @@ func serve() {
 	}
 	a.system = newSystemSamplerWithHistory(historyPath)
 	if cached := loadUpdateCache(); cached.CheckedAt != "" || cached.LatestVersion != "" {
-		a.update = UpdateStatus{
+		a.update = update.Status{
 			LatestVersion: cached.LatestVersion,
 			LatestTag:     cached.LatestTag,
 			ReleaseNotes:  cached.ReleaseNotes,
