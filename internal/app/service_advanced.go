@@ -14,128 +14,6 @@ import (
 	"router-vpn/internal/sysops"
 )
 
-// Extra config whitelists: only directives that cannot escalate privileges
-// (no script/plugin/up/down hooks, no auth/port/cipher overrides) are allowed.
-
-// normalizeExtraConfig validates and canonicalises additional config lines.
-// kind is "openvpn", "l2tp" or "wireguard".
-
-type serviceAdvancedRequest struct {
-	Port      int             `json:"port"`
-	PoolStart string          `json:"pool_start"`
-	PoolEnd   string          `json:"pool_end"`
-	Autostart *bool           `json:"autostart"`
-	LZO       *bool           `json:"lzo"`
-	Advanced  json.RawMessage `json:"advanced"`
-	// DryRun 只算变更与影响面（计划），不落盘、不写配置、不重启任何服务。
-	DryRun bool `json:"dry_run"`
-}
-
-// validateServicePortFor mirrors setServicePort's conflict checks without
-// mutating state.
-
-// mutateServiceAdvanced 把请求里的端口/地址池/LZO/高级参数落到 st（只改内存），
-// 返回变更标签。任何一步校验失败都会把 st 还原，调用方不会拿到改了一半的状态。
-// 纯函数式：既可以先在快照上试算（dry-run），也可以在 a.mu 里改真 state。
-func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedRequest) ([]string, error) {
-	old := *st
-	fail := func(err error) ([]string, error) {
-		*st = old
-		return nil, err
-	}
-	var changed []string
-
-	if req.Port != 0 {
-		cur := map[string]int{"openvpn": domain.OpenVPNPortOf(*st), "l2tp": domain.L2TPPortOf(*st), "wireguard": domain.WireGuardPortOf(*st)}[name]
-		if req.Port != cur {
-			if err := domain.ValidateServicePortFor(*st, name, req.Port); err != nil {
-				return fail(api.AsBadRequest("service.port", err))
-			}
-			switch name {
-			case "openvpn":
-				st.OpenVPNPort = req.Port
-			case "l2tp":
-				st.L2TPPort = req.Port
-			case "wireguard":
-				st.WireGuardPort = req.Port
-			}
-			changed = append(changed, "port")
-		}
-	}
-	if strings.TrimSpace(req.PoolStart) != "" || strings.TrimSpace(req.PoolEnd) != "" {
-		r, err := domain.ParsePoolRange(name, strings.TrimSpace(req.PoolStart), strings.TrimSpace(req.PoolEnd))
-		if err != nil {
-			return fail(api.AsBadRequest("service.pool", err))
-		}
-		curStart, curEnd := domain.PoolForService(*st, name)
-		if curStart != r.Start || curEnd != r.End {
-			switch name {
-			case "openvpn":
-				st.OpenVPNPoolStart, st.OpenVPNPoolEnd = r.Start, r.End
-			case "l2tp":
-				st.L2TPPoolStart, st.L2TPPoolEnd = r.Start, r.End
-			case "wireguard":
-				st.WGPoolStart, st.WGPoolEnd = r.Start, r.End
-			}
-			changed = append(changed, "pool")
-		}
-	}
-	if name == "openvpn" && req.LZO != nil {
-		if domain.OpenVPNLZOOf(*st) != *req.LZO {
-			v := *req.LZO
-			st.OpenVPNLZO = &v
-			changed = append(changed, "lzo")
-		}
-	}
-	if len(req.Advanced) > 0 && string(req.Advanced) != "null" {
-		switch name {
-		case "openvpn":
-			var in domain.OpenVPNAdvanced
-			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				return fail(api.BadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
-			}
-			norm, err := domain.NormalizeOpenVPNAdvanced(in)
-			if err != nil {
-				return fail(api.AsBadRequest("service.advanced", err))
-			}
-			before := st.OpenVPNAdvanced.Effective()
-			if diff := service.DiffLabels(before, norm); len(diff) > 0 {
-				st.OpenVPNAdvanced = norm
-				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
-			}
-		case "l2tp":
-			var in domain.L2TPAdvanced
-			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				return fail(api.BadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
-			}
-			norm, err := domain.NormalizeL2TPAdvanced(in)
-			if err != nil {
-				return fail(api.AsBadRequest("service.advanced", err))
-			}
-			before := st.L2TPAdvanced.Effective()
-			if diff := service.DiffLabels(before, norm); len(diff) > 0 {
-				st.L2TPAdvanced = norm
-				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
-			}
-		case "wireguard":
-			var in domain.WireGuardAdvanced
-			if err := json.Unmarshal(req.Advanced, &in); err != nil {
-				return fail(api.BadRequest("service.advanced", fmt.Sprintf("高级参数格式错误：%v", err)))
-			}
-			norm, err := domain.NormalizeWireGuardAdvanced(in)
-			if err != nil {
-				return fail(api.AsBadRequest("service.advanced", err))
-			}
-			before := st.WireGuardAdvanced.Effective()
-			if diff := service.DiffLabels(before, norm); len(diff) > 0 {
-				st.WireGuardAdvanced = norm
-				changed = append(changed, "advanced("+strings.Join(diff, ",")+")")
-			}
-		}
-	}
-	return changed, nil
-}
-
 // applyServiceAdvanced 保存某个协议的全部配置（端口、地址池、开机自启、LZO、
 // 高级参数）：先在快照上试算出变更，再生成计划；dry_run 只返回计划，不落盘、
 // 不写配置、不重启任何服务——试算用的是深拷贝快照，真 state 一个字节都没动，
@@ -144,12 +22,12 @@ func mutateServiceAdvanced(st *domain.State, name string, req serviceAdvancedReq
 // 真正执行时任何一步失败（写配置、重启、重启后起不来）都会把这次改过的字段与
 // 受管配置一起退回原值，运维不会留下「state 说新端口、配置还是旧端口」或者
 // 「配置已改、服务起不来」的现场。
-func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]string, sysops.Plan, error) {
+func (a *App) applyServiceAdvanced(name string, req service.AdvancedRequest) ([]string, sysops.Plan, error) {
 	if name != "openvpn" && name != "l2tp" && name != "wireguard" {
 		return nil, sysops.Plan{}, api.BadRequest("service.invalid", "未知服务")
 	}
 	trial := a.snapshot()
-	changed, err := mutateServiceAdvanced(&trial, name, req)
+	changed, err := service.MutateAdvanced(&trial, name, req)
 	if err != nil {
 		return nil, sysops.Plan{}, err
 	}
@@ -164,7 +42,7 @@ func (a *App) applyServiceAdvanced(name string, req serviceAdvancedRequest) ([]s
 	var before domain.State
 	mutate := func(st *domain.State) error {
 		before = *st
-		if _, err := mutateServiceAdvanced(st, name, req); err != nil {
+		if _, err := service.MutateAdvanced(st, name, req); err != nil {
 			*st = before
 			return err
 		}
@@ -207,7 +85,7 @@ func (a *App) handleServiceAdvanced(w http.ResponseWriter, r *http.Request, name
 		}
 		api.WriteData(w, http.StatusOK, resp)
 	case http.MethodPut:
-		var req serviceAdvancedRequest
+		var req service.AdvancedRequest
 		if err := api.DecodeJSONBody(w, r, &req); err != nil {
 			api.WriteErr(w, err)
 			return
@@ -259,7 +137,7 @@ func (a *App) handleOpenVPNFixCertOnly(w http.ResponseWriter, r *http.Request) {
 		api.WriteErr(w, api.AsInternal("service.advanced", err))
 		return
 	}
-	changed, plan, err := a.applyServiceAdvanced("openvpn", serviceAdvancedRequest{Advanced: raw})
+	changed, plan, err := a.applyServiceAdvanced("openvpn", service.AdvancedRequest{Advanced: raw})
 	if err != nil {
 		a.appendEventC("error", "service", fmt.Sprintf("服务 OpenVPN 一键改为仅客户端证书失败: %v", err), fmt.Sprintf("service=openvpn remote=%s", api.ClientIP(r)))
 		api.WriteErr(w, err)
