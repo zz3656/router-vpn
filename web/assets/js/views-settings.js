@@ -30,12 +30,12 @@ function renderSettings() {
       <div class="section-head"><h2>服务器设置</h2><span class="subtle">修改后保存会重写配置</span></div>
       <form id="settings-form" class="panel settings-form">
         <div class="settings-grid">
-          <div class="field">
+          <div class="field field-md">
             <label for="settings-host">公网访问地址</label>
             <input id="settings-host" type="text" value="${esc(host)}" placeholder="172.16.0.2" autocomplete="off" required>
             <span class="field-hint">IP 或域名，不含端口；用于客户端配置和 L2TP 本地标识。</span>
           </div>
-          <div class="field">
+          <div class="field field-md">
             <label for="settings-dns">DNS 服务器</label>
             <input id="settings-dns" type="text" value="${esc(dns)}" placeholder="223.5.5.5, 119.29.29.29" autocomplete="off" required>
             <span class="field-hint">IPv4，逗号或空格分隔，最多 4 个。</span>

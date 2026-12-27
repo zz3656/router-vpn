@@ -1,5 +1,5 @@
 import { esc, fmtBytes, fmtTime, rateToKbps, kbpsToMbpsText, rateUnitOptions } from './pure.js';
-import { S, protocolName, $, showToast, copyText, api, loadData } from './core.js';
+import { S, protocolName, $, showToast, copyText, api, apiText, loadData } from './core.js';
 import { VPN_SERVICE_LABELS, userServices, serviceChecksHtml, fmtMoney, fmtDuration } from './dashboard.js';
 import { generateRandomPassword, generateRandomPSK } from './random.js';
 import { billingRuleById, normalizeBillingCycleMode, billingCycleText, billingCycleOptions, convertRateInput, billingRuleSummary, billingRuleOptions } from './views-billing.js';
@@ -76,7 +76,7 @@ function renderUserDrawer(user) {
       </div>
       <div class="drawer-section">
         <h3>备注</h3>
-        <div class="field"><label for="user-note">备注信息</label><input id="user-note" maxlength="100" autocomplete="off" value="${esc(user.note || '')}" placeholder="例如：客户姓名 / 用途 / 到期说明"></div>
+        <div class="field field-md"><label for="user-note">备注信息</label><input id="user-note" maxlength="100" autocomplete="off" value="${esc(user.note || '')}" placeholder="例如：客户姓名 / 用途 / 到期说明"></div>
       </div>
     </div>
     <div class="drawer-panel" data-drawer-panel="billing" hidden>
@@ -95,7 +95,7 @@ function renderUserDrawer(user) {
           <div class="subtle" id="bill-rule-summary">${esc(ruleSummary)}</div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="bill-cycle-mode">套餐类型 / 周期</label><select id="bill-cycle-mode"${ruleLocked}>${billingCycleOptions(cycleMode)}</select></div>
+          <div class="field field-md"><label for="bill-cycle-mode">套餐类型 / 周期</label><select id="bill-cycle-mode"${ruleLocked}>${billingCycleOptions(cycleMode)}</select></div>
           <div class="field field-sm" id="bill-cycle-days-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-days">自定义天数</label><input id="bill-cycle-days" type="number" min="1" max="366" step="1" value="${esc(cycleDays)}"${ruleLocked}><span class="field-hint">1-366</span></div>
         </div>
         <div class="field field-sm" id="bill-cycle-anchor-wrap" ${cycleMode === 'custom' ? '' : 'hidden'}><label for="bill-cycle-anchor">自定义周期起始日</label><input id="bill-cycle-anchor" type="date" value="${esc(cycleAnchor)}"${ruleLocked}><span class="field-hint">留空自动设为今天</span></div>
@@ -104,8 +104,8 @@ function renderUserDrawer(user) {
           <div class="field field-sm"><label for="bill-price">流量单价</label><input id="bill-price" type="number" min="0" step="0.01" value="${esc(priceYuan)}"${ruleLocked}><span class="field-hint">元/GiB，0 = 不按金额扣费</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="bill-upload">上行限制</label><div class="unit-input"><input id="bill-upload" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(uploadKbps))}"${ruleLocked}><select id="bill-upload-unit" data-prev-unit="mbps" aria-label="上行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
-          <div class="field"><label for="bill-download">下行限制</label><div class="unit-input"><input id="bill-download" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(downloadKbps))}"${ruleLocked}><select id="bill-download-unit" data-prev-unit="mbps" aria-label="下行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
+          <div class="field field-md"><label for="bill-upload">上行限制</label><div class="unit-input"><input id="bill-upload" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(uploadKbps))}"${ruleLocked}><select id="bill-upload-unit" data-prev-unit="mbps" aria-label="上行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
+          <div class="field field-md"><label for="bill-download">下行限制</label><div class="unit-input"><input id="bill-download" type="number" min="0" step="1" value="${esc(kbpsToMbpsText(downloadKbps))}"${ruleLocked}><select id="bill-download-unit" data-prev-unit="mbps" aria-label="下行限速单位"${ruleLocked}>${rateUnitOptions('mbps')}</select></div><span class="field-hint">0 = 不限速</span></div>
         </div>
         <div class="subtle">按双向流量累计；到达配额自动停用，新周期自动恢复（配额）或充值后恢复（余额）。周期/配额/限速的修改随底部“保存更改”提交。</div>
       </div>
@@ -162,13 +162,13 @@ function renderUserDrawer(user) {
         <h3>下载和密钥</h3>
         <div class="actions-inline">
           ${openAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/openvpn">OpenVPN 配置</a>` : '<span class="muted">OpenVPN 未开通</span>'}
-          ${wgAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a><button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>` : '<span class="muted">WireGuard 未开通</span>'}
+          ${wgAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a><button type="button" id="copy-wg-config-btn">复制 WG 配置</button><button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>` : '<span class="muted">WireGuard 未开通</span>'}
         </div>
         <div class="subtle">${wgAllowed ? '重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
       </div>
       <div class="drawer-section">
         <h3>订阅链接</h3>
-        <div class="field"><label for="sub-url">公开订阅地址</label>
+        <div class="field field-lg"><label for="sub-url">公开订阅地址</label>
           <div class="password-input-line"><input id="sub-url" type="text" readonly value="${esc(S.drawerSub && S.drawerSub.username === user.username ? S.drawerSub.url : '')}" placeholder="${user.has_subscription ? '已生成订阅令牌（令牌只在生成时显示一次）' : '尚未生成订阅链接'}"><button type="button" id="sub-copy-btn">复制</button></div>
           <span class="field-hint">客户端凭它拉取配置，不需要登录面板。</span>
         </div>
@@ -219,6 +219,7 @@ function renderUserDrawer(user) {
   if (resetRandomPSKBtn) resetRandomPSKBtn.addEventListener('click', () => {
     $('#reset-l2tp-psk-input').value = generateRandomPSK();
   });
+  if ($('#copy-wg-config-btn')) $('#copy-wg-config-btn').addEventListener('click', copyUserWGConfig);
   if ($('#reset-wg-btn')) $('#reset-wg-btn').addEventListener('click', resetUserWG);
   const billingMode = $('#bill-cycle-mode');
   if (billingMode) billingMode.addEventListener('change', syncBillingCycleFields);
@@ -630,6 +631,24 @@ async function copySubscriptionUrl() {
   showToast(ok ? '订阅链接已复制' : '复制失败，请手动选择地址复制', ok ? 'success' : 'error');
 }
 
+async function copyUserWGConfig() {
+  if (!S.drawer || !S.drawer.username) return;
+  const btn = $('#copy-wg-config-btn');
+  drawerError('');
+  if (btn) btn.disabled = true;
+  try {
+    const text = await apiText('/api/users/' + encodeURIComponent(S.drawer.username) + '/wireguard');
+    if (!text.trim()) { showToast('WireGuard 配置为空', 'error'); return; }
+    const ok = await copyText(text);
+    showToast(ok ? 'WireGuard 配置已复制' : '复制失败，请下载配置文件', ok ? 'success' : 'error');
+  } catch (err) {
+    drawerError(err.message);
+    showToast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function resetUserWG() {
   if (!S.drawer || !S.drawer.username) return;
   const username = S.drawer.username;
@@ -683,6 +702,7 @@ export {
   rotateSubscription,
   revokeSubscription,
   copySubscriptionUrl,
+  copyUserWGConfig,
   resetUserWG,
   deleteUser,
 };

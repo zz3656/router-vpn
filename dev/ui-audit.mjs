@@ -368,13 +368,15 @@ const metricsExpression = `(() => {
   const fields = [...document.querySelectorAll('input, select, textarea')].filter((el) => !['checkbox', 'radio', 'hidden'].includes(el.type || '') && isVis(el)).map((el) => {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     const f = el.closest('.field');
+    const fc = f ? String(f.className || '').trim().slice(0, 80) : '';
     const c = el.closest('.password-input-line, .unit-input, .copy-row, .search, .field, form, .panel');
     const cr = c ? c.getBoundingClientRect() : null;
     const lbl = f && f.querySelector('label') ? f.querySelector('label').innerText.trim().slice(0, 22) : (el.getAttribute('aria-label') || '');
     return {
       id: el.id || '', type: el.type || el.tagName.toLowerCase(), ph: (el.getAttribute('placeholder') || '').slice(0, 26),
       lbl, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, fs: cs.fontSize,
-      cw: cr ? Math.round(cr.width) : 0, c: c ? String(c.className || '').trim().slice(0, 40) : '', loc: where(el)
+      cw: cr ? Math.round(cr.width) : 0, c: c ? String(c.className || '').trim().slice(0, 40) : '',
+      fc, ex: !!el.closest('.command-dialog'), loc: where(el)
     };
   });
   const toggles = [...document.querySelectorAll('input[type="checkbox"], input[type="radio"]')].filter(isVis).map((el) => {
@@ -479,17 +481,35 @@ async function main() {
       console.log(`  class="${cls}"`);
       [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).forEach(([k, n]) => console.log(`    ${n}x ${k}`));
     }
-    console.log('\n=== wide fields (>420px) ===');
+    console.log('\n=== field width tiers (sm<=180 / md<=380 / lg<=480) ===');
+    const tierLimits = { sm: 180, md: 380, lg: 480 };
+    const tierCounts = { sm: 0, md: 0, lg: 0, none: 0, exempt: 0, inline: 0 };
+    const fieldIssues = [];
     const seen = new Set();
     for (const c of report.cases) {
       for (const f of c.metrics.fields) {
-        if (f.w <= 420) continue;
-        const key = `${f.id}|${f.ph}|${f.lbl}|${Math.round(f.w)}`;
+        const fc = f.fc || '';
+        // 宽度档位只约束 .field 容器内的输入控件；工具栏/刷新条等行内控件由各自组件决定宽度
+        if (!/\bfield\b/.test(fc)) { tierCounts.inline++; continue; }
+        const tier = /\bfield-sm\b/.test(fc) ? 'sm' : /\bfield-md\b/.test(fc) ? 'md' : /\bfield-lg\b/.test(fc) ? 'lg' : 'none';
+        if (f.ex) { tierCounts.exempt++; continue; }
+        tierCounts[tier]++;
+        let issue = '';
+        if (tier === 'none') issue = '未声明宽度档位（直接输入控件应使用 .field-sm/.field-md/.field-lg）';
+        else if (f.w > tierLimits[tier] + 0.5) issue = `超出 .field-${tier} 上限 ${tierLimits[tier]}px`;
+        if (!issue) continue;
+        const key = `${f.id}|${f.ph}|${f.lbl}|${Math.round(f.w)}|${tier}|${issue}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        console.log(`  ${c.name}: ${f.id || f.type} "${f.lbl || f.ph}" w=${f.w} cw=${f.cw} h=${f.h} in ${f.loc}`);
+        const row = { case: c.name, id: f.id, type: f.type, label: f.lbl || f.ph, width: f.w, containerWidth: f.cw, fieldClass: fc, tier, issue, loc: f.loc };
+        fieldIssues.push(row);
+        console.log(`  ${c.name}: ${f.id || f.type} "${f.lbl || f.ph}" w=${f.w} cw=${f.cw} class="${fc}" → ${issue} in ${f.loc}`);
       }
     }
+    console.log(`field tier summary: ${fieldIssues.length} issue(s); sm=${tierCounts.sm} md=${tierCounts.md} lg=${tierCounts.lg} none=${tierCounts.none} exempt(search)=${tierCounts.exempt} inline(no .field)=${tierCounts.inline}`);
+    if (!fieldIssues.length) console.log('  all declared fields within their width tier.');
+    report.fieldViolations = fieldIssues;
+    fs.writeFileSync(path.join(outDir, 'audit-report.json'), JSON.stringify(report, null, 1));
     console.log('\n=== checkbox / radio label boxes > 44px high ===');
     const seenT = new Set();
     for (const c of report.cases) {

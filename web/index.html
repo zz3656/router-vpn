@@ -69,15 +69,15 @@
       <h1>登录</h1>
       <p class="lead">使用管理员账号管理 VPN 服务、用户和接入配置。</p>
       <form class="login-form" id="login-form">
-        <div class="field">
+        <div class="field field-md">
           <label for="login-username">管理员账号</label>
           <input id="login-username" name="username" autocomplete="username" required autofocus>
         </div>
-        <div class="field">
+        <div class="field field-md">
           <label for="login-password">密码</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" required>
         </div>
-        <div class="field" id="login-totp-field" hidden>
+        <div class="field field-md" id="login-totp-field" hidden>
           <label for="login-totp">两步验证码</label>
           <input id="login-totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code" placeholder="身份验证器 App 的 6 位验证码">
         </div>
@@ -225,15 +225,15 @@
     <form id="password-form">
       <h2 id="password-dialog-title">修改管理员密码</h2>
       <p>修改后，其他已登录的管理员会话会失效。</p>
-      <div class="field">
+      <div class="field field-md">
         <label for="old-password">当前密码</label>
         <input id="old-password" type="password" autocomplete="current-password" required>
       </div>
-      <div class="field">
+      <div class="field field-md">
         <label for="new-password">新密码</label>
         <input id="new-password" type="password" autocomplete="new-password" required>
       </div>
-      <div class="field">
+      <div class="field field-md">
         <label for="confirm-password">确认新密码</label>
         <input id="confirm-password" type="password" autocomplete="new-password" required>
       </div>
@@ -250,14 +250,14 @@
       <h2 id="totp-dialog-title">管理员两步验证</h2>
       <div id="totp-password-step" class="totp-step">
         <p>开启后登录面板需要「密码 + 身份验证器 App 的 6 位动态验证码」。请先输入当前管理员密码生成绑定密钥。</p>
-        <div class="field">
+        <div class="field field-md">
           <label for="totp-password">当前密码</label>
           <input id="totp-password" type="password" autocomplete="current-password">
         </div>
       </div>
       <div id="totp-enable-step" class="totp-step" hidden>
         <p>在身份验证器 App（如 Google Authenticator、Microsoft Authenticator、1Password 等）中手动添加以下密钥，或复制 otpauth 链接导入；然后输入 App 显示的 6 位验证码完成绑定。</p>
-        <div class="field">
+        <div class="field field-md">
           <label for="totp-secret">绑定密钥</label>
           <div class="password-input-line">
             <input id="totp-secret" type="text" readonly spellcheck="false" autocomplete="off">
@@ -265,7 +265,7 @@
           </div>
           <span class="field-hint">密钥只显示这一次，关闭弹窗后需重新输入密码生成。</span>
         </div>
-        <div class="field">
+        <div class="field field-md">
           <label for="totp-uri">otpauth 链接</label>
           <div class="password-input-line">
             <input id="totp-uri" type="text" readonly spellcheck="false" autocomplete="off">
@@ -279,7 +279,7 @@
       </div>
       <div id="totp-disable-step" class="totp-step" hidden>
         <p>关闭后登录只需要管理员密码。请输入当前密码和身份验证器 App 的 6 位验证码确认关闭。</p>
-        <div class="field">
+        <div class="field field-md">
           <label for="totp-disable-password">当前密码</label>
           <input id="totp-disable-password" type="password" autocomplete="current-password">
         </div>

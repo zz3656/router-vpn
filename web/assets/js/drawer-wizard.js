@@ -59,8 +59,8 @@ function renderAddWizard() {
     panel = `<div class="drawer-section">
         <h3>填写接入凭据</h3>
         <div class="field-row">
-          <div class="field"><label for="wizard-username">用户名</label><input id="wizard-username" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(w.username)}"></div>
-          <div class="field"><label for="wizard-password">密码</label><div class="password-input-line"><input id="wizard-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(w.password)}"></div></div>
+          <div class="field field-md"><label for="wizard-username">用户名</label><input id="wizard-username" autocomplete="off" placeholder="2-32 位字母、数字、下划线、点或横线" value="${esc(w.username)}"></div>
+          <div class="field field-md"><label for="wizard-password">密码</label><div class="password-input-line"><input id="wizard-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白和引号" value="${esc(w.password)}"></div></div>
         </div>
         ${l2tp ? `<div class="field field-md"><label for="wizard-psk">L2TP 预共享密钥</label><div class="password-input-line"><input id="wizard-psk" type="password" autocomplete="off" placeholder="8-64 位，不含空白、引号或反斜杠" value="${esc(w.psk)}"><button type="button" id="wizard-psk-toggle">显示</button></div><div class="subtle">已选择 L2TP/IPsec，该用户的 L2TP 拨号需使用这个预共享密钥。</div></div>` : '<div class="subtle">所选协议无需再填其他凭据：OpenVPN 会自动生成独立 CA 与客户端证书，WireGuard 会自动生成密钥。</div>'}
         <div class="actions-inline"><button type="button" id="wizard-random">随机生成</button><span class="subtle">一次生成用户名、密码${l2tp ? '和 PSK' : ''}。</span></div>

@@ -106,8 +106,8 @@ import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.
         const needPw = !!d.initial_password;
         const pwBlock = (needPw || st.reconfigure)
           ? `<p class="subtle">${needPw ? '当前使用的是安装时随机生成的管理员密码，请设置一个新密码。' : '如需修改管理员密码请填写，留空则保持当前密码。'}</p>
-               <div class="field"><label for="setup-new-password">新管理员密码</label><input id="setup-new-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白/引号/反斜杠${needPw ? '' : '，留空保持'}" ${needPw ? 'required' : ''}></div>
-               <div class="field"><label for="setup-new-password2">确认新密码</label><input id="setup-new-password2" type="password" autocomplete="new-password" ${needPw ? 'required' : ''}></div>`
+               <div class="field field-md"><label for="setup-new-password">新管理员密码</label><input id="setup-new-password" type="password" autocomplete="new-password" placeholder="4-64 位，不含空白/引号/反斜杠${needPw ? '' : '，留空保持'}" ${needPw ? 'required' : ''}></div>
+               <div class="field field-md"><label for="setup-new-password2">确认新密码</label><input id="setup-new-password2" type="password" autocomplete="new-password" ${needPw ? 'required' : ''}></div>`
           : `<p class="subtle">管理员密码已设置。</p>`;
         html = `<form id="setup-step1-form" autocomplete="off">
           <h2>第 1 步 · 管理员密码与安全入口</h2>
@@ -137,8 +137,8 @@ import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.
           <p class="subtle">已有 ${st.rules.length} 条规则（含系统默认规则）。可在这里再加一条，也可以留空直接点「下一步」。</p>
           ${st.addedRule ? `<div class="notice setup-ok">已添加规则「${esc(st.addedRule)}」，可继续添加或进入下一步。</div>` : ''}
           <div class="field-row">
-            <div class="field"><label for="setup-rule-name">规则名称</label><input id="setup-rule-name" type="text" placeholder="如 月付 100G" autocomplete="off"></div>
-            <div class="field"><label for="setup-rule-cycle">周期</label><select id="setup-rule-cycle">
+            <div class="field field-md"><label for="setup-rule-name">规则名称</label><input id="setup-rule-name" type="text" placeholder="如 月付 100G" autocomplete="off"></div>
+            <div class="field field-md"><label for="setup-rule-cycle">周期</label><select id="setup-rule-cycle">
               <option value="month">每月</option><option value="quarter">每季</option><option value="year">每年</option><option value="week">每周</option><option value="custom">自定义天数</option><option value="none">不限周期（流量套餐）</option>
             </select></div>
             <div class="field field-sm" id="setup-rule-days-field" hidden><label for="setup-rule-days">自定义天数</label><input id="setup-rule-days" type="number" min="1" max="366" step="1" value="30"><span class="field-hint">1-366</span></div>
@@ -148,8 +148,8 @@ import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.
             <div class="field field-sm"><label for="setup-rule-price">单价</label><input id="setup-rule-price" type="number" min="0" step="0.01" value="0"><span class="field-hint">元/GB，0 = 不计费</span></div>
           </div>
           <div class="field-row">
-            <div class="field"><label for="setup-rule-up">上行限速</label><div class="unit-input"><input id="setup-rule-up" type="number" min="0" step="0.1" value="0"><select id="setup-rule-up-unit">${rateUnitOptions('Mbps')}</select></div><span class="field-hint">0 = 不限</span></div>
-            <div class="field"><label for="setup-rule-down">下行限速</label><div class="unit-input"><input id="setup-rule-down" type="number" min="0" step="0.1" value="0"><select id="setup-rule-down-unit">${rateUnitOptions('Mbps')}</select></div><span class="field-hint">0 = 不限</span></div>
+            <div class="field field-md"><label for="setup-rule-up">上行限速</label><div class="unit-input"><input id="setup-rule-up" type="number" min="0" step="0.1" value="0"><select id="setup-rule-up-unit">${rateUnitOptions('Mbps')}</select></div><span class="field-hint">0 = 不限</span></div>
+            <div class="field field-md"><label for="setup-rule-down">下行限速</label><div class="unit-input"><input id="setup-rule-down" type="number" min="0" step="0.1" value="0"><select id="setup-rule-down-unit">${rateUnitOptions('Mbps')}</select></div><span class="field-hint">0 = 不限</span></div>
           </div>
           <div class="setup-actions">
             <button type="button" id="setup-rule-add" class="push-left">添加这条规则</button>
@@ -165,8 +165,8 @@ import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.
           <p class="subtle">创建后会开放已启用的协议：${enabledKeys.map((k) => esc(protocolName[k])).join('、') || '无'}。也可以留空直接点「完成」，稍后在「用户」页添加。</p>
           ${st.addedUser ? `<div class="notice setup-ok">已创建测试用户「${esc(st.addedUser)}」，认证信息可在「用户」页一键复制。</div>` : ''}
           <div class="field-row">
-            <div class="field"><label for="setup-user-name">用户名</label><input id="setup-user-name" type="text" placeholder="2-32 位字母/数字/_ . -" autocomplete="off"></div>
-            <div class="field"><label for="setup-user-pass">密码</label><input id="setup-user-pass" type="text" placeholder="4-64 位" autocomplete="off" value="${esc(st.userPass || '')}"></div>
+            <div class="field field-md"><label for="setup-user-name">用户名</label><input id="setup-user-name" type="text" placeholder="2-32 位字母/数字/_ . -" autocomplete="off"></div>
+            <div class="field field-md"><label for="setup-user-pass">密码</label><input id="setup-user-pass" type="text" placeholder="4-64 位" autocomplete="off" value="${esc(st.userPass || '')}"></div>
           </div>
           <div class="actions-inline">
             <button type="button" id="setup-user-gen">随机生成</button>
@@ -174,7 +174,7 @@ import { S, serviceDefs, protocolName, $, api, showApp, loadData } from './core.
           </div>
           <div class="field field-md"><label for="setup-user-rule">计费规则</label><select id="setup-user-rule"><option value="">不绑定规则（不限量）</option>${st.rules.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}</select></div>
           ${es.l2tp ? `<div class="field field-md"><label for="setup-user-l2tp-psk">该用户 L2TP 预共享密钥</label><input id="setup-user-l2tp-psk" type="text" spellcheck="false" autocomplete="off" value="${esc(st.userPSK || setupRandomPSK())}"><span class="field-hint">8-64 位</span></div>` : ''}
-          <div class="field"><label for="setup-user-note">备注</label><input id="setup-user-note" type="text" placeholder="如 测试账号" autocomplete="off"><span class="field-hint">可选</span></div>
+          <div class="field field-md"><label for="setup-user-note">备注</label><input id="setup-user-note" type="text" placeholder="如 测试账号" autocomplete="off"><span class="field-hint">可选</span></div>
           <div class="setup-actions">
             <button type="button" id="setup-user-add" class="push-left">添加这个用户</button>
             <button type="button" id="setup-step4-back">上一步</button>

@@ -89,22 +89,22 @@ import { confirmDialog } from './dialogs.js';
       return `<div class="drawer-section">
         <h3>协议与认证</h3>
         <div class="field-row">
-          <div class="field"><label for="adv-proto">隧道协议</label><select id="adv-proto">
+          <div class="field field-md"><label for="adv-proto">隧道协议</label><select id="adv-proto">
             ${opt('udp', 'UDP（默认）', v.proto, 'udp')}
             ${opt('tcp', 'TCP（客户端需选 TCP）', v.proto, 'udp')}
           </select></div>
-          <div class="field"><label for="adv-topology">拓扑</label><select id="adv-topology">
+          <div class="field field-md"><label for="adv-topology">拓扑</label><select id="adv-topology">
             ${opt('subnet', 'subnet（默认）', v.topology, 'subnet')}
             ${opt('net30', 'net30（老客户端兼容）', v.topology, 'subnet')}
           </select></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-tls-mode">TLS 认证方式</label><select id="adv-tls-mode">
+          <div class="field field-md"><label for="adv-tls-mode">TLS 认证方式</label><select id="adv-tls-mode">
             ${opt('tls-auth', 'tls-auth（静态密钥，默认）', v.tls_mode, 'tls-auth')}
             ${opt('tls-crypt', 'tls-crypt（静态密钥，更强）', v.tls_mode, 'tls-auth')}
             ${opt('off', '关闭（不推荐）', v.tls_mode, 'tls-auth')}
           </select></div>
-          <div class="field"><label for="adv-verify">客户端证书校验</label><select id="adv-verify">
+          <div class="field field-md"><label for="adv-verify">客户端证书校验</label><select id="adv-verify">
             ${opt('require', 'require（必须带客户端证书，默认）', v.verify_client_cert, 'require')}
             ${opt('none', 'none（仅账号密码，兼容爱快默认）', v.verify_client_cert, 'require')}
           </select></div>
@@ -122,11 +122,11 @@ import { confirmDialog } from './dialogs.js';
         <div class="field field-md"><label for="adv-cipher">加密算法</label><select id="adv-cipher">${cipherOptions}</select>
           <span class="field-hint">服务端只提供选中的这一种（data-ciphers），客户端必须选同一算法；爱快客户端在「加密算法」下拉里选同名算法。</span></div>
         <div class="field-row">
-          <div class="field"><label for="adv-auth-digest">认证摘要</label><select id="adv-auth-digest">
+          <div class="field field-md"><label for="adv-auth-digest">认证摘要</label><select id="adv-auth-digest">
             ${opt('SHA256', 'SHA256（默认）', v.auth_digest, 'SHA256')}
             ${opt('SHA1', 'SHA1（仅老客户端兼容）', v.auth_digest, 'SHA256')}
           </select></div>
-          <div class="field"><label for="adv-tls-version">TLS 最低版本</label><select id="adv-tls-version">
+          <div class="field field-md"><label for="adv-tls-version">TLS 最低版本</label><select id="adv-tls-version">
             ${opt('1.2', '1.2（默认）', v.tls_version_min, '1.2')}
             ${opt('1.3', '1.3', v.tls_version_min, '1.2')}
           </select></div>
@@ -156,13 +156,13 @@ import { confirmDialog } from './dialogs.js';
       </div>
       <div class="drawer-section">
         <h3>推送</h3>
-        <div class="field"><label for="adv-push-dns">推送 DNS</label><textarea id="adv-push-dns" rows="2" placeholder="223.5.5.5">${esc((v.push_dns || []).join('\n'))}</textarea><span class="field-hint">每行一条，留空 = 使用「设置」页的 DNS</span></div>
-        <div class="field"><label for="adv-push-routes">推送路由</label><textarea id="adv-push-routes" rows="2" placeholder="192.168.10.0/24">${esc((v.push_routes || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，如 192.168.10.0/24</span></div>
+        <div class="field field-lg"><label for="adv-push-dns">推送 DNS</label><textarea id="adv-push-dns" rows="2" placeholder="223.5.5.5">${esc((v.push_dns || []).join('\n'))}</textarea><span class="field-hint">每行一条，留空 = 使用「设置」页的 DNS</span></div>
+        <div class="field field-lg"><label for="adv-push-routes">推送路由</label><textarea id="adv-push-routes" rows="2" placeholder="192.168.10.0/24">${esc((v.push_routes || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，如 192.168.10.0/24</span></div>
         <div class="subtle">爱快客户端需勾上「服务器路由推送」才会接受推送路由。</div>
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
-        <div class="field"><label for="adv-extra-config">OpenVPN 服务端额外指令</label><textarea id="adv-extra-config" rows="3" spellcheck="false" placeholder="tcp-queue-limit 64">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条，留空 = 无</span></div>
+        <div class="field field-lg"><label for="adv-extra-config">OpenVPN 服务端额外指令</label><textarea id="adv-extra-config" rows="3" spellcheck="false" placeholder="tcp-queue-limit 64">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条，留空 = 无</span></div>
         <div class="subtle">白名单：tcp-queue-limit、mtu-disc、mssfix、fragment、sndbuf、rcvbuf、txqueuelen、link-mtu、socket-flags、replay-window。脚本/插件/端口/认证类指令会被拒绝（已有字段或被面板校验管）。</div>
       </div>`;
     }
@@ -179,12 +179,12 @@ import { confirmDialog } from './dialogs.js';
           <div class="field field-sm"><label for="adv-l2tp-mru">MRU</label><input id="adv-l2tp-mru" type="number" min="1000" max="1500" step="1" value="${esc(String(v.mru || 1400))}"><span class="field-hint">1000–1500</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-dns1">首选 DNS</label><input id="adv-l2tp-dns1" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 114.114.114.114" value="${esc(dns[0] || '')}"><span class="field-hint">留空 = 使用「设置」页的 DNS</span></div>
-          <div class="field"><label for="adv-l2tp-dns2">备选 DNS</label><input id="adv-l2tp-dns2" type="text" inputmode="decimal" autocomplete="off" value="${esc(dns[1] || '')}"><span class="field-hint">可选</span></div>
+          <div class="field field-md"><label for="adv-l2tp-dns1">首选 DNS</label><input id="adv-l2tp-dns1" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 114.114.114.114" value="${esc(dns[0] || '')}"><span class="field-hint">留空 = 使用「设置」页的 DNS</span></div>
+          <div class="field field-md"><label for="adv-l2tp-dns2">备选 DNS</label><input id="adv-l2tp-dns2" type="text" inputmode="decimal" autocomplete="off" value="${esc(dns[1] || '')}"><span class="field-hint">可选</span></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="adv-l2tp-local-id">本地标识</label><input id="adv-l2tp-local-id" type="text" maxlength="64" placeholder="留空 = 不校验标识" value="${esc(v.local_id || '')}"><span class="field-hint">ipsec leftid，可选</span></div>
-          <div class="field"><label for="adv-l2tp-remote-id">对方标识</label><input id="adv-l2tp-remote-id" type="text" maxlength="64" placeholder="留空 = 客户端标识任意" value="${esc(v.remote_id || '')}"><span class="field-hint">ipsec rightid，可选</span></div>
+          <div class="field field-md"><label for="adv-l2tp-local-id">本地标识</label><input id="adv-l2tp-local-id" type="text" maxlength="64" placeholder="留空 = 不校验标识" value="${esc(v.local_id || '')}"><span class="field-hint">ipsec leftid，可选</span></div>
+          <div class="field field-md"><label for="adv-l2tp-remote-id">对方标识</label><input id="adv-l2tp-remote-id" type="text" maxlength="64" placeholder="留空 = 客户端标识任意" value="${esc(v.remote_id || '')}"><span class="field-hint">ipsec rightid，可选</span></div>
         </div>
         <div class="subtle">爱快 L2TP 客户端里的「本地标识 / 对方标识」就是这两项：我们填「本地标识」= 客户端里的「对方标识」，我们填「对方标识」= 客户端里的「本地标识」。留空不加限制（保持现状）。</div>
       </div>
@@ -204,13 +204,13 @@ import { confirmDialog } from './dialogs.js';
       </div>
       <div class="drawer-section">
         <h3>IPsec 提议</h3>
-        <div class="field"><label for="adv-l2tp-ike">IKE 提案</label><input id="adv-l2tp-ike" type="text" spellcheck="false" placeholder="${ikeDefault}" value="${esc(v.ike_suites || '')}"><span class="field-hint">ike=，算法用逗号分隔，! 表示强制</span></div>
-        <div class="field"><label for="adv-l2tp-esp">ESP 提案</label><input id="adv-l2tp-esp" type="text" spellcheck="false" placeholder="${espDefault}" value="${esc(v.esp_suites || '')}"><span class="field-hint">esp=</span></div>
+        <div class="field field-lg"><label for="adv-l2tp-ike">IKE 提案</label><input id="adv-l2tp-ike" type="text" spellcheck="false" placeholder="${ikeDefault}" value="${esc(v.ike_suites || '')}"><span class="field-hint">ike=，算法用逗号分隔，! 表示强制</span></div>
+        <div class="field field-lg"><label for="adv-l2tp-esp">ESP 提案</label><input id="adv-l2tp-esp" type="text" spellcheck="false" placeholder="${espDefault}" value="${esc(v.esp_suites || '')}"><span class="field-hint">esp=</span></div>
         <div class="subtle">留空 = 默认列表（含 3des 兜底）。严格策略可只填 aes256-sha256-modp3072! / aes256-sha256!，需要更老的客户端时再加 3des-sha1-modp1024。</div>
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
-        <div class="field"><label for="adv-l2tp-extra">pppd 额外选项</label><textarea id="adv-l2tp-extra" rows="3" spellcheck="false" placeholder="asyncmap 0">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条，留空 = 无</span></div>
+        <div class="field field-lg"><label for="adv-l2tp-extra">pppd 额外选项</label><textarea id="adv-l2tp-extra" rows="3" spellcheck="false" placeholder="asyncmap 0">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条，留空 = 无</span></div>
         <div class="subtle">白名单：asyncmap、ipcp-accept-local、ipcp-accept-remote、usepeerdns、lcp-restart、lcp-max-terminate、lcp-max-configure、lcp-max-failure。plugin/connect/logfile 等一律拒绝。</div>
       </div>`;
     }
@@ -235,7 +235,7 @@ import { confirmDialog } from './dialogs.js';
           ${opt('tunnel', '仅隧道网段（10.66.0.0/24，分流）', mode)}
           ${opt('custom', '自定义网段（下方逐行填写）', mode)}
         </select><span class="field-hint">写入客户端配置的 AllowedIPs。</span></div>
-        <div class="field" id="adv-wg-allowed-wrap"><label for="adv-wg-allowed">自定义允许目标网段</label><textarea id="adv-wg-allowed" rows="2" placeholder="192.168.10.0/24">${esc((v.allowed_ips || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，仅“自定义”模式生效</span></div>
+        <div class="field field-lg" id="adv-wg-allowed-wrap"><label for="adv-wg-allowed">自定义允许目标网段</label><textarea id="adv-wg-allowed" rows="2" placeholder="192.168.10.0/24">${esc((v.allowed_ips || []).join('\n'))}</textarea><span class="field-hint">CIDR 每行一条，仅“自定义”模式生效</span></div>
         <div class="field"><label class="switch"><input type="checkbox" id="adv-wg-psk" ${v.disable_psk ? '' : 'checked'}><span class="switch-track"></span><span>使用预共享密钥</span></label><span class="field-hint">PresharedKey，两端须一致。</span></div>
         <div class="subtle">关闭后服务端与客户端配置都不再带 PresharedKey，仅靠公私钥配对（兼容只用公钥的客户端）。</div>
       </div>
@@ -251,7 +251,7 @@ import { confirmDialog } from './dialogs.js';
       </div>
       <div class="drawer-section">
         <h3>附加配置（高阶 · 白名单）</h3>
-        <div class="field"><label for="adv-wg-extra">[Interface] 额外键值</label><textarea id="adv-wg-extra" rows="2" spellcheck="false" placeholder="FwMark = 0x1234">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条 Key = Value，留空 = 无</span></div>
+        <div class="field field-lg"><label for="adv-wg-extra">[Interface] 额外键值</label><textarea id="adv-wg-extra" rows="2" spellcheck="false" placeholder="FwMark = 0x1234">${esc(v.extra_config || '')}</textarea><span class="field-hint">每行一条 Key = Value，留空 = 无</span></div>
         <div class="subtle">白名单：FwMark、SaveConfig、Table。PreUp/PostUp/PreDown/PostDown 等能执行命令的键一律拒绝。</div>
       </div>`;
     }
@@ -277,8 +277,8 @@ import { confirmDialog } from './dialogs.js';
             <div class="field"><label>开机启动</label><label class="switch"><input type="checkbox" id="svc-adv-autostart" ${svc.enabled ? 'checked' : ''}><span class="switch-track"></span><span>开机自启该服务</span></label></div>
           </div>
           <div class="field-row">
-            <div class="field"><label for="service-pool-start-${name}">地址池起始 IP</label><input id="service-pool-start-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}"></div>
-            <div class="field"><label for="service-pool-end-${name}">地址池结束 IP</label><input id="service-pool-end-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}"></div>
+            <div class="field field-sm"><label for="service-pool-start-${name}">地址池起始 IP</label><input id="service-pool-start-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolStart)}"></div>
+            <div class="field field-sm"><label for="service-pool-end-${name}">地址池结束 IP</label><input id="service-pool-end-${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(poolEnd)}"></div>
           </div>
           ${name === 'openvpn' ? `<div class="field"><label class="switch"><input type="checkbox" id="svc-adv-lzo" ${lzoOn ? 'checked' : ''}><span class="switch-track"></span><span>LZO 兼容</span></label><span class="field-hint">migrate：不实际压缩，同时兼容开/关 LZO 的客户端；关掉即 allow-compression no。</span></div>` : ''}
           <div class="subtle">端口、地址池、开机自启、LZO 兼容与协议参数一起保存：写配置 → 重放防火墙端口 → 重启该服务。</div>

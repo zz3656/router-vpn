@@ -140,6 +140,30 @@ import { showSetup } from './setup.js';
       return unwrapData(data);
     }
 
+    // 读取纯文本端点（例如客户端配置下载）：不走 JSON 解包，错误响应仍按统一信封提示。
+    async function apiText(path, opts = {}) {
+      const method = opts.method || 'GET';
+      const headers = { ...(opts.headers || {}) };
+      if (method !== 'GET' && method !== 'HEAD' && S.csrf) headers['X-CSRF-Token'] = S.csrf;
+      let res;
+      try {
+        res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
+      } catch (_) {
+        throw new Error('无法连接面板，请确认网络与访问地址后重试');
+      }
+      const text = await res.text();
+      if (res.status === 401) {
+        showLogin();
+        throw responseError(null, '登录已过期');
+      }
+      if (!res.ok) {
+        let data = null;
+        if (text) { try { data = JSON.parse(text); } catch (_) { data = { error: text }; } }
+        throw responseError(data, '请求失败 (' + res.status + ')');
+      }
+      return text;
+    }
+
     async function authRequest(path, body) {
       let res;
       try {
@@ -591,6 +615,7 @@ export {
   copyText,
   unwrapData,
   api,
+  apiText,
   authRequest,
   showLogin,
   showApp,
