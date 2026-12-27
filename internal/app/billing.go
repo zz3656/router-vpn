@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"sort"
 	"strconv"
 	"strings"
@@ -355,7 +356,7 @@ func (m *UsageManager) livePeriodKeysLocked() map[string]bool {
 }
 
 // cursorBelongsTo matches a cursor key against a username. The key layout
-// comes from sessionKey/usageCursorKey and must not change, or existing
+// comes from session.Key/usageCursorKey and must not change, or existing
 // cursors would be treated as brand-new sessions and their whole counters
 // counted again.
 func cursorBelongsTo(key, username string) bool {
@@ -412,14 +413,14 @@ func (m *UsageManager) archiveUser(username string, at time.Time) {
 	}
 }
 
-func usageCursorKey(s VPNSession) string {
+func usageCursorKey(s session.VPNSession) string {
 	if s.Protocol == "wireguard" {
 		// A WireGuard peer counter survives endpoint roaming; do not key it
 		// by the remote socket so a handshake from a new port does not reset
 		// the baseline.
 		return strings.Join([]string{"wireguard", s.Username, s.TunnelIP}, "|")
 	}
-	return sessionKey(s)
+	return session.Key(s)
 }
 
 func ensureUsageRecord(st *usageStore, periodKey, username string) *usageRecord {
@@ -572,7 +573,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 
 // enrichSessionUsage adds the account/period cumulative counters to the live
 // connection rows so the UI can show both "this session" and "this period".
-func (a *App) enrichSessionUsage(sessions []VPNSession, now time.Time) {
+func (a *App) enrichSessionUsage(sessions []session.VPNSession, now time.Time) {
 	if a.usage == nil {
 		return
 	}
@@ -612,7 +613,7 @@ type usageCharge struct {
 // Ordering matters: the ledger is written first, then the charge is applied to
 // state.json together with its "already charged" marker. A crash in between
 // leaves the difference pending, and the next tick applies it exactly once.
-func (a *App) settleUsage(sessions []VPNSession, now time.Time) {
+func (a *App) settleUsage(sessions []session.VPNSession, now time.Time) {
 	if a.usage == nil {
 		return
 	}

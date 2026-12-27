@@ -1,6 +1,7 @@
 package app
 
 import (
+	"router-vpn/internal/session"
 	"strings"
 	"testing"
 )
@@ -88,7 +89,7 @@ func TestBuildProblemsNetworkAndResources(t *testing.T) {
 
 func TestBuildProblemsDuplicateL2TP(t *testing.T) {
 	in := healthyProblemInput()
-	in.Sessions = []VPNSession{
+	in.Sessions = []session.VPNSession{
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp3", Online: true},
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp1", Online: true},
 		{Protocol: "l2tp", Username: "bob", Interface: "ppp2", Online: true},
@@ -142,7 +143,7 @@ func TestBuildProblemsActionsStayInternal(t *testing.T) {
 	svc.Failed = true
 	svc.State = "failed"
 	in.Services["openvpn"] = svc
-	in.Sessions = []VPNSession{
+	in.Sessions = []session.VPNSession{
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp3", Online: true},
 		{Protocol: "l2tp", Username: "alice", Interface: "ppp1", Online: true},
 	}

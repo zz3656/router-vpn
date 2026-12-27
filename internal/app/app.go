@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,7 +58,7 @@ type App struct {
 	limiter     *loginLimiter
 	limiterOnce sync.Once
 
-	rates     *sessionRateCache
+	rates     *session.RateCache
 	ratesOnce sync.Once
 
 	usage          *UsageManager
@@ -92,7 +93,7 @@ type App struct {
 	// /api/problems、/metrics 共用一次采集（wg show / ip / journalctl 不再重复起
 	// 子进程）。断开/重启类动作调 invalidateSessionCache 立即失效。
 	sessionCacheMu sync.Mutex
-	sessionCache   []VPNSession
+	sessionCache   []session.VPNSession
 	sessionCacheAt time.Time
 
 	// events.json 合并写盘（1s）：连接/断开会短时间触发大量事件，逐条持 a.mu

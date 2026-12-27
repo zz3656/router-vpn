@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ GLOBAL STATS
 Max bcast/mcast queue length,0
 END
 `
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
 	}
@@ -61,7 +62,7 @@ GLOBAL STATS
 Max bcast/mcast queue length,0
 END
 `
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
 	}
@@ -92,7 +93,7 @@ ROUTING_TABLE,10.8.0.10,erin,198.51.100.20:41000,Mon Dec 21 21:00:00 2026,176632
 GLOBAL_STATS,Max bcast/mcast queue length,0
 END
 `
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d: %+v", len(sessions), sessions)
 	}
@@ -117,7 +118,7 @@ func TestParseOpenVPNSessionsVersion3RealHeaderPrefix(t *testing.T) {
 		"ROUTING_TABLE\t10.8.0.11\tfrank\t192.0.2.30:50000\tMon Dec 21 21:00:00 2026\t1766322000\n" +
 		"GLOBAL_STATS\tMax bcast/mcast queue length\t0\n" +
 		"END\n"
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d: %+v", len(sessions), sessions)
 	}
@@ -142,7 +143,7 @@ func TestParseOpenVPNSessionsVersion3Tabs(t *testing.T) {
 		"ROUTING TABLE\n" +
 		"10.8.0.4\tcarol\t192.0.2.9:33333\tSun Dec 20 15:00:00 2026\n" +
 		"GLOBAL STATS\n"
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 sessions, got %d: %+v", len(sessions), sessions)
 	}
@@ -165,7 +166,7 @@ func TestParseOpenVPNSessionsIgnoresUndefPlaceholder(t *testing.T) {
 		"CLIENT_LIST\tUNDEF\t192.0.2.9:33333\t\t\t215\t2123\tMon Dec 21 20:30:00 2026\t1766320200\tUNDEF\t6\t0\tBF-CBC\n" +
 		"CLIENT_LIST\terin\t192.0.2.9:33334\t10.8.0.7\t\t10\t20\tMon Dec 21 20:31:00 2026\t1766320260\terin\t7\t0\tAES-256-GCM\n" +
 		"END\n"
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 1 {
 		t.Fatalf("expected only the named session, got %d: %+v", len(sessions), sessions)
 	}
@@ -181,7 +182,7 @@ func TestParseOpenVPNSessionsRoutingTableFillsMissingVirtualAddress(t *testing.T
 		"HEADER\tROUTING_TABLE\tVirtual Address\tCommon Name\tReal Address\tLast Ref\n" +
 		"ROUTING_TABLE\t10.8.0.7\tgina\t198.51.100.30:41000\t2026-12-22 01:00:00\n" +
 		"GLOBAL_STATS\tMax bcast/mcast queue length\t0\nEND\n"
-	sessions := parseOpenVPNSessions(strings.NewReader(status))
+	sessions := session.ParseOpenVPN(strings.NewReader(status))
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %+v", sessions)
 	}
@@ -194,7 +195,7 @@ func TestParseL2TPCallPIDs(t *testing.T) {
 	logText := "Dec 21 17:45:14 host xl2tpd[1]: xl2tpd[1]: Call established with 112.20.102.146, PID: 25043, Local: 40730, Remote: 15134\n" +
 		"Dec 21 17:50:00 host xl2tpd[1]: xl2tpd[1]: Call established with 203.0.113.9, PID: 25200, Local: 1, Remote: 2\n" +
 		"Dec 22 01:00:00 host xl2tpd[1]: xl2tpd[1]: Call established with 2001:db8::5, PID: 25555, Local: 1, Remote: 2\n"
-	got := parseL2TPCallPIDs(logText)
+	got := session.ParseL2TPCallPIDs(logText)
 	if got["25043"] != "112.20.102.146" || got["25200"] != "203.0.113.9" || got["25555"] != "2001:db8::5" {
 		t.Fatalf("parsed PIDs = %+v", got)
 	}
@@ -210,7 +211,7 @@ GLOBAL STATS
 Max bcast/mcast queue length,0
 END
 `
-	if sessions := parseOpenVPNSessions(strings.NewReader(status)); len(sessions) != 0 {
+	if sessions := session.ParseOpenVPN(strings.NewReader(status)); len(sessions) != 0 {
 		t.Fatalf("expected no sessions, got %+v", sessions)
 	}
 }
@@ -224,7 +225,7 @@ func TestParseL2TPSessionsUsesClientAddress(t *testing.T) {
 		"83: ppp1    inet 10.77.0.1 peer 10.77.0.2/32 scope global ppp1\\       valid_lft forever\n" +
 		"84: ppp2    inet 10.77.0.1 peer 10.77.0.3/32 scope global ppp2\\       valid_lft forever\n"
 	remotes := map[string]string{"ppp1": "203.0.113.10"}
-	sessions := parseL2TPSessions(addrOut, users, remotes, nil)
+	sessions := session.ParseL2TP(addrOut, users, remotes, nil)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 sessions, got %d", len(sessions))
 	}
@@ -246,7 +247,7 @@ func TestParseL2TPSessionsUsesClientAddress(t *testing.T) {
 func TestParseL2TPSessionsUsesDialMappingForDynamicPool(t *testing.T) {
 	addrOut := "83: ppp1    inet 10.77.0.1 peer 10.77.0.24/32 scope global ppp1\\       valid_lft forever\n"
 	users := []domain.User{{Username: "alice", Enabled: true}, {Username: "bob", Enabled: true}}
-	sessions := parseL2TPSessions(addrOut, users, map[string]string{"ppp1": "203.0.113.10"}, map[string]string{"ppp1": "bob"})
+	sessions := session.ParseL2TP(addrOut, users, map[string]string{"ppp1": "203.0.113.10"}, map[string]string{"ppp1": "bob"})
 	if len(sessions) != 1 || sessions[0].Username != "bob" || sessions[0].TunnelIP != "10.77.0.24" {
 		t.Fatalf("unexpected dynamic-pool session: %+v", sessions)
 	}
@@ -255,7 +256,7 @@ func TestParseL2TPSessionsUsesDialMappingForDynamicPool(t *testing.T) {
 func TestParseL2TPSessionsHandlesReversedAddressOrder(t *testing.T) {
 	users := []domain.User{{Username: "alice", L2TPAddress: "10.77.0.2", Enabled: true}}
 	addrOut := "83: ppp1    inet 10.77.0.2 peer 10.77.0.1/32 scope global ppp1\\       valid_lft forever\n"
-	sessions := parseL2TPSessions(addrOut, users, nil, nil)
+	sessions := session.ParseL2TP(addrOut, users, nil, nil)
 	if len(sessions) != 1 || sessions[0].Username != "alice" || sessions[0].TunnelIP != "10.77.0.2" {
 		t.Fatalf("unexpected sessions: %+v", sessions)
 	}
@@ -263,7 +264,7 @@ func TestParseL2TPSessionsHandlesReversedAddressOrder(t *testing.T) {
 
 func TestParseL2TPSessionsIgnoresNonPPP(t *testing.T) {
 	addrOut := "2: enp2s0    inet 172.16.0.2/16 brd 172.16.255.255 scope global enp2s0\\       valid_lft forever\n"
-	if sessions := parseL2TPSessions(addrOut, []domain.User{{Username: "a", L2TPAddress: "10.77.0.2"}}, nil, nil); len(sessions) != 0 {
+	if sessions := session.ParseL2TP(addrOut, []domain.User{{Username: "a", L2TPAddress: "10.77.0.2"}}, nil, nil); len(sessions) != 0 {
 		t.Fatalf("unexpected sessions: %+v", sessions)
 	}
 }
@@ -291,21 +292,21 @@ Tunnel 39013, encap UDP
   UDP source / dest ports: 1701/1701
   UDP checksum: disabled
 `
-	ifaces := parseL2TPSessionIfaces(sessionOut)
+	ifaces := session.ParseL2TPSessionIfaces(sessionOut)
 	if ifaces["ppp1"] != "39012" || ifaces["ppp2"] != "39013" {
 		t.Fatalf("ifaces = %+v", ifaces)
 	}
-	remotes := parseL2TPTunnelRemotes(tunnelOut)
+	remotes := session.ParseL2TPTunnelRemotes(tunnelOut)
 	if remotes["39012"] != "203.0.113.5" || remotes["39013"] != "198.51.100.20" {
 		t.Fatalf("remotes = %+v", remotes)
 	}
 }
 
 func TestParseL2TPEmptyAndGarbage(t *testing.T) {
-	if got := parseL2TPSessionIfaces(""); len(got) != 0 {
+	if got := session.ParseL2TPSessionIfaces(""); len(got) != 0 {
 		t.Fatalf("expected empty, got %+v", got)
 	}
-	if got := parseL2TPTunnelRemotes("garbage\n  From nowhere\n"); len(got) != 0 {
+	if got := session.ParseL2TPTunnelRemotes("garbage\n  From nowhere\n"); len(got) != 0 {
 		t.Fatalf("expected empty, got %+v", got)
 	}
 }
@@ -322,24 +323,24 @@ func TestSplitRemoteIPPort(t *testing.T) {
 		{"", "", ""},
 	}
 	for _, c := range cases {
-		ip, port := splitRemoteIPPort(c.raw)
+		ip, port := session.SplitRemoteIPPort(c.raw)
 		if ip != c.ip || port != c.port {
-			t.Errorf("splitRemoteIPPort(%q) = (%q,%q), want (%q,%q)", c.raw, ip, port, c.ip, c.port)
+			t.Errorf("session.SplitRemoteIPPort(%q) = (%q,%q), want (%q,%q)", c.raw, ip, port, c.ip, c.port)
 		}
 	}
 }
 
 func TestSessionOnlineSeconds(t *testing.T) {
 	now := time.Date(2026, 12, 22, 22, 0, 0, 0, time.Local)
-	s := VPNSession{Since: now.Add(-95 * time.Second).Format(time.RFC3339)}
-	if got := sessionOnlineSeconds(s, now); got != 95 {
+	s := session.VPNSession{Since: now.Add(-95 * time.Second).Format(time.RFC3339)}
+	if got := session.OnlineSeconds(s, now); got != 95 {
 		t.Fatalf("online seconds = %d, want 95", got)
 	}
-	if got := sessionOnlineSeconds(VPNSession{}, now); got != 0 {
+	if got := session.OnlineSeconds(session.VPNSession{}, now); got != 0 {
 		t.Fatalf("empty since should yield 0, got %d", got)
 	}
 	s.Since = now.Add(30 * time.Second).Format(time.RFC3339)
-	if got := sessionOnlineSeconds(s, now); got != 0 {
+	if got := session.OnlineSeconds(s, now); got != 0 {
 		t.Fatalf("future since should clamp to 0, got %d", got)
 	}
 }
@@ -363,7 +364,7 @@ func TestCollectSessionsCached(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	name := func(sessions []VPNSession) string {
+	name := func(sessions []session.VPNSession) string {
 		if len(sessions) != 1 {
 			t.Fatalf("sessions = %+v, want exactly 1", sessions)
 		}

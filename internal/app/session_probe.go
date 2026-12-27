@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"router-vpn/internal/session"
 	"router-vpn/internal/sysops"
 	"strconv"
 	"strings"
@@ -104,13 +105,13 @@ func probeStats(samples []sessionProbeSample, now time.Time) (count, fails int, 
 
 // probeSessions pings every online session's tunnel IP once. Runs in its own
 // goroutine so a slow/unreachable client never blocks the session watcher.
-func (a *App) probeSessions(sessions []VPNSession) {
+func (a *App) probeSessions(sessions []session.VPNSession) {
 	var wg sync.WaitGroup
 	for _, s := range sessions {
 		if !s.Online || s.TunnelIP == "" {
 			continue
 		}
-		key, ip := sessionKey(s), s.TunnelIP
+		key, ip := session.Key(s), s.TunnelIP
 		rx := s.BytesRx
 		wg.Add(1)
 		go func() {
@@ -134,14 +135,14 @@ func (a *App) probeSessions(sessions []VPNSession) {
 
 // applySessionProbes attaches the sliding-window probe stats to the sessions
 // returned by /api/sessions.
-func applySessionProbes(sessions []VPNSession, now time.Time) {
+func applySessionProbes(sessions []session.VPNSession, now time.Time) {
 	sessionProbeHistory.mu.Lock()
 	defer sessionProbeHistory.mu.Unlock()
 	for i := range sessions {
 		if !sessions[i].Online {
 			continue
 		}
-		count, fails, loss, rtt := probeStats(sessionProbeHistory.hist[sessionKey(sessions[i])], now)
+		count, fails, loss, rtt := probeStats(sessionProbeHistory.hist[session.Key(sessions[i])], now)
 		if count == 0 {
 			continue
 		}

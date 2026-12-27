@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,8 @@ func newLedgerApp(t *testing.T, dir string, users ...domain.User) *App {
 	return a
 }
 
-func liveSession(username string, rx, tx int64, since string) VPNSession {
-	return VPNSession{
+func liveSession(username string, rx, tx int64, since string) session.VPNSession {
+	return session.VPNSession{
 		Protocol: "openvpn", ClientID: "c1", Username: username, TunnelIP: "10.8.0.2",
 		Since: since, BytesRx: rx, BytesTx: tx, Online: true,
 	}
@@ -50,7 +51,7 @@ func TestCorruptLedgerDoesNotLiftBans(t *testing.T) {
 	}
 
 	now := time.Now()
-	a.settleUsage([]VPNSession{liveSession("banned", 5000, 5000, "2026-12-26 10:00:00")}, now)
+	a.settleUsage([]session.VPNSession{liveSession("banned", 5000, 5000, "2026-12-26 10:00:00")}, now)
 	a.enforceBilling(now)
 
 	u := a.State.Users[0]
@@ -145,7 +146,7 @@ func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 
 	// 1 GiB at 100 cents/GiB.
 	sess.BytesRx = domain.BytesPerGiB
-	a.settleUsage([]VPNSession{sess}, now)
+	a.settleUsage([]session.VPNSession{sess}, now)
 	if got := a.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("balance after 1 GiB = %d, want 900", got)
 	}
@@ -165,7 +166,7 @@ func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 
 	// 2 GiB: the ledger records the higher cost, the charge cannot be applied.
 	sess.BytesRx = 2 * domain.BytesPerGiB
-	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
 	if got := a.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("balance after a failed state save = %d, want 900", got)
 	}
@@ -176,8 +177,8 @@ func TestChargeIsIdempotentWhenStateSaveFails(t *testing.T) {
 	// Repair the path and settle again with unchanged counters: the pending
 	// 100 cents is applied exactly once, and a further tick adds nothing.
 	statePath = good
-	a.settleUsage([]VPNSession{sess}, now.Add(4*time.Second))
-	a.settleUsage([]VPNSession{sess}, now.Add(6*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(4*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(6*time.Second))
 	if got := a.State.Users[0].BalanceCents; got != 800 {
 		t.Fatalf("balance after retry = %d, want 800", got)
 	}
@@ -194,7 +195,7 @@ func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 	})
 	now := time.Now()
 	sess := liveSession("alice", domain.BytesPerGiB, 0, "2026-12-26 10:00:00")
-	a.settleUsage([]VPNSession{sess}, now)
+	a.settleUsage([]session.VPNSession{sess}, now)
 	if got := a.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("balance = %d, want 900", got)
 	}
@@ -210,7 +211,7 @@ func TestChargeSurvivesRestartWithoutDoubleCharging(t *testing.T) {
 	}
 	b := &App{State: st, skipApplyFiles: true}
 	b.usage = loadUsageManager(filepath.Join(dir, "usage.json"))
-	b.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	b.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
 	if got := b.State.Users[0].BalanceCents; got != 900 {
 		t.Fatalf("restart double charged: balance = %d, want 900", got)
 	}
@@ -238,7 +239,7 @@ func TestDeletingUserArchivesLedgerAndFreesTheName(t *testing.T) {
 		Username: "gone", Password: "pass1234", Enabled: true, QuotaBytes: 1 << 40,
 	})
 	now := time.Now()
-	a.settleUsage([]VPNSession{liveSession("gone", 700, 300, "2026-12-26 10:00:00")}, now)
+	a.settleUsage([]session.VPNSession{liveSession("gone", 700, 300, "2026-12-26 10:00:00")}, now)
 	periodKey, _, _ := domain.BillingPeriod(a.State.Users[0], now)
 	if rec := a.usage.store.Periods[periodKey]["gone"]; rec == nil || rec.RxBytes != 700 {
 		t.Fatalf("setup did not record usage: %+v", rec)
@@ -262,7 +263,7 @@ func TestDeletingUserArchivesLedgerAndFreesTheName(t *testing.T) {
 	// A new account with the same name starts from zero instead of inheriting
 	// the old traffic (and an instant quota ban).
 	a.State.Users = []domain.User{{Username: "gone", Password: "pass1234", Enabled: true, QuotaBytes: 1 << 40}}
-	a.settleUsage([]VPNSession{liveSession("gone", 100, 0, "2026-12-26 11:00:00")}, now.Add(time.Minute))
+	a.settleUsage([]session.VPNSession{liveSession("gone", 100, 0, "2026-12-26 11:00:00")}, now.Add(time.Minute))
 	snap := a.usage.snapshot(a.State.Users[0], now.Add(time.Minute))
 	if snap.TotalBytes != 100 {
 		t.Fatalf("recreated account inherited history: %+v", snap)
@@ -348,7 +349,7 @@ func TestCursorOwnershipMatchesSessionKeyLayout(t *testing.T) {
 	if !cursorBelongsTo(usageCursorKey(liveSession("alice", 0, 0, "s")), "alice") {
 		t.Error("openvpn session key not recognised")
 	}
-	wg := VPNSession{Protocol: "wireguard", Username: "alice", TunnelIP: "10.66.0.2", Online: true}
+	wg := session.VPNSession{Protocol: "wireguard", Username: "alice", TunnelIP: "10.66.0.2", Online: true}
 	if !cursorBelongsTo(usageCursorKey(wg), "alice") {
 		t.Error("wireguard session key not recognised")
 	}

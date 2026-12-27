@@ -1,6 +1,7 @@
 package app
 
 import (
+	"router-vpn/internal/session"
 	"strings"
 	"testing"
 	"time"
@@ -177,16 +178,16 @@ func TestProbeHistorySummary(t *testing.T) {
 func TestApplySessionProbes(t *testing.T) {
 	resetProbeStateForTest(t)
 	now := time.Now()
-	online := VPNSession{Protocol: "l2tp", Interface: "ppp0", Username: "alice", TunnelIP: "10.10.0.2", Online: true}
-	offline := VPNSession{Protocol: "l2tp", Interface: "ppp1", Username: "bob", TunnelIP: "10.10.0.3", Online: false}
+	online := session.VPNSession{Protocol: "l2tp", Interface: "ppp0", Username: "alice", TunnelIP: "10.10.0.2", Online: true}
+	offline := session.VPNSession{Protocol: "l2tp", Interface: "ppp1", Username: "bob", TunnelIP: "10.10.0.3", Online: false}
 	sessionProbeHistory.mu.Lock()
-	sessionProbeHistory.hist[sessionKey(online)] = []sessionProbeSample{
+	sessionProbeHistory.hist[session.Key(online)] = []sessionProbeSample{
 		{At: now.Add(-15 * time.Second), OK: true, RTTms: 40},
 		{At: now.Add(-10 * time.Second), OK: false},
 	}
 	sessionProbeHistory.mu.Unlock()
 
-	list := []VPNSession{online, offline}
+	list := []session.VPNSession{online, offline}
 	applySessionProbes(list, now)
 	if list[0].ProbeSamples != 2 || list[0].ProbeFails != 1 || list[0].ProbeLossPct != 50 || list[0].ProbeRttMs != 40 {
 		t.Fatalf("online probe stats = %+v", list[0])

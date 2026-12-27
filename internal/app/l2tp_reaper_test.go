@@ -2,6 +2,7 @@ package app
 
 import (
 	"reflect"
+	"router-vpn/internal/session"
 	"testing"
 )
 
@@ -16,7 +17,7 @@ src 172.16.0.2 dst 172.16.254.252
 src 172.16.0.2 dst 203.0.113.9
 	proto esp spi 0x1111 reqid 2 mode tunnel
 `
-	peers, ok := xfrmPeerSet(out)
+	peers, ok := session.XFRMPeerSet(out)
 	if !ok {
 		t.Fatal("expected parseable output")
 	}
@@ -26,14 +27,14 @@ src 172.16.0.2 dst 203.0.113.9
 }
 
 func TestXFRMPeerSetEmptyIsValid(t *testing.T) {
-	peers, ok := xfrmPeerSet("")
+	peers, ok := session.XFRMPeerSet("")
 	if !ok || len(peers) != 0 {
 		t.Fatalf("empty output: peers=%v ok=%v", peers, ok)
 	}
 }
 
 func TestXFRMPeerSetRejectsUnrecognizedOutput(t *testing.T) {
-	if _, ok := xfrmPeerSet("something unexpected\n"); ok {
+	if _, ok := session.XFRMPeerSet("something unexpected\n"); ok {
 		t.Fatal("unrecognized non-empty output must not be treated as zero SAs")
 	}
 }
@@ -46,7 +47,7 @@ func TestPickStaleL2TPInterfaces(t *testing.T) {
 		"eth0": "172.16.254.252",
 	}
 	peers := map[string]bool{"172.16.254.252": true}
-	got := pickStaleL2TPInterfaces(remotes, peers)
+	got := session.PickStaleL2TPInterfaces(remotes, peers)
 	want := []string{"ppp1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("stale = %v, want %v", got, want)
@@ -60,11 +61,11 @@ func TestIKEPeerSetParsesEstablishedPeers(t *testing.T) {
 	peer4[4]: ESTABLISHED 1 second ago, 172.16.0.2[peer4]...2001:db8::9[2001:db8::9]
 	IKEv1, ESTABLISHED without ellipsis
 `
-	got := ikePeerSet(out)
+	got := session.IKEPeerSet(out)
 	if len(got) != 2 || !got["203.0.113.5"] || !got["2001:db8::9"] {
-		t.Fatalf("ikePeerSet = %v", got)
+		t.Fatalf("session.IKEPeerSet = %v", got)
 	}
-	if peers := ikePeerSet(""); len(peers) != 0 {
+	if peers := session.IKEPeerSet(""); len(peers) != 0 {
 		t.Fatalf("empty output should have no peers, got %v", peers)
 	}
 }

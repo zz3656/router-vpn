@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"strings"
 	"testing"
 
@@ -134,18 +135,18 @@ func TestUpdateUserServicePolicyValidation(t *testing.T) {
 }
 
 func TestPickSessionsOverLimit(t *testing.T) {
-	aliceOld := VPNSession{Protocol: "openvpn", ClientID: "1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22T10:00:00Z", Online: true}
-	aliceMid := VPNSession{Protocol: "l2tp", Username: "alice", TunnelIP: "10.77.0.2", Interface: "ppp0", Since: "2026-12-22T10:01:00Z", Online: true}
-	aliceNew := VPNSession{Protocol: "openvpn", ClientID: "2", Username: "alice", TunnelIP: "10.8.0.3", Since: "2026-12-22T10:02:00Z", Online: true}
-	wg := VPNSession{Protocol: "wireguard", Username: "alice", TunnelIP: "10.66.0.2", Since: "2026-12-22T09:00:00Z", Online: true}
-	other := VPNSession{Protocol: "openvpn", ClientID: "3", Username: "bob", TunnelIP: "10.8.0.4", Since: "2026-12-22T09:00:00Z", Online: true}
-	sessions := []VPNSession{aliceNew, aliceOld, aliceMid, wg, other}
+	aliceOld := session.VPNSession{Protocol: "openvpn", ClientID: "1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22T10:00:00Z", Online: true}
+	aliceMid := session.VPNSession{Protocol: "l2tp", Username: "alice", TunnelIP: "10.77.0.2", Interface: "ppp0", Since: "2026-12-22T10:01:00Z", Online: true}
+	aliceNew := session.VPNSession{Protocol: "openvpn", ClientID: "2", Username: "alice", TunnelIP: "10.8.0.3", Since: "2026-12-22T10:02:00Z", Online: true}
+	wg := session.VPNSession{Protocol: "wireguard", Username: "alice", TunnelIP: "10.66.0.2", Since: "2026-12-22T09:00:00Z", Online: true}
+	other := session.VPNSession{Protocol: "openvpn", ClientID: "3", Username: "bob", TunnelIP: "10.8.0.4", Since: "2026-12-22T09:00:00Z", Online: true}
+	sessions := []session.VPNSession{aliceNew, aliceOld, aliceMid, wg, other}
 
-	got := pickSessionsOverLimit(sessions, map[string]int{"alice": 2})
+	got := session.PickSessionsOverLimit(sessions, map[string]int{"alice": 2})
 	if len(got) != 1 || got[0].ClientID != "1" {
 		t.Fatalf("limit 2 should kill oldest alice session only, got %+v", got)
 	}
-	got = pickSessionsOverLimit(sessions, map[string]int{"alice": 1})
+	got = session.PickSessionsOverLimit(sessions, map[string]int{"alice": 1})
 	if len(got) != 2 {
 		t.Fatalf("limit 1 should kill 2 oldest, got %+v", got)
 	}
@@ -164,10 +165,10 @@ func TestPickSessionsOverLimit(t *testing.T) {
 	if !seenOld || !seenMid {
 		t.Fatalf("limit 1 picked wrong sessions: %+v", got)
 	}
-	if got := pickSessionsOverLimit(sessions, map[string]int{"alice": 0}); len(got) != 0 {
+	if got := session.PickSessionsOverLimit(sessions, map[string]int{"alice": 0}); len(got) != 0 {
 		t.Fatalf("zero limit means legacy/unlimited, got %+v", got)
 	}
-	if got := pickSessionsOverLimit(sessions, nil); len(got) != 0 {
+	if got := session.PickSessionsOverLimit(sessions, nil); len(got) != 0 {
 		t.Fatalf("no limits should pick nothing, got %+v", got)
 	}
 }

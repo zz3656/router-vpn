@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"sort"
 	"strings"
 
@@ -42,7 +43,7 @@ func bandwidthDevice(protocol, iface string) string {
 	return ""
 }
 
-func collectBandwidthRules(users []domain.User, sessions []VPNSession) []bandwidthRule {
+func collectBandwidthRules(users []domain.User, sessions []session.VPNSession) []bandwidthRule {
 	byName := make(map[string]domain.User, len(users))
 	for _, u := range users {
 		byName[u.Username] = u
@@ -156,7 +157,7 @@ func shellSingleQuote(s string) string {
 
 // syncBandwidth is called from the session watcher. It only rewrites/runs tc
 // when the desired rule set changes, avoiding a qdisc reset every 2 seconds.
-func (a *App) syncBandwidth(sessions []VPNSession) {
+func (a *App) syncBandwidth(sessions []session.VPNSession) {
 	if bandwidthScriptPath == "" {
 		return
 	}

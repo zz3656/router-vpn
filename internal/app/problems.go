@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"net/http"
+	"router-vpn/internal/session"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -36,7 +37,7 @@ type problemInput struct {
 	DiskUsed    int64
 	DiskTotal   int64
 	MemPercent  float64
-	Sessions    []VPNSession
+	Sessions    []session.VPNSession
 	WGUsed      int
 	L2TPUsed    int
 

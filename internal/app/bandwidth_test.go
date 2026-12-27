@@ -1,6 +1,7 @@
 package app
 
 import (
+	"router-vpn/internal/session"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ func TestCollectBandwidthRules(t *testing.T) {
 		{Username: "unlimited", WGAddress: "10.66.0.3"},
 		{Username: "offline", UploadKbps: 100, WGAddress: "10.66.0.4"},
 	}
-	sessions := []VPNSession{
+	sessions := []session.VPNSession{
 		{Protocol: "openvpn", Username: "limited", TunnelIP: "10.8.0.2", Online: true},
 		{Protocol: "l2tp", Username: "limited", Interface: "ppp0", TunnelIP: "10.77.0.2", Online: true},
 		{Protocol: "wireguard", Username: "limited", TunnelIP: "10.66.0.2", Online: true},
@@ -48,7 +49,7 @@ func TestCollectBandwidthRules(t *testing.T) {
 
 func TestBandwidthScriptOnlyUploadOrDownload(t *testing.T) {
 	u := domain.User{Username: "up", UploadKbps: 256, WGAddress: "10.66.0.2"}
-	s := []VPNSession{{Protocol: "wireguard", Username: "up", TunnelIP: "10.66.0.2", Online: true}}
+	s := []session.VPNSession{{Protocol: "wireguard", Username: "up", TunnelIP: "10.66.0.2", Online: true}}
 	script := buildBandwidthScriptFromRules(collectBandwidthRules([]domain.User{u}, s))
 	if strings.Contains(script, "classid 1:10 htb") {
 		t.Errorf("upload-only user should not get egress class:\n%s", script)

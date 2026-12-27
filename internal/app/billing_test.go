@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"router-vpn/internal/session"
 	"testing"
 	"time"
 
@@ -107,11 +108,11 @@ func TestQuotaTrafficPackageDoesNotResetAndReenablesWhenRaised(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	a := &App{State: domain.State{Schema: 6, Users: []domain.User{{Username: "pkg", Password: "pass1234", Enabled: true, CycleMode: "none", QuotaBytes: 1000}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
-	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "pkg", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "pkg", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
-	a.settleUsage([]VPNSession{sess}, t0)
+	a.settleUsage([]session.VPNSession{sess}, t0)
 	sess.BytesRx, sess.BytesTx = 1200, 0
-	a.settleUsage([]VPNSession{sess}, t0.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, t0.Add(2*time.Second))
 	u := a.State.Users[0]
 	if u.Enabled || u.DisabledReason != "quota" {
 		t.Fatalf("quota package user = enabled:%v reason:%q", u.Enabled, u.DisabledReason)
@@ -173,10 +174,10 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 	}}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
-	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "alice", TunnelIP: "10.8.0.2", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
 
 	// First sight with zero counters establishes the cursor without adding bytes.
-	a.settleUsage([]VPNSession{sess}, now)
+	a.settleUsage([]session.VPNSession{sess}, now)
 	snap := a.usage.snapshot(a.State.Users[0], now)
 	if snap.TotalBytes != 0 {
 		t.Fatalf("zero baseline counted %d bytes", snap.TotalBytes)
@@ -184,8 +185,8 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 
 	// Growth is added once; identical counters on the next tick must not double count.
 	sess.BytesRx, sess.BytesTx = 700, 500
-	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
-	a.settleUsage([]VPNSession{sess}, now.Add(4*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(4*time.Second))
 	user := a.State.Users[0]
 	snap = a.usage.snapshot(user, now.Add(4*time.Second))
 	if snap.RxBytes != 700 || snap.TxBytes != 500 || snap.TotalBytes != 1200 {
@@ -203,7 +204,7 @@ func TestSettleUsagePersistsAndDeductsBalance(t *testing.T) {
 	sess2 := sess
 	sess2.Since = "2026-12-22 10:05:00"
 	sess2.BytesRx, sess2.BytesTx = 50, 25
-	a.settleUsage([]VPNSession{sess2}, now.Add(6*time.Second))
+	a.settleUsage([]session.VPNSession{sess2}, now.Add(6*time.Second))
 	snap = a.usage.snapshot(a.State.Users[0], now.Add(6*time.Second))
 	if snap.TotalBytes != 1275 {
 		t.Fatalf("new session total = %d, want 1275", snap.TotalBytes)
@@ -229,14 +230,14 @@ func TestSettleUsageTracksWireGuardRoamingEndpoint(t *testing.T) {
 	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "bob", Enabled: true, QuotaBytes: 1 << 40}}}}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
-	s1 := VPNSession{Protocol: "wireguard", Username: "bob", TunnelIP: "10.66.0.2", Remote: "1.1.1.1:1111", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
-	a.settleUsage([]VPNSession{s1}, now)
+	s1 := session.VPNSession{Protocol: "wireguard", Username: "bob", TunnelIP: "10.66.0.2", Remote: "1.1.1.1:1111", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	a.settleUsage([]session.VPNSession{s1}, now)
 	s2 := s1
 	s2.Remote = "2.2.2.2:2222"
 	s2.BytesRx, s2.BytesTx = 300, 200
-	a.settleUsage([]VPNSession{s2}, now.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{s2}, now.Add(2*time.Second))
 	s2.BytesRx, s2.BytesTx = 600, 400
-	a.settleUsage([]VPNSession{s2}, now.Add(4*time.Second))
+	a.settleUsage([]session.VPNSession{s2}, now.Add(4*time.Second))
 	snap := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second))
 	if snap.RxBytes != 600 || snap.TxBytes != 400 {
 		t.Fatalf("roaming usage = %+v", snap)
@@ -253,18 +254,18 @@ func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
 	a := &App{State: domain.State{Schema: 7, Users: []domain.User{{Username: "live", Enabled: true}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
-	sess := VPNSession{
+	sess := session.VPNSession{
 		Protocol: "openvpn", ClientID: "c1", Username: "live", TunnelIP: "10.8.0.2",
 		Since: "2026-12-21 17:00:00", BytesRx: 123456, BytesTx: 654321, Online: true,
 	}
 	// A session that predates the panel must have its whole counter included
 	// in the period total on first sight; otherwise 本期累计 < 本次连接.
-	a.settleUsage([]VPNSession{sess}, now)
+	a.settleUsage([]session.VPNSession{sess}, now)
 	snap := a.usage.snapshot(a.State.Users[0], now)
 	if snap.RxBytes != 123456 || snap.TxBytes != 654321 {
 		t.Fatalf("initial session usage = %+v", snap)
 	}
-	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
 	if snap2 := a.usage.snapshot(a.State.Users[0], now.Add(2*time.Second)); snap2.RxBytes != 123456 || snap2.TxBytes != 654321 {
 		t.Fatalf("unchanged tick double counted: %+v", snap2)
 	}
@@ -276,7 +277,7 @@ func TestSettleUsageCountsInitialSessionAndHealsShortLedger(t *testing.T) {
 	rec := ensureUsageRecord(&a.usage.store, periodKey, "live")
 	rec.RxBytes, rec.TxBytes = 10, 20
 	a.usage.mu.Unlock()
-	a.settleUsage([]VPNSession{sess}, now.Add(4*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(4*time.Second))
 	if healed := a.usage.snapshot(a.State.Users[0], now.Add(4*time.Second)); healed.RxBytes != 123456 || healed.TxBytes != 654321 {
 		t.Fatalf("short ledger not healed: %+v", healed)
 	}
@@ -324,10 +325,10 @@ func TestQuotaAutoDisableAndNextPeriodReenable(t *testing.T) {
 	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "dave", Password: "pass1234", Enabled: true, QuotaBytes: 1000}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
-	sess := VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "dave", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
-	a.settleUsage([]VPNSession{sess}, t0)
+	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c1", Username: "dave", TunnelIP: "10.8.0.2", Since: "2026-12-20 12:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	a.settleUsage([]session.VPNSession{sess}, t0)
 	sess.BytesRx, sess.BytesTx = 600, 500
-	a.settleUsage([]VPNSession{sess}, t0.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, t0.Add(2*time.Second))
 	u := a.State.Users[0]
 	if u.Enabled || u.DisabledReason != "quota" {
 		t.Fatalf("user = enabled:%v reason:%q, want quota suspension", u.Enabled, u.DisabledReason)
@@ -354,10 +355,10 @@ func TestBalanceAutoDisableAndRecharge(t *testing.T) {
 	a := &App{State: domain.State{Schema: 4, Users: []domain.User{{Username: "erin", Password: "pass1234", Enabled: true, PricePerGBCents: 200, BalanceCents: 1}}}, skipApplyFiles: true}
 	a.usage = loadUsageManager(filepath.Join(tmp, "usage.json"))
 	now := time.Now()
-	sess := VPNSession{Protocol: "openvpn", ClientID: "c2", Username: "erin", TunnelIP: "10.8.0.3", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
-	a.settleUsage([]VPNSession{sess}, now)
+	sess := session.VPNSession{Protocol: "openvpn", ClientID: "c2", Username: "erin", TunnelIP: "10.8.0.3", Since: "2026-12-22 10:00:00", BytesRx: 0, BytesTx: 0, Online: true}
+	a.settleUsage([]session.VPNSession{sess}, now)
 	sess.BytesRx, sess.BytesTx = domain.BytesPerGiB, domain.BytesPerGiB // 2 GiB => 400 cents
-	a.settleUsage([]VPNSession{sess}, now.Add(2*time.Second))
+	a.settleUsage([]session.VPNSession{sess}, now.Add(2*time.Second))
 	u := a.State.Users[0]
 	if u.Enabled || u.DisabledReason != "balance" {
 		t.Fatalf("user = enabled:%v reason:%q balance:%d, want balance suspension", u.Enabled, u.DisabledReason, u.BalanceCents)
