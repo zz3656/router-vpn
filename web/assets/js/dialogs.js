@@ -1,4 +1,4 @@
-import { S, $, showToast, api, loadData } from './core.js';
+import { S, $, showToast, copyText, api, apiText, loadData } from './core.js';
 
 function chooseDialog(title, options) {
   return new Promise((resolve) => {
@@ -202,6 +202,85 @@ function openPasswordDialog() {
   setTimeout(() => $('#old-password').focus(), 20);
 }
 
+// WireGuard 配置二维码：二维码由服务端按当前配置文本实时生成，
+// 图片地址只包含用户名；私钥/预共享密钥仅存在于服务端响应与画布中，
+// 关闭弹窗即清空 img.src，避免敏感配置留在 DOM 里。
+let wgQRUser = '';
+
+function setWGQRLoading() {
+  const img = $('#wg-qr-image');
+  const loading = $('#wg-qr-loading');
+  const err = $('#wg-qr-error');
+  if (err) err.textContent = '';
+  if (img) {
+    img.onload = null;
+    img.onerror = null;
+    img.hidden = true;
+    img.removeAttribute('src');
+  }
+  if (loading) {
+    loading.hidden = false;
+    loading.textContent = '正在生成二维码…';
+  }
+}
+
+function openWireGuardQRDialog(username) {
+  const dialog = $('#wg-qr-dialog');
+  const img = $('#wg-qr-image');
+  if (!dialog || !img || !username) return;
+  $('#account-menu').hidden = true;
+  wgQRUser = username;
+  setWGQRLoading();
+  const userLabel = $('#wg-qr-user');
+  if (userLabel) userLabel.textContent = wgQRUser;
+  const loading = $('#wg-qr-loading');
+  const err = $('#wg-qr-error');
+  img.onload = () => {
+    img.hidden = false;
+    if (loading) loading.hidden = true;
+  };
+  img.onerror = () => {
+    img.hidden = true;
+    if (loading) {
+      loading.hidden = false;
+      loading.textContent = '二维码生成失败';
+    }
+    if (err) err.textContent = '无法生成二维码，请改用下载配置或复制配置文本。';
+  };
+  if (!dialog.open) dialog.showModal();
+  img.src = '/api/users/' + encodeURIComponent(wgQRUser) + '/wireguard-qr.svg';
+  setTimeout(() => $('#wg-qr-close')?.focus(), 20);
+}
+
+async function copyWireGuardQRConfig() {
+  if (!wgQRUser) return;
+  const btn = $('#wg-qr-copy');
+  const err = $('#wg-qr-error');
+  if (err) err.textContent = '';
+  if (btn) btn.disabled = true;
+  try {
+    const text = await apiText('/api/users/' + encodeURIComponent(wgQRUser) + '/wireguard');
+    if (!text.trim()) {
+      if (err) err.textContent = 'WireGuard 配置为空';
+      return;
+    }
+    const ok = await copyText(text);
+    showToast(ok ? 'WireGuard 配置已复制' : '复制失败，请下载配置文件', ok ? 'success' : 'error');
+  } catch (e) {
+    if (err) err.textContent = e.message;
+    showToast(e.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function resetWireGuardQRDialog() {
+  wgQRUser = '';
+  setWGQRLoading();
+  const userLabel = $('#wg-qr-user');
+  if (userLabel) userLabel.textContent = '';
+}
+
 async function submitPassword(ev) {
   ev.preventDefault();
   const oldPassword = $('#old-password').value;
@@ -373,6 +452,9 @@ export {
   submitUsername,
   openPasswordDialog,
   submitPassword,
+  openWireGuardQRDialog,
+  copyWireGuardQRConfig,
+  resetWireGuardQRDialog,
   openTOTPDialog,
   resetTOTPDialog,
   submitTOTPForm,

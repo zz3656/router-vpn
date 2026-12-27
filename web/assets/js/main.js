@@ -5,7 +5,7 @@ import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
 import { openServiceAdvanced } from './views-services.js';
 import { openDrawer, requestCloseDrawer } from './drawer.js';
 import { showSetup } from './setup.js';
-import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, submitTOTPForm, resetTOTPDialog } from './dialogs.js';
+import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardQRDialog, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog } from './dialogs.js';
 import { closeSession, copyUserAuthInfo, handleServiceAction, restartAllVPN, handleLogout, bulkUserAction } from './actions.js';
 import { renderCommandResults, openCommand, runCommandIndex } from './command.js';
 
@@ -129,6 +129,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const pf = $('#password-form');
     if (pf) delete pf.dataset.dirty;
   });
+  const wgQrDialog = $('#wg-qr-dialog');
+  if (wgQrDialog) {
+    $('#wg-qr-close').addEventListener('click', () => wgQrDialog.close());
+    $('#wg-qr-copy').addEventListener('click', copyWireGuardQRConfig);
+    wgQrDialog.addEventListener('close', resetWireGuardQRDialog);
+  }
   const totpDialog = $('#totp-dialog');
   if (totpDialog) {
     $('#totp-cancel').addEventListener('click', () => totpDialog.close());
@@ -354,6 +360,9 @@ export {
   submitUsername,
   openPasswordDialog,
   submitPassword,
+  openWireGuardQRDialog,
+  copyWireGuardQRConfig,
+  resetWireGuardQRDialog,
   openTOTPDialog,
   submitTOTPForm,
   resetTOTPDialog,

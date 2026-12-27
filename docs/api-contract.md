@@ -121,6 +121,7 @@
 | GET | `/api/users/{name}/ikuai-openvpn` | 爱快填写向导 | 写审计事件 |
 | GET | `/api/users/{name}/openvpn` | `text/plain` 的 `.ovpn` | 不走信封，写审计事件 |
 | GET | `/api/users/{name}/wireguard` | `text/plain` 的 `.conf` | 不走信封，写审计事件 |
+| GET | `/api/users/{name}/wireguard-qr.svg` | `image/svg+xml` 的 WireGuard 配置二维码 | 不走信封；按服务端当前配置生成、写审计事件，响应不含明文密钥；`Cache-Control: no-store` |
 | GET | `/api/usage` | `{timezone, now, ledger_trusted, items}` | |
 | GET / POST | `/api/billing/rules` | `{rules}` / `{rule, assigned_count}` | |
 | GET / PUT / PATCH / DELETE | `/api/billing/rules/{id}` | `{rule}` / `{rule, updated_users}` / 204 | |

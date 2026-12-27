@@ -15,6 +15,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/qrcode"
 	"router-vpn/internal/service"
 )
 
@@ -290,6 +291,22 @@ func (a *App) handleUserSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, name))
 		_, _ = io.WriteString(w, cfg)
+	case "wireguard-qr.svg":
+		if !user.AllowsService("wireguard") {
+			api.WriteErr(w, api.Forbidden("user.service_disabled", "该账号未开通 WireGuard 服务"))
+			return
+		}
+		cfg := wireGuardClientConfig(publicHost, wgPort, serverWGPublic, *user, dns, wgAdv)
+		svg, err := qrcode.SVG([]byte(cfg), 6)
+		if err != nil {
+			api.WriteErr(w, api.AsInternal("user.wireguard_qr", err))
+			return
+		}
+		a.auditCredentialRead(r, name, "WireGuard 配置二维码")
+		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = io.WriteString(w, svg)
 	case "authinfo":
 		a.auditCredentialRead(r, name, "接入信息（含口令 / PSK / 私钥）")
 		api.WriteData(w, http.StatusOK, map[string]interface{}{"items": buildUserAuthInfo(*user, publicHost, ovpnPort, l2tpPort, wgPort, serverWGPublic, dns, l2tpPSK, readOpenVPNTAKey(), ovpnAdv, wgAdv, ovpnLZO)})

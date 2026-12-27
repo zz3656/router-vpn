@@ -191,6 +191,7 @@ import { showSetup } from './setup.js';
       const openTOTP = $('#totp-dialog'); if (openTOTP && openTOTP.open) openTOTP.close();
       const openUsername = $('#username-dialog'); if (openUsername && openUsername.open) openUsername.close();
       const openPassword = $('#password-dialog'); if (openPassword && openPassword.open) openPassword.close();
+      const openWGQR = $('#wg-qr-dialog'); if (openWGQR && openWGQR.open) openWGQR.close();
       const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
       renderProblems();
       $('#app').hidden = true;

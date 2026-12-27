@@ -18,6 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const baseUrl = process.env.UI_BASE_URL || 'http://127.0.0.1:8080/';
 const outDir = path.join(here, 'ui-actual');
 const fixture = fs.readFileSync(path.join(here, 'ui-fixture.js'), 'utf8');
+const wgQrFixture = 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(here, 'ui-fixtures', 'wireguard-qr.svg')).toString('base64');
 const fixedNow = 1766456400000;
 const fixedNowSec = Math.floor(fixedNow / 1000);
 const filter = process.env.UI_AUDIT_FILTER ? new RegExp(process.env.UI_AUDIT_FILTER) : null;
@@ -157,10 +158,11 @@ for (const svc of ['openvpn', 'l2tp', 'wireguard']) {
   add({ name: `d-dark-advanced-${svc}-bottom`, page: 'services', theme: 'dark', drawer: 'advanced', service: svc, drawerBottom: true });
 }
 // ---- dialogs (desktop dark) ----
-for (const d of ['auth-copy', 'password', 'username', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history']) {
+for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history']) {
   add({ name: `d-dark-dialog-${d}`, page: 'overview', theme: 'dark', dialog: d });
 }
 add({ name: 'd-light-dialog-auth-copy', page: 'overview', theme: 'light', dialog: 'auth-copy' });
+add({ name: 'd-light-dialog-wg-qr', page: 'overview', theme: 'light', dialog: 'wg-qr' });
 // ---- login / setup ----
 add({ name: 'd-dark-login', kind: 'login', theme: 'dark' });
 add({ name: 'd-dark-login-totp', kind: 'login', theme: 'dark', loginTotp: true });
@@ -177,7 +179,7 @@ for (const step of [1, 2, 3]) add({ name: `m-light-user-add-step${step}`, ...M, 
 add({ name: 'm-light-rule-edit', ...M, page: 'billing', drawer: 'rule-edit' });
 add({ name: 'm-light-rule-add-step2', ...M, page: 'billing', drawer: 'rule-add', ruleStep: 2 });
 add({ name: 'm-light-advanced-openvpn', ...M, page: 'services', drawer: 'advanced', service: 'openvpn' });
-for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'totp-setup']) {
+for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'totp-setup']) {
   add({ name: `m-light-dialog-${d}`, ...M, page: 'overview', dialog: d });
 }
 add({ name: 'm-light-more', ...M, page: 'overview', mobileMore: true });
@@ -192,7 +194,7 @@ function renderExpression(item) {
     const { applyTheme, syncDashboardUI, renderHistoryGrid } = window.__rv.dashboard;
     const { syncEventRows } = window.__rv.views;
     const { renderDrawer, showModalDialog } = window.__rv.drawer;
-    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openTOTPDialog, authCopyDialog } = window.__rv.main;
+    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openTOTPDialog, authCopyDialog } = window.__rv.main;
     const { openRuleDrawer } = window.__rv.viewsBilling;
     const setup = window.__rv.setup;
     const kind = ${JSON.stringify(item.kind || 'app')};
@@ -302,6 +304,21 @@ function renderExpression(item) {
         openPasswordDialog();
       } else if (dialogCase === 'username') {
         openUsernameDialog();
+      } else if (dialogCase === 'wg-qr') {
+        openWireGuardQRDialog('zhangsan');
+        const qrImg = document.querySelector('#wg-qr-image');
+        const qrLoading = document.querySelector('#wg-qr-loading');
+        qrImg.onload = null;
+        qrImg.onerror = null;
+        await new Promise((resolve) => {
+          qrImg.onload = resolve;
+          qrImg.onerror = resolve;
+          qrImg.src = ${JSON.stringify(wgQrFixture)};
+        });
+        qrImg.onload = null;
+        qrImg.onerror = null;
+        qrImg.hidden = false;
+        if (qrLoading) qrLoading.hidden = true;
       } else if (dialogCase === 'totp-setup') {
         openTOTPDialog();
       } else if (dialogCase === 'totp-disable') {

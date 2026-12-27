@@ -291,6 +291,42 @@ async function main() {
         const secretCleared = document.querySelector('#totp-secret').value === '';
         return JSON.stringify({ ok: open && firstStep && closed && secretCleared, open, firstStep, closed, secretCleared });
       })()`],
+      ['wireguard-qr-dialog', `(async () => {
+        const { S, goPage } = window.__rv.core;
+        const { openDrawer, closeDrawer } = window.__rv.drawer;
+        goPage('users'); await new Promise(r => setTimeout(r, 350));
+        const users = S.users || [];
+        const target = users.find((u) => {
+          const svc = Array.isArray(u.allowed_services) ? u.allowed_services : [];
+          return !svc.length || svc.includes('wireguard');
+        });
+        if (!target) return JSON.stringify({ ok: true, skipped: 'no wireguard user' });
+        openDrawer('edit', target.username, 'credentials');
+        await new Promise(r => setTimeout(r, 150));
+        const btn = document.querySelector('#wg-qr-btn');
+        if (!btn) { closeDrawer(); return JSON.stringify({ ok: false, error: 'no qr button', username: target.username }); }
+        btn.click();
+        const dialog = document.querySelector('#wg-qr-dialog');
+        const img = document.querySelector('#wg-qr-image');
+        const loading = document.querySelector('#wg-qr-loading');
+        let loaded = false;
+        for (let i = 0; i < 60; i++) {
+          if (img && img.complete && img.naturalWidth > 0 && !img.hidden) { loaded = true; break; }
+          if (document.querySelector('#wg-qr-error')?.textContent) break;
+          await new Promise(r => setTimeout(r, 100));
+        }
+        const open = dialog.open;
+        const src = img.getAttribute('src') || '';
+        const errText = document.querySelector('#wg-qr-error')?.textContent || '';
+        const loadingHidden = loading ? loading.hidden : false;
+        document.querySelector('#wg-qr-close').click();
+        await new Promise(r => setTimeout(r, 100));
+        const closed = !dialog.open;
+        const cleared = !img.getAttribute('src') && img.hidden;
+        closeDrawer();
+        const ok = open && loaded && src.includes('/wireguard-qr.svg') && !errText && loadingHidden && closed && cleared;
+        return JSON.stringify({ ok, open, loaded, src: src.slice(src.indexOf('/api/')), errText, loadingHidden, closed, cleared, username: target.username });
+      })()`],
       ['confirm-dialog', `(async () => {
         const { confirmDialog } = window.__rv.main;
         confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');

@@ -4,7 +4,7 @@ import { VPN_SERVICE_LABELS, userServices, serviceChecksHtml, fmtMoney, fmtDurat
 import { generateRandomPassword, generateRandomPSK } from './random.js';
 import { billingRuleById, normalizeBillingCycleMode, billingCycleText, billingCycleOptions, convertRateInput, billingRuleSummary, billingRuleOptions } from './views-billing.js';
 import { copyUserAuthInfo } from './actions.js';
-import { confirmDialog } from './dialogs.js';
+import { confirmDialog, openWireGuardQRDialog } from './dialogs.js';
 import { renderDrawer, closeDrawer, drawerError, setDrawerTab, markDrawerDirty } from './drawer.js';
 import { loadIKuaiGuide } from './drawer-ikuai.js';
 
@@ -162,9 +162,9 @@ function renderUserDrawer(user) {
         <h3>下载和密钥</h3>
         <div class="actions-inline">
           ${openAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/openvpn">OpenVPN 配置</a>` : '<span class="muted">OpenVPN 未开通</span>'}
-          ${wgAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a><button type="button" id="copy-wg-config-btn">复制 WG 配置</button><button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>` : '<span class="muted">WireGuard 未开通</span>'}
+          ${wgAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a><button type="button" id="wg-qr-btn">显示二维码</button><button type="button" id="copy-wg-config-btn">复制 WG 配置</button><button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>` : '<span class="muted">WireGuard 未开通</span>'}
         </div>
-        <div class="subtle">${wgAllowed ? '重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
+        <div class="subtle">${wgAllowed ? '手机 WireGuard 客户端可点「显示二维码」扫码导入；重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
       </div>
       <div class="drawer-section">
         <h3>订阅链接</h3>
@@ -219,6 +219,7 @@ function renderUserDrawer(user) {
   if (resetRandomPSKBtn) resetRandomPSKBtn.addEventListener('click', () => {
     $('#reset-l2tp-psk-input').value = generateRandomPSK();
   });
+  if ($('#wg-qr-btn')) $('#wg-qr-btn').addEventListener('click', () => openWireGuardQRDialog(user.username));
   if ($('#copy-wg-config-btn')) $('#copy-wg-config-btn').addEventListener('click', copyUserWGConfig);
   if ($('#reset-wg-btn')) $('#reset-wg-btn').addEventListener('click', resetUserWG);
   const billingMode = $('#bill-cycle-mode');
