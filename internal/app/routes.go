@@ -29,6 +29,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/api/auth/login", a.handleLogin)
 	mux.HandleFunc("/api/auth/logout", a.withSession(a.handleLogout))
 	mux.HandleFunc("/api/auth/password", a.withSession(a.handleAdminPassword))
+	mux.HandleFunc("/api/auth/username", a.withSession(a.handleAdminUsername))
 	mux.HandleFunc("/api/auth/totp/setup", a.withSession(a.handleTOTPSetup))
 	mux.HandleFunc("/api/auth/totp/enable", a.withSession(a.handleTOTPEnable))
 	mux.HandleFunc("/api/auth/totp/disable", a.withSession(a.handleTOTPDisable))

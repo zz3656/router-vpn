@@ -5,7 +5,7 @@ import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
 import { openServiceAdvanced } from './views-services.js';
 import { openDrawer, requestCloseDrawer } from './drawer.js';
 import { showSetup } from './setup.js';
-import { openPasswordDialog, submitPassword, submitTOTPForm, resetTOTPDialog } from './dialogs.js';
+import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, submitTOTPForm, resetTOTPDialog } from './dialogs.js';
 import { closeSession, copyUserAuthInfo, handleServiceAction, restartAllVPN, handleLogout, bulkUserAction } from './actions.js';
 import { renderCommandResults, openCommand, runCommandIndex } from './command.js';
 
@@ -99,6 +99,8 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#account-btn').setAttribute('aria-expanded', 'false');
     }
   });
+  $('#username-cancel').addEventListener('click', () => $('#username-dialog').close());
+  $('#username-form').addEventListener('submit', submitUsername);
   $('#password-menu').addEventListener('click', openPasswordDialog);
   $('#logout-menu').addEventListener('click', handleLogout);
   $('#password-cancel').addEventListener('click', () => $('#password-dialog').close());
@@ -114,6 +116,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('#confirm-dialog').addEventListener('cancel', () => {
     if (S.confirmResolve) { S.confirmResolve(false); S.confirmResolve = null; }
+  });
+  $('#username-dialog').addEventListener('cancel', () => { $('#username-error').textContent = ''; });
+  $('#username-dialog').addEventListener('close', () => {
+    $('#username-error').textContent = '';
+    const uf = $('#username-form');
+    if (uf) delete uf.dataset.dirty;
   });
   $('#password-dialog').addEventListener('cancel', () => { $('#password-error').textContent = ''; });
   $('#password-dialog').addEventListener('close', () => {
@@ -342,6 +350,8 @@ export {
   showTextDialog,
   authCopyDialog,
   confirmDialog,
+  openUsernameDialog,
+  submitUsername,
   openPasswordDialog,
   submitPassword,
   openTOTPDialog,

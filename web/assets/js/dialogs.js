@@ -151,6 +151,47 @@ function confirmDialog(title, message, confirmLabel = '确认') {
   });
 }
 
+function openUsernameDialog() {
+  $('#account-menu').hidden = true;
+  const form = $('#username-form');
+  form.reset();
+  delete form.dataset.dirty;
+  $('#username-error').textContent = '';
+  $('#username-dialog').showModal();
+  setTimeout(() => $('#admin-new-username').focus(), 20);
+}
+
+async function submitUsername(ev) {
+  ev.preventDefault();
+  const username = $('#admin-new-username').value.trim();
+  const password = $('#username-password').value;
+  const err = $('#username-error');
+  err.textContent = '';
+  const submit = $('#username-submit');
+  if (submit) submit.disabled = true;
+  try {
+    const data = await api('/api/auth/username', { method: 'POST', body: JSON.stringify({ username, password }) });
+    delete $('#username-form').dataset.dirty;
+    S.user = (data && data.user) || username;
+    const accountName = $('#account-name');
+    if (accountName) accountName.textContent = S.user;
+    const avatar = $('#avatar');
+    if (avatar) avatar.textContent = (S.user || 'A').slice(0, 1).toUpperCase();
+    const shown = $('#settings-admin-user');
+    if (shown) shown.textContent = S.user;
+    $('#username-dialog').close();
+    showToast('管理员用户名已更新，下次登录请使用新用户名', 'success');
+  } catch (e) {
+    err.textContent = e.message;
+    if (e.code === 'auth.wrong_password') {
+      const pw = $('#username-password');
+      if (pw) { pw.focus(); pw.select(); }
+    }
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+}
+
 function openPasswordDialog() {
   $('#account-menu').hidden = true;
   const form = $('#password-form');
@@ -328,6 +369,8 @@ export {
   showTextDialog,
   authCopyDialog,
   confirmDialog,
+  openUsernameDialog,
+  submitUsername,
   openPasswordDialog,
   submitPassword,
   openTOTPDialog,

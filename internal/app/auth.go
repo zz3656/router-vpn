@@ -529,6 +529,61 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	api.WriteData(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (a *App) handleAdminUsername(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.WriteMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := api.DecodeJSONBody(w, r, &req); err != nil {
+		api.WriteErr(w, err)
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !domain.UsernameRE.MatchString(req.Username) {
+		api.WriteAPIError(w, http.StatusBadRequest, "auth.invalid_username", "用户名需为 2-32 位字母、数字、下划线、点或短横线")
+		return
+	}
+	s, ok := a.currentSession(r)
+	if !ok || s == nil {
+		api.WriteAPIError(w, http.StatusUnauthorized, "auth.unauthenticated", "未登录")
+		return
+	}
+	// 全程不写 HTTP 响应：慢客户端会把 a.mu 拖住（Phase 3b）。
+	a.mu.Lock()
+	if !adminPasswordMatches(a.State, req.Password) {
+		a.appendEventLockedC("warn", "auth", "修改管理员用户名失败", "user="+a.State.AdminUser+" remote="+api.ClientIP(r))
+		a.mu.Unlock()
+		api.WriteAPIError(w, http.StatusBadRequest, "auth.wrong_password", "当前密码错误")
+		return
+	}
+	oldUser := a.State.AdminUser
+	if req.Username == oldUser {
+		a.mu.Unlock()
+		api.WriteAPIError(w, http.StatusBadRequest, "auth.same_username", "新用户名与当前用户名相同")
+		return
+	}
+	a.State.AdminUser = req.Username
+	if err := a.saveLocked(); err != nil {
+		a.State.AdminUser = oldUser
+		a.mu.Unlock()
+		api.WriteAPIError(w, http.StatusInternalServerError, "auth.save", "保存失败")
+		return
+	}
+	if cur, ok := a.sessions[s.Token]; ok {
+		cur.Username = req.Username
+	}
+	a.revokeOtherSessionsLocked(s.Token)
+	a.appendEventLockedC("info", "auth", "管理员修改登录用户名", "from="+oldUser+" to="+req.Username+" remote="+api.ClientIP(r))
+	a.mu.Unlock()
+	// 新用户名此前可能因他人误试而被账号维度限速，密码已校验通过则清零。
+	a.loginLimits().Clear(throttle.UserKey(req.Username))
+	api.WriteData(w, http.StatusOK, map[string]interface{}{"ok": true, "user": req.Username})
+}
+
 func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		api.WriteMethodNotAllowed(w, http.MethodGet)

@@ -38,9 +38,9 @@
 | 500 | `internal` |
 | 502 / 503 | `bad_gateway` / `unavailable` |
 
-显式业务码按前缀分组（当前共 104 个）：
+显式业务码按前缀分组（当前共 106 个）：
 
-- `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save`
+- `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `invalid_username` `same_username` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save`
 - `user.*`：`invalid_username` `invalid_password` `exists` `not_found` `empty_patch` `note` `l2tp_psk` `l2tp_psk_required` `pool` `pool_full` `bandwidth` `cycle` `quota` `price` `max_sessions` `billing_rule` `service_disabled` `services` `save` `apply_files` `openvpn_config` `wg_key`
 - `billing.*`：`amount` `note` `insufficient_balance` `save`
 - `billing_rule.*`：`exists` `in_use` `not_found` `invalid` `id` `save`
@@ -94,6 +94,7 @@
 | POST | `/api/auth/login` | `{user, csrf, setup_completed}` | 无需登录；请求体可选 `totp_code`。管理员开启两步验证后缺码返回 401 `auth.totp_required`（不计失败），错码/过期/重放返回 401 `auth.invalid_totp`（计入登录限速） |
 | POST | `/api/auth/logout` | `{ok}` | |
 | POST | `/api/auth/password` | `{ok}` | 需旧密码，踢出其它会话 |
+| POST | `/api/auth/username` | `{ok, user}` | 请求体 `{username, password}`；校验当前密码，用户名需为 2-32 位字母、数字、下划线、点或短横线；当前会话继续有效，踢出其它会话；两步验证密钥不变 |
 | POST | `/api/auth/totp/setup` | `{secret, otpauth_uri, account, issuer, period, digits}` | 需当前密码；生成仅内存的待绑定密钥（10 分钟、绑定当前会话、`Cache-Control: no-store`） |
 | POST | `/api/auth/totp/enable` | `{ok, totp_enabled}` | 提交 6 位验证码完成绑定；同一待绑定密钥最多错 5 次；成功后踢出其它会话 |
 | POST | `/api/auth/totp/disable` | `{ok, totp_enabled}` | 需当前密码 + 6 位验证码；成功后踢出其它会话 |

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -207,5 +208,99 @@ func TestEntryGateRateLimitsProbing(t *testing.T) {
 	gate.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("other IP entry status = %d, want 302", rec.Code)
+	}
+}
+
+func TestAdminUsernameChange(t *testing.T) {
+	oldPath := loginLockPath
+	loginLockPath = filepath.Join(t.TempDir(), "login-lock.json")
+	defer func() { loginLockPath = oldPath }()
+
+	a := newContractApp(t)
+	a.sessions = map[string]*adminSession{
+		"cur":   {Token: "cur", Username: "admin", CSRF: "csrf-cur", Expires: time.Now().Add(time.Hour)},
+		"other": {Token: "other", Username: "admin", CSRF: "csrf-other", Expires: time.Now().Add(time.Hour)},
+	}
+	do := func(method, body, token, csrf string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/auth/username", strings.NewReader(body))
+		req.RemoteAddr = "203.0.113.9:40000"
+		if token != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		rec := httptest.NewRecorder()
+		a.withSession(a.handleAdminUsername)(rec, req)
+		return rec
+	}
+	assertErr(t, do(http.MethodGet, "", "cur", "csrf-cur"), http.StatusMethodNotAllowed, "method_not_allowed")
+	assertErr(t, do(http.MethodPost, `{"username":"root_admin","password":"pass1234"}`, "", ""), http.StatusUnauthorized, "auth.unauthenticated")
+	assertErr(t, do(http.MethodPost, `{"username":"root_admin","password":"pass1234"}`, "cur", ""), http.StatusForbidden, "auth.csrf")
+	assertErr(t, do(http.MethodPost, `{`, "cur", "csrf-cur"), http.StatusBadRequest, "bad_json")
+	for _, bad := range []string{"a", "has space", "中文名", strings.Repeat("x", 33)} {
+		body := fmt.Sprintf(`{"username":%q,"password":"pass1234"}`, bad)
+		assertErr(t, do(http.MethodPost, body, "cur", "csrf-cur"), http.StatusBadRequest, "auth.invalid_username")
+	}
+	assertErr(t, do(http.MethodPost, `{"username":"root_admin","password":"wrong"}`, "cur", "csrf-cur"), http.StatusBadRequest, "auth.wrong_password")
+	assertErr(t, do(http.MethodPost, `{"username":"admin","password":"pass1234"}`, "cur", "csrf-cur"), http.StatusBadRequest, "auth.same_username")
+	if a.State.AdminUser != "admin" || len(a.sessions) != 2 {
+		t.Fatalf("失败请求不应改状态或踢会话：user=%q sessions=%d", a.State.AdminUser, len(a.sessions))
+	}
+
+	rec := do(http.MethodPost, `{"username":" root_admin ","password":"pass1234"}`, "cur", "csrf-cur")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("改用户名 status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data struct {
+			OK   bool   `json:"ok"`
+			User string `json:"user"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || !env.Data.OK || env.Data.User != "root_admin" {
+		t.Fatalf("响应不符合契约：%s (%v)", rec.Body.String(), err)
+	}
+	a.mu.Lock()
+	cur, curOK := a.sessions["cur"]
+	_, otherOK := a.sessions["other"]
+	eventOK := false
+	for _, ev := range a.events {
+		if ev.Message == "管理员修改登录用户名" {
+			if strings.Contains(ev.Details, "from=admin") && strings.Contains(ev.Details, "to=root_admin") &&
+				!strings.Contains(ev.Details, "pass1234") {
+				eventOK = true
+			}
+		}
+	}
+	a.mu.Unlock()
+	if a.State.AdminUser != "root_admin" || !curOK || cur.Username != "root_admin" || otherOK {
+		t.Fatalf("改用户名后状态/会话不符：user=%q cur=%v other=%v", a.State.AdminUser, cur, otherOK)
+	}
+	if !eventOK {
+		t.Fatal("缺少不含密码的管理员改名审计事件")
+	}
+	plain, err := decodeStateFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted domain.State
+	if err := json.Unmarshal(plain, &persisted); err != nil || persisted.AdminUser != "root_admin" {
+		t.Fatalf("持久化用户名 = %q, err=%v", persisted.AdminUser, err)
+	}
+
+	login := func(username string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"username":%q,"password":"pass1234"}`, username)
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+		req.RemoteAddr = "203.0.113.10:40000"
+		rec := httptest.NewRecorder()
+		a.handleLogin(rec, req)
+		return rec
+	}
+	if rec := login("admin"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("旧用户名登录 status = %d，want 401", rec.Code)
+	}
+	if rec := login("root_admin"); rec.Code != http.StatusOK {
+		t.Fatalf("新用户名登录 status = %d body=%s", rec.Code, rec.Body.String())
 	}
 }

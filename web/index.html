@@ -221,6 +221,26 @@
     </form>
   </dialog>
 
+  <dialog id="username-dialog" class="dialog" aria-labelledby="username-dialog-title">
+    <form id="username-form" autocomplete="off">
+      <h2 id="username-dialog-title">修改管理员用户名</h2>
+      <p>修改后需使用新用户名登录，其他已登录的管理员会话会失效。两步验证密钥保持不变，身份验证器中的账号名不会自动更新。</p>
+      <div class="field field-md">
+        <label for="admin-new-username">新用户名</label>
+        <input id="admin-new-username" type="text" autocomplete="off" minlength="2" maxlength="32" pattern="[A-Za-z0-9_.-]{2,32}" title="2-32 位字母、数字、下划线、点或短横线" spellcheck="false" required>
+      </div>
+      <div class="field field-md">
+        <label for="username-password">当前密码</label>
+        <input id="username-password" type="password" autocomplete="current-password" required>
+      </div>
+      <p class="form-error" id="username-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="username-cancel">取消</button>
+        <button type="submit" class="primary" id="username-submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="password-dialog" class="dialog" aria-labelledby="password-dialog-title">
     <form id="password-form">
       <h2 id="password-dialog-title">修改管理员密码</h2>

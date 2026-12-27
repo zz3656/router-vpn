@@ -257,6 +257,22 @@ async function main() {
         const ok = !!section && !!checkBtn && !!document.querySelector('#settings-form');
         return JSON.stringify({ ok, hasSection: !!section, hasButton: !!checkBtn, hasNotes: !!notes });
       })()`],
+      ['username-dialog', `(async () => {
+        const { S, goPage } = window.__rv.core;
+        goPage('settings'); await new Promise(r => setTimeout(r, 250));
+        const btn = document.querySelector('#settings-username-btn');
+        if (!btn) return JSON.stringify({ ok: false, missing: true });
+        btn.click(); await new Promise(r => setTimeout(r, 120));
+        const dialog = document.querySelector('#username-dialog');
+        const open = dialog.open;
+        const nameInput = document.querySelector('#admin-new-username');
+        const pwInput = document.querySelector('#username-password');
+        const fields = !!nameInput && !!pwInput && pwInput.type === 'password' && nameInput.value === '';
+        document.querySelector('#username-cancel').click();
+        await new Promise(r => setTimeout(r, 80));
+        const closed = !dialog.open;
+        return JSON.stringify({ ok: open && fields && closed, open, fields, closed });
+      })()`],
       ['totp-dialog', `(async () => {
         const { S, goPage } = window.__rv.core;
         goPage('settings'); await new Promise(r => setTimeout(r, 250));

@@ -189,6 +189,8 @@ import { showSetup } from './setup.js';
       S.problems = []; S.problemsAt = 0; S.history.points = []; S.history.error = ''; S.history.loading = false;
       const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
       const openTOTP = $('#totp-dialog'); if (openTOTP && openTOTP.open) openTOTP.close();
+      const openUsername = $('#username-dialog'); if (openUsername && openUsername.open) openUsername.close();
+      const openPassword = $('#password-dialog'); if (openPassword && openPassword.open) openPassword.close();
       const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
       renderProblems();
       $('#app').hidden = true;

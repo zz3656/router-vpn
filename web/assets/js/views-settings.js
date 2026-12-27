@@ -1,7 +1,7 @@
 import { servicePort, esc, fmtTime, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
 import { S, $, showToast, copyText, unwrapData, api, loadData, render, resetDismissedProblems } from './core.js';
 import { setupRandomEntry } from './setup.js';
-import { confirmDialog, openPasswordDialog, openTOTPDialog } from './dialogs.js';
+import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog } from './dialogs.js';
 import { generateRandomPort } from './random.js';
 
 function renderSettings() {
@@ -106,6 +106,7 @@ function renderSettings() {
         <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK。点“显示”或“复制”时才向服务端索取，并记入审计日志</span><div class="password-line"><code id="settings-compat-psk">••••••••</code><button type="button" class="btn-sm" id="toggle-settings-psk">显示</button><button type="button" class="btn-sm" id="copy-settings-psk">复制</button></div></div>
         <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" class="btn-sm" data-copy="${esc(wgPublic)}">复制</button></div>
         <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" class="btn-sm" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn btn-sm" href="/api/ca">下载 CA</a></span></div>
+        <div class="info-row"><span class="info-label">管理员用户名</span><span class="subtle">登录面板使用的用户名：<code id="settings-admin-user">${esc(S.user || 'admin')}</code></span><button type="button" class="btn-sm" id="settings-username-btn">修改用户名</button></div>
         <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" class="btn-sm" id="settings-password-btn">修改密码</button></div>
         <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" class="btn-sm" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
         <div class="info-row"><span class="info-label">数据自动备份</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天下发快照到 <code>/var/lib/router-vpn/backup/state-YYYYMMDD.json</code>（保留 7 天）</span></div>
@@ -320,6 +321,8 @@ function bindSettingsPage() {
       copyPSKBtn.disabled = false;
     }
   });
+  const usernameBtn = $('#settings-username-btn');
+  if (usernameBtn) usernameBtn.addEventListener('click', openUsernameDialog);
   const passwordBtn = $('#settings-password-btn');
   if (passwordBtn) passwordBtn.addEventListener('click', openPasswordDialog);
   const totpBtn = $('#settings-totp-btn');
