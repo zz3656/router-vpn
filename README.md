@@ -96,7 +96,7 @@ RouterVPN 安装管理
 - 在“用户”页创建账号，至少开通一项协议，并下载对应客户端配置；
 - 在“服务”页按需修改端口、地址池、LZO 或开机自启；保存相关配置时可能重启对应协议服务；
 - 在“计费”页维护套餐规则，在“会话”“日志”页排查在线连接和断线原因；
-- 公网长期使用建议绑定域名并通过 HTTPS 反向代理访问面板。
+- 公网长期使用建议绑定域名并通过 HTTPS 反向代理访问面板；Caddy / Nginx 模板、`ROUTER_VPN_TRUSTED_PROXIES` 与内置 TLS 配置见 [`docs/reverse-proxy.md`](docs/reverse-proxy.md)。
 
 ## 数据与运维
 
@@ -109,8 +109,8 @@ RouterVPN 安装管理
 - 受管系统服务：`router-vpn.service`（面板）、`router-vpn-openvpn.service`、`strongswan-starter.service`、`xl2tpd.service`、`wg-quick@wg0.service`、`router-vpn-nat.service`。
 - 部署或升级面板只替换 `/opt/router-vpn/router-vpn` 并重启 `router-vpn.service`；不要随意重启 OpenVPN/L2TP/WireGuard 守护进程，重启会断开现有客户端。
 - 带宽限速脚本位于 `/opt/router-vpn/bandwidth.sh`，依赖 iproute2 的 `tc`，只修改面板管理的 `tun0` / `wg0` / `pppN` HTB/ingress qdisc，不要手工叠加其它 root qdisc。
-- 安装与升级细节见 [`docs/vps-install.md`](docs/vps-install.md)，版本与自动发布规则见 [`docs/VERSIONING.md`](docs/VERSIONING.md)，日志字段见 [`docs/logging.md`](docs/logging.md)。
-- 监控指标：设置环境变量 `ROUTER_VPN_METRICS_TOKEN` 后开放 `GET /metrics`（Prometheus 文本格式，`Authorization: Bearer <令牌>` 鉴权；未设置令牌时端点关闭返回 404，不受安全入口门禁限制）。导出用户数、各协议在线会话数、账本可信状态与主机 CPU/内存/磁盘/负载等；采集频率由 Prometheus 抓取间隔决定。
+- 安装与升级细节见 [`docs/vps-install.md`](docs/vps-install.md)，HTTPS 反向代理与内置 TLS 见 [`docs/reverse-proxy.md`](docs/reverse-proxy.md)，版本与自动发布规则见 [`docs/VERSIONING.md`](docs/VERSIONING.md)，日志字段见 [`docs/logging.md`](docs/logging.md)。
+- 监控指标：设置环境变量 `ROUTER_VPN_METRICS_TOKEN` 后开放 `GET /metrics`（Prometheus 文本格式，`Authorization: Bearer <令牌>` 鉴权；未设置令牌时端点关闭返回 404，不受安全入口门禁限制）。导出用户数、各协议在线会话数与实时吞吐（字节/秒）、账本可信状态、受监控网络接口的累计字节与实时吞吐，以及主机 CPU/内存/磁盘/负载等；采集频率由 Prometheus 抓取间隔决定。
 
 ## 开发
 
@@ -141,14 +141,14 @@ node dev/ui-regression.mjs        # 基线保存在本地 docs/ui-baseline/，�
 
 - 后端（纯 Go 标准库；`cmd/router-vpn/main.go` 为薄入口，主程序在 `internal/app`，叶子包在 `internal/{api,auth,bandwidth,config,domain,metrics,probe,problems,service,session,store,sysops,system,throttle,update,usage}`：`internal/api` 负责 HTTP 契约/错误/中间件/代理/DTO，`internal/auth` 负责口令哈希（PBKDF2/旧 sha256 兼容）、TOTP 原语与登录用户名校验，`internal/bandwidth` 负责限速规则收集与 tc 脚本生成，`internal/config` 负责 NAT/OpenVPN/WireGuard/L2TP 配置渲染、受管路径与 systemd 单元文本，`internal/domain` 放状态模型与纯业务规则，`internal/metrics` 负责 Prometheus 文本渲染，`internal/probe` 负责在线会话主动探测历史与统计，`internal/problems` 负责面板问题规则与 NAT 缺失判定，`internal/service` 负责服务元数据、变更计划、状态解析与接入文案，`internal/session` 负责会话模型、OpenVPN/L2TP 解析与回收选择，`internal/store` 负责原子写/单写者锁/快照与 state 加解密，`internal/sysops` 负责原子落盘、命令超时与 systemctl 原语，`internal/system` 负责主机采样、历史序列与持久化，`internal/throttle` 负责登录/账号/数据面认证限速，`internal/update` 负责版本比较与更新包校验，`internal/usage` 负责流量账本存储、迁移、不可信标记、裁剪归档与结算）：`internal/app` 内入口与装配 `cli.go`（子命令分发与 `Main`）、`app.go`（`App` 结构、状态路径与 `loadApp`）、`routes.go`（路由表、中间件链、`serve()`）、`handlers_services.go`/`handlers_status.go`（服务与状态 handler）、`static_assets.go`（读取嵌入资源、预压缩/ETag）；状态与存储 `state_store.go` 加载保存与备份脱敏、`state_crypto.go` state 加密胶水、`snapshot.go` 内存快照、`info_cli.go` 只读 `info` 子命令（安装/卸载脚本读取加密 state 的面板端口、安全入口与协议启用状态）、`data_cli.go` snapshot/restore/ledger-reset 子命令；用户与服务 `users.go` 用户 CRUD/证书/配额、`service_ops.go` 服务启停/惰性生成协议密钥与系统单元、`service_advanced.go` 三协议高级配置 handler/事务与回滚、`provision.go`/`provision_l2tp.go`/`provision_openvpn.go`/`provision_wireguard.go` 配置生成与 init/repair、`systemd_units.go` 写入系统单元；认证 `auth.go`/`auth_totp.go`/`totp.go`/`entry.go`/`setup.go`/`admin_password.go` 会话/CSRF/两步验证（TOTP）/登录与入口限速接入/安全入口/首次向导；会话与计费 `sessions.go`/`session_watch.go`/`service_status.go` 会话采集/探测编排/服务健康、`billing.go`/`billing_rules.go` 计费编排（扣费/配额/余额/充值）与计费规则、`bandwidth.go` 限速脚本写入与执行；功能模块 `metrics.go`（Prometheus 指标采集输入）、`subscription.go`（订阅链接）、`problems.go`/`natcheck.go` 问题扫描接口与 NAT 探针胶水、`authinfo.go` 认证信息汇总、`update.go` 更新调度与二进制替换、`openvpn_mgmt.go` OpenVPN CA 缓存与状态解析、`settings.go` 网络设置、`history.go` 历史接口 handler、`system.go` 主机状态接口 handler、`l2tp_reaper.go` 会话回收、`util.go`/`version.go` 工具。
 - 前端（原生 HTML/CSS/JS，无构建步骤）：`web/index.html` + `web/assets/js/{theme-init,pure,core,components,random,dashboard,views,views-overview,views-users,views-connections,views-logs,views-settings,views-billing,views-services,drawer,drawer-user,drawer-wizard,drawer-ikuai,setup,dialogs,actions,command,main}.js` + `web/assets/css/*`，通过 `web/embed.go`（`//go:embed index.html assets`）打进二进制；面板脚本是原生 ES modules（`theme-init.js` 为 `<head>` 经典脚本，`main.js` 为唯一模块入口，`views.js`/`drawer.js`/`main.js` 保留聚合导出，根目录 `package.json` 仅声明 `"type": "module"`）；纯函数集中在 `pure.js`，由 `dev/ui-unit-tests.mjs` 直接单测。
-- 脚本与开发：`scripts/`（本地/在线/远程安装与卸载脚本 `install-vps*.sh`、版本说明生成 `ci-release.py`）、`dev/`（本地假数据预览、UI 回归与纯函数单测；本机部署、重置密码、免密助手等单机运维脚本只保留在本地，不入库）、`docs/`（公开文档仅 [`docs/vps-install.md`](docs/vps-install.md) 安装运维、[`docs/VERSIONING.md`](docs/VERSIONING.md) 版本发布、[`docs/logging.md`](docs/logging.md) 日志字段；内部设计文档、调研与 UI 规范只保留在本地，不入库）。
+- 脚本与开发：`scripts/`（本地/在线/远程安装与卸载脚本 `install-vps*.sh`、版本说明生成 `ci-release.py`）、`dev/`（本地假数据预览、UI 回归与纯函数单测；本机部署、重置密码、免密助手等单机运维脚本只保留在本地，不入库）、`docs/`（公开文档仅 [`docs/vps-install.md`](docs/vps-install.md) 安装运维、[`docs/reverse-proxy.md`](docs/reverse-proxy.md) HTTPS 反代与内置 TLS、[`docs/VERSIONING.md`](docs/VERSIONING.md) 版本发布、[`docs/logging.md`](docs/logging.md) 日志字段；内部设计文档、调研与 UI 规范只保留在本地，不入库）。
 - CI：`.github/workflows/ci.yml` 在非 `main` 分支与 PR 上运行 gofmt/vet/前端语法/纯函数单测/go test/构建；`.github/workflows/release.yml` 在 `main` 上运行测试，仅当提交包含 `feat:` / `fix:` / 破坏性变更时才交叉编译并创建 GitHub Release。
 
 发布说明由 `scripts/ci-release.py` 根据提交标题和中文正文自动生成，每次推送到 `main` 会运行测试；仅 `docs:` / `chore:` / `test:` 的推送不发版（`internal/app/version.go` 不变，提交并入下一次 `feat:` / `fix:` 版本的 Release Notes）。
 
 ## 安全说明
 
-- 面板使用登录会话、HttpOnly Cookie 和 CSRF 校验；面板自身默认监听 HTTP，公网使用请配置 HTTPS 反向代理。
+- 面板使用登录会话、HttpOnly Cookie 和 CSRF 校验；面板自身默认监听 HTTP，公网使用请按 [`docs/reverse-proxy.md`](docs/reverse-proxy.md) 配置 HTTPS 反向代理或内置 TLS。
 - L2TP/CHAP 与客户端配置需要保存明文密码和 PSK；状态文件与更新缓存权限为 `0600`，禁止将真实 `state.json` 提交到仓库。
 - 管理员密码在首次 `init` 时默认随机生成（无固定默认值；可在交互安装或 `--admin-password` 自定义）；state 中只保存加盐 PBKDF2-HMAC-SHA256 哈希（`admin_password_hash`），不保存明文（schema 11 起）；首次向导写接口（`/api/setup/password|services|complete`）在向导完成后返回 409，改密只能走需要旧密码并踢出其它会话的正常流程。
 - 管理员两步验证（TOTP）开启后登录必须同时提供密码与动态验证码，验证码一次有效（同一时间步不可重放）；开启/关闭都要求重新输入当前管理员密码，关闭或修改密码会结束其它已登录会话；TOTP 密钥只保存在加密 state 中，事件日志不会记录密钥或验证码。

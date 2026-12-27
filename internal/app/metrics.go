@@ -65,12 +65,28 @@ func (a *App) metricsInput() metrics.Input {
 	}
 
 	counts := map[string]int{"openvpn": 0, "l2tp": 0, "wireguard": 0}
+	rates := map[string]*[2]float64{
+		"openvpn":   new([2]float64),
+		"l2tp":      new([2]float64),
+		"wireguard": new([2]float64),
+	}
 	for _, s := range a.collectSessionsCached() {
 		counts[s.Protocol]++
+		if r, ok := rates[s.Protocol]; ok && s.Online {
+			if s.RxRate > 0 {
+				r[0] += s.RxRate
+			}
+			if s.TxRate > 0 {
+				r[1] += s.TxRate
+			}
+		}
 	}
 	in.OpenVPNSessions = counts["openvpn"]
 	in.L2TPSessions = counts["l2tp"]
 	in.WireGuardSessions = counts["wireguard"]
+	in.OpenVPNRxRate, in.OpenVPNTxRate = rates["openvpn"][0], rates["openvpn"][1]
+	in.L2TPRxRate, in.L2TPTxRate = rates["l2tp"][0], rates["l2tp"][1]
+	in.WireGuardRxRate, in.WireGuardTxRate = rates["wireguard"][0], rates["wireguard"][1]
 
 	if a.usage != nil {
 		if trusted, _ := a.usage.Trusted(); trusted {
@@ -91,6 +107,19 @@ func (a *App) metricsInput() metrics.Input {
 		}
 		if len(snap.Load) > 0 {
 			in.System.Load1 = snap.Load[0]
+		}
+		if len(snap.Interfaces) > 0 {
+			in.Interfaces = make([]metrics.Interface, 0, len(snap.Interfaces))
+			for _, iface := range snap.Interfaces {
+				in.Interfaces = append(in.Interfaces, metrics.Interface{
+					Name:      iface.Name,
+					Role:      iface.Role,
+					RxBytes:   iface.RxBytes,
+					TxBytes:   iface.TxBytes,
+					RxRateBps: iface.RxBps,
+					TxRateBps: iface.TxBps,
+				})
+			}
 		}
 	}
 	return in

@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/session"
 	"router-vpn/internal/system"
 	"router-vpn/internal/usage"
 )
@@ -99,6 +101,42 @@ func TestMetricsIncludesLedgerAndSystem(t *testing.T) {
 		"routervpn_panel_uptime_seconds ",
 		"routervpn_panel_goroutines ",
 		"routervpn_panel_memory_bytes ",
+		"routervpn_session_rx_rate_bytes_per_second",
+		"routervpn_session_tx_rate_bytes_per_second",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestMetricsAggregatesSessionRates：按协议汇总在线会话速率，离线会话不计入。
+func TestMetricsAggregatesSessionRates(t *testing.T) {
+	app := &App{
+		State: domain.State{Schema: 11, Users: []domain.User{{Username: "alice", Enabled: true}}},
+		sessionCache: []session.VPNSession{
+			{Protocol: "openvpn", Username: "alice", Online: true, RxRate: 100, TxRate: 250.5},
+			{Protocol: "openvpn", Username: "bob", Online: true, RxRate: 50, TxRate: 20},
+			{Protocol: "openvpn", Username: "idle", Online: false, RxRate: 999, TxRate: 999},
+			{Protocol: "wireguard", Username: "alice", Online: true, RxRate: 10, TxRate: 5},
+		},
+		sessionCacheAt: time.Now(),
+	}
+	in := app.metricsInput()
+	if in.OpenVPNSessions != 3 || in.WireGuardSessions != 1 || in.L2TPSessions != 0 {
+		t.Fatalf("session counts = ovpn:%d l2tp:%d wg:%d", in.OpenVPNSessions, in.L2TPSessions, in.WireGuardSessions)
+	}
+	if in.OpenVPNRxRate != 150 || in.OpenVPNTxRate != 270.5 {
+		t.Errorf("openvpn rates = %v/%v", in.OpenVPNRxRate, in.OpenVPNTxRate)
+	}
+	if in.WireGuardRxRate != 10 || in.WireGuardTxRate != 5 {
+		t.Errorf("wireguard rates = %v/%v", in.WireGuardRxRate, in.WireGuardTxRate)
+	}
+	body := app.metricsText()
+	for _, want := range []string{
+		`routervpn_session_rx_rate_bytes_per_second{protocol="openvpn"} 150.0`,
+		`routervpn_session_tx_rate_bytes_per_second{protocol="openvpn"} 270.5`,
+		`routervpn_session_rx_rate_bytes_per_second{protocol="l2tp"} 0.0`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics missing %q:\n%s", want, body)

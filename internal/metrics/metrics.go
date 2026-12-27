@@ -4,6 +4,7 @@ package metrics
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -19,6 +20,16 @@ type System struct {
 	PanelMemoryBytes   uint64
 }
 
+// Interface 是单个网络接口的累计字节与实时吞吐（字节/秒）。
+type Interface struct {
+	Name      string
+	Role      string
+	RxBytes   int64
+	TxBytes   int64
+	RxRateBps float64
+	TxRateBps float64
+}
+
 // Input 是一次渲染所需的全部输入。
 type Input struct {
 	Version           string
@@ -30,6 +41,14 @@ type Input struct {
 	LedgerTrusted     bool
 	HasSystem         bool
 	System            System
+	Interfaces        []Interface
+
+	OpenVPNRxRate   float64
+	OpenVPNTxRate   float64
+	L2TPRxRate      float64
+	L2TPTxRate      float64
+	WireGuardRxRate float64
+	WireGuardTxRate float64
 }
 
 // Render 生成 Prometheus 文本指标。
@@ -55,6 +74,15 @@ func Render(in Input) string {
 		fmt.Sprintf("routervpn_sessions{protocol=%q} %d", "l2tp", in.L2TPSessions),
 		fmt.Sprintf("routervpn_sessions{protocol=%q} %d", "wireguard", in.WireGuardSessions))
 
+	family("routervpn_session_rx_rate_bytes_per_second", "gauge", "Current receive throughput summed over active sessions by protocol.",
+		fmt.Sprintf("routervpn_session_rx_rate_bytes_per_second{protocol=%q} %.1f", "openvpn", in.OpenVPNRxRate),
+		fmt.Sprintf("routervpn_session_rx_rate_bytes_per_second{protocol=%q} %.1f", "l2tp", in.L2TPRxRate),
+		fmt.Sprintf("routervpn_session_rx_rate_bytes_per_second{protocol=%q} %.1f", "wireguard", in.WireGuardRxRate))
+	family("routervpn_session_tx_rate_bytes_per_second", "gauge", "Current transmit throughput summed over active sessions by protocol.",
+		fmt.Sprintf("routervpn_session_tx_rate_bytes_per_second{protocol=%q} %.1f", "openvpn", in.OpenVPNTxRate),
+		fmt.Sprintf("routervpn_session_tx_rate_bytes_per_second{protocol=%q} %.1f", "l2tp", in.L2TPTxRate),
+		fmt.Sprintf("routervpn_session_tx_rate_bytes_per_second{protocol=%q} %.1f", "wireguard", in.WireGuardTxRate))
+
 	ledgerTrusted := 0
 	if in.LedgerTrusted {
 		ledgerTrusted = 1
@@ -79,6 +107,35 @@ func Render(in Input) string {
 			fmt.Sprintf("routervpn_panel_goroutines %d", snap.Goroutines))
 		family("routervpn_panel_memory_bytes", "gauge", "Panel runtime memory (runtime.MemStats.Sys).",
 			fmt.Sprintf("routervpn_panel_memory_bytes %d", snap.PanelMemoryBytes))
+	}
+
+	if len(in.Interfaces) > 0 {
+		ifaces := append([]Interface(nil), in.Interfaces...)
+		sort.SliceStable(ifaces, func(i, j int) bool {
+			if ifaces[i].Name != ifaces[j].Name {
+				return ifaces[i].Name < ifaces[j].Name
+			}
+			return ifaces[i].Role < ifaces[j].Role
+		})
+		rxBytes := make([]string, 0, len(ifaces))
+		txBytes := make([]string, 0, len(ifaces))
+		rxRates := make([]string, 0, len(ifaces))
+		txRates := make([]string, 0, len(ifaces))
+		for _, iface := range ifaces {
+			labels := fmt.Sprintf(`{interface=%q,role=%q}`, iface.Name, iface.Role)
+			rxBytes = append(rxBytes, fmt.Sprintf("routervpn_interface_rx_bytes%s %d", labels, iface.RxBytes))
+			txBytes = append(txBytes, fmt.Sprintf("routervpn_interface_tx_bytes%s %d", labels, iface.TxBytes))
+			rxRates = append(rxRates, fmt.Sprintf("routervpn_interface_rx_rate_bytes_per_second%s %.1f", labels, iface.RxRateBps))
+			txRates = append(txRates, fmt.Sprintf("routervpn_interface_tx_rate_bytes_per_second%s %.1f", labels, iface.TxRateBps))
+		}
+		family("routervpn_interface_rx_bytes", "counter", "Cumulative bytes received on a monitored network interface.",
+			rxBytes...)
+		family("routervpn_interface_tx_bytes", "counter", "Cumulative bytes transmitted on a monitored network interface.",
+			txBytes...)
+		family("routervpn_interface_rx_rate_bytes_per_second", "gauge", "Current receive throughput on a monitored network interface.",
+			rxRates...)
+		family("routervpn_interface_tx_rate_bytes_per_second", "gauge", "Current transmit throughput on a monitored network interface.",
+			txRates...)
 	}
 	return b.String()
 }
