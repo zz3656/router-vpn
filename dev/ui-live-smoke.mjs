@@ -249,13 +249,21 @@ async function main() {
         return JSON.stringify({ ok: step1 && step2 && !drawer.open, step1, step2, closed: !drawer.open });
       })()`],
       ['settings-update-section', `(async () => {
-        const { goPage } = window.__rv.core;
+        const { S, goPage } = window.__rv.core;
         goPage('settings'); await new Promise(r => setTimeout(r, 250));
         const section = document.querySelector('#update-section');
         const checkBtn = document.querySelector('#update-check');
         const notes = document.querySelector('.release-notes');
-        const ok = !!section && !!checkBtn && !!document.querySelector('#settings-form');
-        return JSON.stringify({ ok, hasSection: !!section, hasButton: !!checkBtn, hasNotes: !!notes });
+        const hint = document.querySelector('#sidebar-update-hint');
+        const upd = S.update || {};
+        const expectHint = !!(S.user && upd.update_available && !upd.update_ignored);
+        const hintOk = !!hint && hint.textContent.trim() === '有新版本更新' && hint.hidden === !expectHint;
+        const ignoreBtn = document.querySelector('#update-ignore');
+        const ignoreOk = upd.update_available
+          ? (!!ignoreBtn && ignoreBtn.textContent.trim() === (upd.update_ignored ? '恢复更新提示' : '忽略本次更新'))
+          : !ignoreBtn;
+        const ok = !!section && !!checkBtn && !!document.querySelector('#settings-form') && hintOk && ignoreOk;
+        return JSON.stringify({ ok, hasSection: !!section, hasButton: !!checkBtn, hasNotes: !!notes, hintOk, expectHint, hintHidden: hint ? hint.hidden : null, ignoreOk });
       })()`],
       ['username-dialog', `(async () => {
         const { S, goPage } = window.__rv.core;
@@ -349,6 +357,107 @@ async function main() {
         closeDrawer();
         const ok = open && loaded && src.includes('/wireguard-qr.svg') && !errText && loadingHidden && closed && cleared;
         return JSON.stringify({ ok, open, loaded, src: src.slice(src.indexOf('/api/')), errText, loadingHidden, closed, cleared, username: target.username });
+      })()`],
+      ['wireguard-config-dialog', `(async () => {
+        const { S, goPage } = window.__rv.core;
+        const { openDrawer, closeDrawer } = window.__rv.drawer;
+        goPage('users'); await new Promise(r => setTimeout(r, 350));
+        const users = S.users || [];
+        const target = users.find((u) => {
+          const svc = Array.isArray(u.allowed_services) ? u.allowed_services : [];
+          return !svc.length || svc.includes('wireguard');
+        });
+        if (!target) return JSON.stringify({ ok: true, skipped: 'no wireguard user' });
+        openDrawer('edit', target.username, 'credentials');
+        await new Promise(r => setTimeout(r, 150));
+        const btn = document.querySelector('#copy-wg-config-btn');
+        if (!btn) { closeDrawer(); return JSON.stringify({ ok: false, error: 'no copy wg button', username: target.username }); }
+        btn.click(); await new Promise(r => setTimeout(r, 120));
+        const dialog = document.querySelector('#wg-qr-dialog');
+        const frame = document.querySelector('#wg-qr-frame');
+        const toggle = document.querySelector('#wg-qr-toggle');
+        const img = document.querySelector('#wg-qr-image');
+        const userLabel = document.querySelector('#wg-qr-user');
+        const open = dialog.open;
+        const defaultHidden = !!frame && frame.hidden && !img.getAttribute('src') && toggle?.textContent.trim() === '显示二维码' && toggle?.getAttribute('aria-expanded') === 'false' && userLabel?.textContent === target.username;
+        toggle.click();
+        let loaded = false;
+        for (let i = 0; i < 60; i++) {
+          if (img && img.complete && img.naturalWidth > 0 && !img.hidden) { loaded = true; break; }
+          if (document.querySelector('#wg-qr-error')?.textContent) break;
+          await new Promise(r => setTimeout(r, 100));
+        }
+        const shown = !frame.hidden && loaded && toggle.getAttribute('aria-expanded') === 'true' && toggle.textContent.trim() === '收起二维码' && (img.getAttribute('src') || '').includes('/wireguard-qr.svg');
+        toggle.click(); await new Promise(r => setTimeout(r, 60));
+        const collapsed = frame.hidden && !img.getAttribute('src') && img.hidden && toggle.getAttribute('aria-expanded') === 'false' && toggle.textContent.trim() === '显示二维码';
+        toggle.click(); await new Promise(r => setTimeout(r, 80));
+        document.querySelector('#wg-qr-close').click();
+        await new Promise(r => setTimeout(r, 100));
+        const closed = !dialog.open;
+        const cleared = !img.getAttribute('src') && img.hidden && frame.hidden && toggle.getAttribute('aria-expanded') === 'false' && toggle.textContent.trim() === '显示二维码' && userLabel.textContent === '';
+        closeDrawer();
+        const ok = open && defaultHidden && shown && collapsed && closed && cleared;
+        return JSON.stringify({ ok, open, defaultHidden, shown, collapsed, closed, cleared, username: target.username });
+      })()`],
+      ['wireguard-single-copy-dialog', `(async () => {
+        const { S, goPage, loadData } = window.__rv.core;
+        goPage('users'); await new Promise(r => setTimeout(r, 350));
+        const isSingleWG = (u) => {
+          const svc = Array.isArray(u.allowed_services) ? u.allowed_services : [];
+          return svc.length === 1 && svc[0] === 'wireguard';
+        };
+        let target = (S.users || []).find(isSingleWG);
+        let created = false;
+        try {
+          if (!target) {
+            const tempName = 'smoke-wg-only';
+            const res = await fetch('/api/users', {
+              method: 'POST', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': S.csrf },
+              body: JSON.stringify({ username: tempName, password: 'smoke-pass-123', allowed_services: ['wireguard'], max_sessions: 1 })
+            });
+            if (!res.ok) return JSON.stringify({ ok: false, error: 'create temp user failed: ' + res.status });
+            created = true;
+            S.forceRender = true;
+            await loadData(true);
+            await new Promise(r => setTimeout(r, 350));
+            target = (S.users || []).find((u) => u.username === tempName && isSingleWG(u));
+            if (!target) return JSON.stringify({ ok: false, error: 'temp user missing after create' });
+          }
+          const copyBtn = document.querySelector('[data-copy-auth="' + (window.CSS && CSS.escape ? CSS.escape(target.username) : target.username) + '"]');
+          if (!copyBtn) return JSON.stringify({ ok: false, error: 'no copy button', username: target.username });
+          copyBtn.click();
+          const dialog = document.querySelector('#wg-qr-dialog');
+          const frame = document.querySelector('#wg-qr-frame');
+          const toggle = document.querySelector('#wg-qr-toggle');
+          const img = document.querySelector('#wg-qr-image');
+          const userLabel = document.querySelector('#wg-qr-user');
+          for (let i = 0; i < 40 && !dialog.open; i++) await new Promise(r => setTimeout(r, 50));
+          const open = dialog.open;
+          const defaultHidden = open && frame.hidden && !img.getAttribute('src') && toggle.textContent.trim() === '显示二维码' && userLabel.textContent === target.username;
+          toggle.click();
+          let loaded = false;
+          for (let i = 0; i < 60; i++) {
+            if (img && img.complete && img.naturalWidth > 0 && !img.hidden) { loaded = true; break; }
+            if (document.querySelector('#wg-qr-error')?.textContent) break;
+            await new Promise(r => setTimeout(r, 100));
+          }
+          const shown = !frame.hidden && loaded && toggle.getAttribute('aria-expanded') === 'true';
+          document.querySelector('#wg-qr-close').click();
+          await new Promise(r => setTimeout(r, 100));
+          const closed = !dialog.open;
+          const cleared = !img.getAttribute('src') && img.hidden && frame.hidden && userLabel.textContent === '';
+          const ok = open && defaultHidden && shown && closed && cleared;
+          return JSON.stringify({ ok, open, defaultHidden, shown, closed, cleared, username: target.username, temp: created });
+        } finally {
+          if (created) {
+            await fetch('/api/users/' + encodeURIComponent(target ? target.username : 'smoke-wg-only'), {
+              method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': S.csrf }
+            });
+            S.forceRender = true;
+            await loadData(true);
+          }
+        }
       })()`],
       ['confirm-dialog', `(async () => {
         const { confirmDialog } = window.__rv.main;

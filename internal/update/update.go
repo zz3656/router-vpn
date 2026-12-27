@@ -44,6 +44,8 @@ type Status struct {
 	CheckedAt       string `json:"checked_at"`
 	NextCheckAt     string `json:"next_check_at"`
 	UpdateAvailable bool   `json:"update_available"`
+	IgnoredVersion  string `json:"ignored_version,omitempty"`
+	UpdateIgnored   bool   `json:"update_ignored"`
 	Error           string `json:"error,omitempty"`
 	Checking        bool   `json:"checking,omitempty"`
 	Applying        bool   `json:"applying,omitempty"`
@@ -89,6 +91,15 @@ func IsNewerVersion(latest, current string) bool {
 		}
 	}
 	return false
+}
+
+// IsIgnored reports whether the checked latest version matches the version
+// the admin asked to ignore. A newer release has a different version string,
+// so it is announced again even while an older version stays ignored.
+func IsIgnored(latest, ignored string) bool {
+	latest = NormalizeVersion(latest)
+	ignored = NormalizeVersion(ignored)
+	return latest != "" && ignored != "" && latest == ignored
 }
 
 // NextMidnight returns the next local 00:00:00 strictly after now.

@@ -125,7 +125,7 @@ add({ name: 'd-dark-overview-tail', page: 'overview', theme: 'dark', scrollSel: 
 add({ name: 'd-dark-services-tail', page: 'services', theme: 'dark', scrollSel: '.service-card:nth-of-type(3)' });
 add({ name: 'd-dark-users-tail', page: 'users', theme: 'dark', scrollSel: '.section-fold' });
 add({ name: 'd-dark-connections-tail', page: 'connections', theme: 'dark', scrollSel: '.section-fold' });
-for (let i = 0; i < 6; i++) {
+for (let i = 0; i < 5; i++) {
   add({ name: `d-dark-settings-${i + 1}`, page: 'settings', theme: 'dark', sec: i, entry: true, totp: true });
 }
 // ---- desktop light / ultra ----
@@ -135,12 +135,13 @@ for (const page of ['overview', 'users', 'billing', 'services', 'connections', '
 add({ name: 'd-light-settings-1', page: 'settings', theme: 'light', sec: 0, entry: true, totp: true });
 add({ name: 'd-light-settings-2', page: 'settings', theme: 'light', sec: 1, entry: true, totp: true });
 add({ name: 'd-light-settings-5', page: 'settings', theme: 'light', sec: 4, entry: true, totp: true });
+add({ name: 'd-light-settings-update-ignored', page: 'settings', theme: 'light', sec: 2, entry: true, totp: true, updateIgnored: true });
 add({ name: 'd-ultra-settings-2', page: 'settings', theme: 'ultra', sec: 1, entry: true, totp: true });
 // ---- mobile light: pages + settings segments ----
 for (const page of ['overview', 'users', 'billing', 'services', 'connections', 'logs']) {
   add({ name: `m-light-${page}`, ...M, page });
 }
-for (const i of [0, 1, 2, 4, 5]) {
+for (const i of [0, 1, 2, 4]) {
   add({ name: `m-light-settings-${i + 1}`, ...M, page: 'settings', sec: i, entry: true, totp: true });
 }
 // ---- drawers (desktop dark) ----
@@ -158,11 +159,12 @@ for (const svc of ['openvpn', 'l2tp', 'wireguard']) {
   add({ name: `d-dark-advanced-${svc}-bottom`, page: 'services', theme: 'dark', drawer: 'advanced', service: svc, drawerBottom: true });
 }
 // ---- dialogs (desktop dark) ----
-for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history', 'backup-import']) {
+for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'wg-config', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history', 'backup-import']) {
   add({ name: `d-dark-dialog-${d}`, page: 'overview', theme: 'dark', dialog: d });
 }
 add({ name: 'd-light-dialog-auth-copy', page: 'overview', theme: 'light', dialog: 'auth-copy' });
 add({ name: 'd-light-dialog-wg-qr', page: 'overview', theme: 'light', dialog: 'wg-qr' });
+add({ name: 'd-light-dialog-wg-config', page: 'overview', theme: 'light', dialog: 'wg-config' });
 // ---- login / setup ----
 add({ name: 'd-dark-login', kind: 'login', theme: 'dark' });
 add({ name: 'd-dark-login-totp', kind: 'login', theme: 'dark', loginTotp: true });
@@ -179,7 +181,7 @@ for (const step of [1, 2, 3]) add({ name: `m-light-user-add-step${step}`, ...M, 
 add({ name: 'm-light-rule-edit', ...M, page: 'billing', drawer: 'rule-edit' });
 add({ name: 'm-light-rule-add-step2', ...M, page: 'billing', drawer: 'rule-add', ruleStep: 2 });
 add({ name: 'm-light-advanced-openvpn', ...M, page: 'services', drawer: 'advanced', service: 'openvpn' });
-for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'totp-setup', 'backup-import']) {
+for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'wg-config', 'totp-setup', 'backup-import']) {
   add({ name: `m-light-dialog-${d}`, ...M, page: 'overview', dialog: d });
 }
 add({ name: 'm-light-more', ...M, page: 'overview', mobileMore: true });
@@ -194,7 +196,7 @@ function renderExpression(item) {
     const { applyTheme, syncDashboardUI, renderHistoryGrid } = window.__rv.dashboard;
     const { syncEventRows } = window.__rv.views;
     const { renderDrawer, showModalDialog } = window.__rv.drawer;
-    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openTOTPDialog, openBackupImportDialog, authCopyDialog } = window.__rv.main;
+    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openWireGuardConfigDialog, openTOTPDialog, openBackupImportDialog, authCopyDialog } = window.__rv.main;
     const { openRuleDrawer } = window.__rv.viewsBilling;
     const setup = window.__rv.setup;
     const kind = ${JSON.stringify(item.kind || 'app')};
@@ -238,6 +240,10 @@ function renderExpression(item) {
       document.querySelector('#account-name').textContent = S.user || 'admin';
       if (${JSON.stringify(!!item.entry)}) { S.status.entry_enabled = true; S.status.entry_path = 'k7m2p9qa'; }
       if (${JSON.stringify(!!item.totp)}) { S.status.totp_enabled = true; }
+      if (${JSON.stringify(!!item.updateIgnored)}) {
+        S.update.update_ignored = true;
+        S.update.ignored_version = S.update.latest_version;
+      }
       S.page = ${JSON.stringify(item.page || 'overview')};
       core.render();
       if (S.page === 'overview') syncDashboardUI();
@@ -319,6 +325,8 @@ function renderExpression(item) {
         qrImg.onerror = null;
         qrImg.hidden = false;
         if (qrLoading) qrLoading.hidden = true;
+      } else if (dialogCase === 'wg-config') {
+        openWireGuardConfigDialog('zhangsan');
       } else if (dialogCase === 'totp-setup') {
         openTOTPDialog();
       } else if (dialogCase === 'totp-disable') {

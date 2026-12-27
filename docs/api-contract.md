@@ -39,7 +39,7 @@
 | 500 | `internal` |
 | 502 / 503 | `bad_gateway` / `unavailable` |
 
-显式业务码按前缀分组（当前共 114 个）：
+显式业务码按前缀分组（当前共 115 个）：
 
 - `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `invalid_username` `same_username` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save`
 - `user.*`：`invalid_username` `invalid_password` `exists` `not_found` `empty_patch` `note` `l2tp_psk` `l2tp_psk_required` `pool` `pool_full` `bandwidth` `cycle` `quota` `price` `max_sessions` `billing_rule` `service_disabled` `services` `save` `apply_files` `openvpn_config` `wg_key`
@@ -50,7 +50,7 @@
 - `session.*`：`missing_id` `invalid_id` `missing_key` `not_found` `not_ppp` `unsupported_protocol` `terminate_failed` `bad_json`
 - `setup.*`：`bad_json` `step_password` `step_services` `password` `services` `apply` `save` `done`
 - `entry.*`：`bad_json` `generate` `invalid_path` `save`
-- `update.*`：`check_failed` `no_release` `version_changed` `in_progress` `apply_failed` `env`
+- `update.*`：`bad_json` `check_failed` `no_release` `version_changed` `in_progress` `apply_failed` `env`
 - `backup.*`：`export_failed` `bad_upload` `missing_file` `invalid_archive` `too_large` `in_progress` `restart_required` `apply_failed`
 - 其它：`bad_json`（请求体不是合法 JSON） `ca.missing` `history.unavailable` `system.unavailable` `internal`
 
@@ -101,6 +101,10 @@
 | POST | `/api/auth/totp/enable` | `{ok, totp_enabled}` | 提交 6 位验证码完成绑定；同一待绑定密钥最多错 5 次；成功后踢出其它会话 |
 | POST | `/api/auth/totp/disable` | `{ok, totp_enabled}` | 需当前密码 + 6 位验证码；成功后踢出其它会话 |
 | GET | `/api/version` | `{version}` | 无需登录 |
+| GET | `/api/update` | 更新状态（`current_version, latest_version, update_available, update_ignored, ignored_version, release_notes, checked_at, next_check_at, checking, applying, error`） | 读取当前状态；每晚 00:00 自动检查；`update_ignored=true` 表示当前最新版本已被忽略提示，新版本出现后自动重新提示 |
+| POST | `/api/update/check` | 同上 | 立即检查 GitHub Releases |
+| POST | `/api/update/ignore` | 同上 | 请求体 `{ignored: bool}`：忽略当前可更新版本（无新版本返回 400 `update.no_release`）或恢复提示；缺少/非法 `ignored` 返回 400 `update.bad_json` |
+| POST | `/api/update/apply` | `{ok, restarting, version, message?}` | 下载并校验 Release 后替换二进制并重启面板；预览/非 root 环境返回 400 `update.env`，并发返回 409 `update.in_progress` |
 | GET | `/api/me` | `{user, csrf, setup_completed}` | |
 | GET | `/api/status` | 运行状态快照 | 2 秒轮询，不含全局 PSK；`totp_enabled` 表示管理员两步验证是否开启 |
 | GET | `/api/system` | 主机采样 | |

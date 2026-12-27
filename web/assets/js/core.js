@@ -186,6 +186,7 @@ import { showSetup } from './setup.js';
     function showLogin() {
       S.user = ''; S.csrf = ''; S.loading = false; S.drawer = null;
       S.system = null; S.trafficIface = '__all__'; S.systemBusy = false; S.autoBusy = false;
+      S.update = null; syncSidebarUpdateHint();
       S.problems = []; S.problemsAt = 0; S.history.points = []; S.history.error = ''; S.history.loading = false;
       const openHistory = $('#history-dialog'); if (openHistory && openHistory.open) openHistory.close();
       const openTOTP = $('#totp-dialog'); if (openTOTP && openTOTP.open) openTOTP.close();
@@ -287,6 +288,24 @@ import { showSetup } from './setup.js';
         render();
         if (!quiet) showToast(err.message, 'error');
       }
+    }
+
+    async function refreshUpdateStatus() {
+      if (!S.user || document.visibilityState === 'hidden') return;
+      try {
+        const upd = await api('/api/update');
+        if (!upd || !S.user) return;
+        const prev = S.update || {};
+        const changed = ['update_available', 'update_ignored', 'latest_version', 'checked_at', 'error', 'checking', 'applying']
+          .some((k) => (upd[k] || '') !== (prev[k] || ''));
+        S.update = upd;
+        syncSidebarUpdateHint();
+        if (changed && S.page === 'settings' && !hasPageDrafts() && !document.querySelector('dialog[open]')) {
+          const scrollY = window.scrollY;
+          render();
+          if (scrollY) window.scrollTo(0, scrollY);
+        }
+      } catch (_) {}
     }
 
     // 页面里的未保存编辑（可见表单 data-dirty、正在编辑的输入框）。抽屉自己的
@@ -503,6 +522,18 @@ import { showSetup } from './setup.js';
       }
     }
 
+    function syncSidebarUpdateHint() {
+      const hint = $('#sidebar-update-hint');
+      if (!hint) return;
+      const upd = S.update || {};
+      const show = !!S.user && !!(upd.update_available && !upd.update_ignored);
+      hint.hidden = !show;
+      if (show) {
+        const v = upd.latest_version ? 'v' + upd.latest_version : '';
+        hint.title = v ? `发现新版本 ${v}，点击查看更新` : '发现新版本，点击查看更新';
+      }
+    }
+
     function render() {
       if (!S.user) return;
       if (document.body.classList.contains('setup-active')) return;
@@ -519,6 +550,7 @@ import { showSetup } from './setup.js';
         else moreBtn.removeAttribute('aria-current');
       }
       $('#sidebar-host').textContent = (S.status && S.status.public_host) || '—';
+      syncSidebarUpdateHint();
       renderProblems();
       if (S.loading) {
         renderView(renderSkeleton());
@@ -553,10 +585,6 @@ import { showSetup } from './setup.js';
       const keys = dismissedProblemKeys();
       (items || S.problems || []).forEach((p) => keys.add(problemKey(p)));
       saveDismissedProblemKeys(keys);
-      renderProblems();
-    }
-    function resetDismissedProblems() {
-      try { localStorage.removeItem(DISMISSED_PROBLEMS_KEY); } catch (_) {}
       renderProblems();
     }
     function toggleProblems() {
@@ -627,6 +655,7 @@ export {
   loadVersion,
   boot,
   loadData,
+  refreshUpdateStatus,
   hasPageDrafts,
   hasUnsavedDrafts,
   LIVE_REFRESH_PAGES,
@@ -645,6 +674,7 @@ export {
   liveSessions,
   syncSessionsUI,
   goPage,
+  syncSidebarUpdateHint,
   renderView,
   render,
   DISMISSED_PROBLEMS_KEY,
@@ -652,7 +682,6 @@ export {
   dismissedProblemKeys,
   saveDismissedProblemKeys,
   dismissProblems,
-  resetDismissedProblems,
   toggleProblems,
   renderProblems,
   historyCharts,

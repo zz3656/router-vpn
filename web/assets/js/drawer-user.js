@@ -1,10 +1,10 @@
 import { esc, fmtBytes, fmtTime, rateToKbps, kbpsToMbpsText, rateUnitOptions } from './pure.js';
-import { S, protocolName, $, showToast, copyText, api, apiText, loadData } from './core.js';
+import { S, protocolName, $, showToast, copyText, api, loadData } from './core.js';
 import { VPN_SERVICE_LABELS, userServices, serviceChecksHtml, fmtMoney, fmtDuration } from './dashboard.js';
 import { generateRandomPassword, generateRandomPSK } from './random.js';
 import { billingRuleById, normalizeBillingCycleMode, billingCycleText, billingCycleOptions, convertRateInput, billingRuleSummary, billingRuleOptions } from './views-billing.js';
 import { copyUserAuthInfo } from './actions.js';
-import { confirmDialog, openWireGuardQRDialog } from './dialogs.js';
+import { confirmDialog, openWireGuardQRDialog, openWireGuardConfigDialog } from './dialogs.js';
 import { renderDrawer, closeDrawer, drawerError, setDrawerTab, markDrawerDirty } from './drawer.js';
 import { loadIKuaiGuide } from './drawer-ikuai.js';
 
@@ -164,7 +164,7 @@ function renderUserDrawer(user) {
           ${openAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/openvpn">OpenVPN 配置</a>` : '<span class="muted">OpenVPN 未开通</span>'}
           ${wgAllowed ? `<a class="btn" href="/api/users/${encodeURIComponent(user.username)}/wireguard">WireGuard 配置</a><button type="button" id="wg-qr-btn">显示二维码</button><button type="button" id="copy-wg-config-btn">复制 WG 配置</button><button type="button" id="reset-wg-btn">重新生成 WG 密钥</button>` : '<span class="muted">WireGuard 未开通</span>'}
         </div>
-        <div class="subtle">${wgAllowed ? '手机 WireGuard 客户端可点「显示二维码」扫码导入；重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
+        <div class="subtle">${wgAllowed ? '点「显示二维码」直接扫码导入，或点「复制 WG 配置」在弹窗中复制配置文本 / 按需显示二维码；重新生成后，旧 WireGuard 配置会立即失效。' : '仅开通的服务可下载配置；未开通服务不写入认证或对端配置。'}</div>
       </div>
       <div class="drawer-section">
         <h3>订阅链接</h3>
@@ -632,22 +632,10 @@ async function copySubscriptionUrl() {
   showToast(ok ? '订阅链接已复制' : '复制失败，请手动选择地址复制', ok ? 'success' : 'error');
 }
 
-async function copyUserWGConfig() {
+function copyUserWGConfig() {
   if (!S.drawer || !S.drawer.username) return;
-  const btn = $('#copy-wg-config-btn');
   drawerError('');
-  if (btn) btn.disabled = true;
-  try {
-    const text = await apiText('/api/users/' + encodeURIComponent(S.drawer.username) + '/wireguard');
-    if (!text.trim()) { showToast('WireGuard 配置为空', 'error'); return; }
-    const ok = await copyText(text);
-    showToast(ok ? 'WireGuard 配置已复制' : '复制失败，请下载配置文件', ok ? 'success' : 'error');
-  } catch (err) {
-    drawerError(err.message);
-    showToast(err.message, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+  openWireGuardConfigDialog(S.drawer.username);
 }
 
 async function resetUserWG() {

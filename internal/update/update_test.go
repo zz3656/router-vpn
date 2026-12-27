@@ -28,6 +28,25 @@ func TestIsNewerVersion(t *testing.T) {
 	}
 }
 
+func TestIsIgnored(t *testing.T) {
+	cases := []struct {
+		latest, ignored string
+		want            bool
+	}{
+		{"1.2.0", "1.2.0", true},
+		{"v1.2.0", "1.2.0", true},
+		{"1.2.0", "v1.2.0", true},
+		{"1.3.0", "1.2.0", false},
+		{"1.2.0", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		if got := IsIgnored(tc.latest, tc.ignored); got != tc.want {
+			t.Errorf("IsIgnored(%q,%q)=%v want %v", tc.latest, tc.ignored, got, tc.want)
+		}
+	}
+}
+
 func TestNextMidnight(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 12, 23, 23, 59, 30, 0, loc)

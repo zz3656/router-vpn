@@ -56,7 +56,9 @@
     published_at: '2026-12-23T00:00:00Z',
     checked_at: new Date((now - 1800) * 1000).toISOString(),
     next_check_at: new Date((now + 6 * 3600) * 1000).toISOString(),
-    update_available: true
+    update_available: true,
+    update_ignored: false,
+    ignored_version: ''
   };
   S.loading = false;
 })()

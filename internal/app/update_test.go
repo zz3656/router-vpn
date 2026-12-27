@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -188,6 +189,117 @@ func TestUpdateRequiresDigestAndHTTPS(t *testing.T) {
 	got, _ := os.ReadFile(bin)
 	if string(got) != string(payload) {
 		t.Fatal("合法更新没有写入二进制")
+	}
+}
+
+func TestUpdateIgnoreLifecycle(t *testing.T) {
+	oldAPI, oldCache := updateRepoAPI, updateCache
+	defer func() { updateRepoAPI, updateCache = oldAPI, oldCache }()
+	dir := t.TempDir()
+	updateCache = filepath.Join(dir, "update.json")
+
+	latest := "9.9.9"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"tag_name": "v" + latest, "body": "notes",
+			"html_url": "https://github.com/zz3656/router-vpn/releases/tag/v" + latest,
+		})
+	}))
+	defer srv.Close()
+	updateRepoAPI = srv.URL
+
+	a := &App{State: domain.State{AdminUser: "admin", AdminPassword: "pass"}}
+	st := a.checkForUpdates()
+	if !st.UpdateAvailable || st.UpdateIgnored || st.IgnoredVersion != "" {
+		t.Fatalf("initial status: %+v", st)
+	}
+
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/update/ignore", bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		a.handleUpdateIgnore(rec, req)
+		return rec
+	}
+
+	rec := post(`{"ignored":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ignore status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ignored struct {
+		Data update.Status `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ignored); err != nil {
+		t.Fatal(err)
+	}
+	if !ignored.Data.UpdateIgnored || ignored.Data.IgnoredVersion != latest || !ignored.Data.UpdateAvailable {
+		t.Fatalf("ignored status: %+v", ignored.Data)
+	}
+	if cached := loadUpdateCache(); cached.IgnoredVersion != latest {
+		t.Fatalf("ignored version not cached: %+v", cached)
+	}
+
+	// A newer release must be announced again even though an older version is
+	// still recorded as ignored.
+	latest = "9.10.0"
+	st = a.checkForUpdates()
+	if !st.UpdateAvailable || st.UpdateIgnored || st.IgnoredVersion != "9.9.9" {
+		t.Fatalf("newer release should clear ignored display: %+v", st)
+	}
+
+	// A failed check keeps the ignored version and must not leave checking stuck.
+	srv.Close()
+	st = a.checkForUpdates()
+	if st.Checking || !strings.Contains(st.Error, "检查更新失败") {
+		t.Fatalf("failed check status: %+v", st)
+	}
+	if cached := loadUpdateCache(); cached.IgnoredVersion != "9.9.9" || cached.Error == "" {
+		t.Fatalf("failed check cache: %+v", cached)
+	}
+
+	// Clearing the ignore is allowed and persists.
+	rec = post(`{"ignored":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restore status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if cached := loadUpdateCache(); cached.IgnoredVersion != "" {
+		t.Fatalf("ignored version not cleared: %+v", cached)
+	}
+
+	if rec := post(`{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing ignored should be 400: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := post(`not-json`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad json should be 400: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Ignoring before any newer release is known is rejected.
+	b := &App{State: domain.State{AdminUser: "admin", AdminPassword: "pass"}}
+	req := httptest.NewRequest(http.MethodPost, "/api/update/ignore", bytes.NewBufferString(`{"ignored":true}`))
+	rec = httptest.NewRecorder()
+	b.handleUpdateIgnore(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "update.no_release") {
+		t.Fatalf("no release should be rejected: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUpdateStatusComputesIgnored(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.Local)
+	st := computeUpdateStatus(update.Status{LatestVersion: "9.0.0", IgnoredVersion: "9.0.0"}, now)
+	if !st.UpdateAvailable || !st.UpdateIgnored {
+		t.Fatalf("expected ignored available update: %+v", st)
+	}
+	st = computeUpdateStatus(update.Status{LatestVersion: "9.1.0", IgnoredVersion: "9.0.0"}, now)
+	if !st.UpdateAvailable || st.UpdateIgnored {
+		t.Fatalf("newer version must not stay ignored: %+v", st)
+	}
+	// Once the panel catches up, no update is available and the ignored flag is off.
+	old := version
+	version = "9.0.0"
+	defer func() { version = old }()
+	st = computeUpdateStatus(update.Status{LatestVersion: "9.0.0", IgnoredVersion: "9.0.0"}, now)
+	if st.UpdateAvailable || st.UpdateIgnored {
+		t.Fatalf("current version must not report an update: %+v", st)
 	}
 }
 

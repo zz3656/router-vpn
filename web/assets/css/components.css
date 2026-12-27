@@ -280,6 +280,12 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 .history-chart-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .history-empty { grid-column: 1 / -1; }
 .update-panel { padding-bottom: 4px; }
+#update-section { scroll-margin-top: 88px; border-radius: var(--radius); }
+#update-section.update-highlight { animation: update-highlight 1.8s ease-out; }
+@keyframes update-highlight {
+  0%, 35% { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); }
+  100% { box-shadow: 0 0 0 0 transparent; background: transparent; }
+}
 .update-actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px 4px; }
 .update-actions button { min-width: 88px; }
 .update-actions button.primary { min-width: 120px; }

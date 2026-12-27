@@ -202,39 +202,58 @@ function openPasswordDialog() {
   setTimeout(() => $('#old-password').focus(), 20);
 }
 
-// WireGuard 配置二维码：二维码由服务端按当前配置文本实时生成，
-// 图片地址只包含用户名；私钥/预共享密钥仅存在于服务端响应与画布中，
-// 关闭弹窗即清空 img.src，避免敏感配置留在 DOM 里。
+// WireGuard 配置弹窗：支持复制配置文本与按需显示二维码。二维码由服务端按当前
+// 配置文本实时生成，图片地址只包含用户名；私钥/预共享密钥仅存在于服务端响应
+// 与画布中，关闭弹窗即清空 img.src，避免敏感配置留在 DOM 里。
 let wgQRUser = '';
+let wgQRVisible = false;
 
-function setWGQRLoading() {
+function clearWGQRImage() {
   const img = $('#wg-qr-image');
-  const loading = $('#wg-qr-loading');
-  const err = $('#wg-qr-error');
-  if (err) err.textContent = '';
   if (img) {
     img.onload = null;
     img.onerror = null;
     img.hidden = true;
     img.removeAttribute('src');
   }
+  const loading = $('#wg-qr-loading');
   if (loading) {
-    loading.hidden = false;
+    loading.hidden = true;
     loading.textContent = '正在生成二维码…';
   }
 }
 
-function openWireGuardQRDialog(username) {
-  const dialog = $('#wg-qr-dialog');
+function syncWGQRToggle() {
+  const frame = $('#wg-qr-frame');
+  if (frame) frame.hidden = !wgQRVisible;
+  const toggle = $('#wg-qr-toggle');
+  if (toggle) {
+    toggle.textContent = wgQRVisible ? '收起二维码' : '显示二维码';
+    toggle.setAttribute('aria-expanded', wgQRVisible ? 'true' : 'false');
+  }
+}
+
+function hideWireGuardQR() {
+  wgQRVisible = false;
+  clearWGQRImage();
+  const err = $('#wg-qr-error');
+  if (err) err.textContent = '';
+  syncWGQRToggle();
+}
+
+function showWireGuardQR() {
   const img = $('#wg-qr-image');
-  if (!dialog || !img || !username) return;
-  $('#account-menu').hidden = true;
-  wgQRUser = username;
-  setWGQRLoading();
-  const userLabel = $('#wg-qr-user');
-  if (userLabel) userLabel.textContent = wgQRUser;
+  if (!wgQRUser || !img) return;
+  wgQRVisible = true;
+  clearWGQRImage();
   const loading = $('#wg-qr-loading');
   const err = $('#wg-qr-error');
+  if (err) err.textContent = '';
+  if (loading) {
+    loading.hidden = false;
+    loading.textContent = '正在生成二维码…';
+  }
+  syncWGQRToggle();
   img.onload = () => {
     img.hidden = false;
     if (loading) loading.hidden = true;
@@ -247,9 +266,30 @@ function openWireGuardQRDialog(username) {
     }
     if (err) err.textContent = '无法生成二维码，请改用下载配置或复制配置文本。';
   };
-  if (!dialog.open) dialog.showModal();
   img.src = '/api/users/' + encodeURIComponent(wgQRUser) + '/wireguard-qr.svg';
+}
+
+function toggleWireGuardQR() {
+  if (wgQRVisible) hideWireGuardQR();
+  else showWireGuardQR();
+}
+
+function openWireGuardConfigDialog(username) {
+  const dialog = $('#wg-qr-dialog');
+  const img = $('#wg-qr-image');
+  if (!dialog || !img || !username) return;
+  $('#account-menu').hidden = true;
+  wgQRUser = username;
+  const userLabel = $('#wg-qr-user');
+  if (userLabel) userLabel.textContent = wgQRUser;
+  hideWireGuardQR();
+  if (!dialog.open) dialog.showModal();
   setTimeout(() => $('#wg-qr-close')?.focus(), 20);
+}
+
+function openWireGuardQRDialog(username) {
+  openWireGuardConfigDialog(username);
+  if (wgQRUser) showWireGuardQR();
 }
 
 async function copyWireGuardQRConfig() {
@@ -276,7 +316,7 @@ async function copyWireGuardQRConfig() {
 
 function resetWireGuardQRDialog() {
   wgQRUser = '';
-  setWGQRLoading();
+  hideWireGuardQR();
   const userLabel = $('#wg-qr-user');
   if (userLabel) userLabel.textContent = '';
 }
@@ -603,7 +643,9 @@ export {
   submitUsername,
   openPasswordDialog,
   submitPassword,
+  openWireGuardConfigDialog,
   openWireGuardQRDialog,
+  toggleWireGuardQR,
   copyWireGuardQRConfig,
   resetWireGuardQRDialog,
   openTOTPDialog,

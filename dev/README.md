@@ -19,8 +19,8 @@
 - `node dev/ui-unit-tests.mjs`：`web/assets/js/pure.js`（ES module）纯函数单测（限速换算 / 协议摘要 / 概览结论 / 入口校验等；CI 会跑）
 - `node dev/ui-regression.mjs`：无依赖 Chrome CDP 截图对比（基线保存在本地 `docs/ui-baseline/`，不入库；首次运行或 `UPDATE_UI_BASELINE=1` 时生成。需要本机 Chrome 和运行中的面板；默认允许每通道 ≤3 色阶、0.1% 像素差异，可用 `UI_PIXEL_TOLERANCE` / `UI_MAX_DIFF_RATIO` 调整）
   - `UPDATE_UI_BASELINE=1 node dev/ui-regression.mjs` 更新基线。
-- `UI_BASE_URL=... UI_ADMIN_USER=... UI_ADMIN_PASSWORD=... node dev/ui-live-smoke.mjs`：真实后端逐页 UI 冒烟（桌面 + 移动，检查 JS 错误与横向溢出，含备份导入弹窗交互）
-- `node dev/ui-audit.mjs`：97 场景截图与量化审计（字段三档宽度 `fieldViolations`、按钮高度/字号直方图、console 错误；需运行中的面板与 Chrome）
+- `UI_BASE_URL=... UI_ADMIN_USER=... UI_ADMIN_PASSWORD=... node dev/ui-live-smoke.mjs`：真实后端逐页 UI 冒烟（桌面 + 移动，检查 JS 错误与横向溢出，含升级提示/忽略、WireGuard 配置弹窗、备份导入弹窗等交互）
+- `node dev/ui-audit.mjs`：99 场景截图与量化审计（字段三档宽度 `fieldViolations`、按钮高度/字号直方图、console 错误；需运行中的面板与 Chrome）
 
 ## 仅本地保留（已 gitignore，不入库）
 

@@ -28,13 +28,14 @@ var (
 )
 
 type updateCacheFile struct {
-	LatestVersion string `json:"latest_version,omitempty"`
-	LatestTag     string `json:"latest_tag,omitempty"`
-	ReleaseNotes  string `json:"release_notes,omitempty"`
-	ReleaseURL    string `json:"release_url,omitempty"`
-	PublishedAt   string `json:"published_at,omitempty"`
-	CheckedAt     string `json:"checked_at,omitempty"`
-	Error         string `json:"error,omitempty"`
+	LatestVersion  string `json:"latest_version,omitempty"`
+	LatestTag      string `json:"latest_tag,omitempty"`
+	ReleaseNotes   string `json:"release_notes,omitempty"`
+	ReleaseURL     string `json:"release_url,omitempty"`
+	PublishedAt    string `json:"published_at,omitempty"`
+	CheckedAt      string `json:"checked_at,omitempty"`
+	IgnoredVersion string `json:"ignored_version,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 func loadUpdateCache() updateCacheFile {
@@ -53,15 +54,32 @@ func saveUpdateCache(c updateCacheFile) {
 	}
 }
 
+func computeUpdateStatus(st update.Status, now time.Time) update.Status {
+	st.CurrentVersion = version
+	st.UpdateAvailable = st.LatestVersion != "" && update.IsNewerVersion(st.LatestVersion, version)
+	st.UpdateIgnored = st.UpdateAvailable && update.IsIgnored(st.LatestVersion, st.IgnoredVersion)
+	st.NextCheckAt = update.NextMidnight(now).Format(time.RFC3339)
+	return st
+}
+
+func updateCacheFromStatus(st update.Status) updateCacheFile {
+	return updateCacheFile{
+		LatestVersion:  st.LatestVersion,
+		LatestTag:      st.LatestTag,
+		ReleaseNotes:   st.ReleaseNotes,
+		ReleaseURL:     st.ReleaseURL,
+		PublishedAt:    st.PublishedAt,
+		CheckedAt:      st.CheckedAt,
+		IgnoredVersion: st.IgnoredVersion,
+		Error:          st.Error,
+	}
+}
+
 func (a *App) updateStatus() update.Status {
-	now := time.Now()
 	a.updateMu.Lock()
 	st := a.update
 	a.updateMu.Unlock()
-	st.CurrentVersion = version
-	st.UpdateAvailable = st.LatestVersion != "" && update.IsNewerVersion(st.LatestVersion, version)
-	st.NextCheckAt = update.NextMidnight(now).Format(time.RFC3339)
-	return st
+	return computeUpdateStatus(st, time.Now())
 }
 
 func (a *App) startUpdateScheduler() {
@@ -106,10 +124,7 @@ func (a *App) checkForUpdates() update.Status {
 	if a.update.Checking || a.update.Applying {
 		st := a.update
 		a.updateMu.Unlock()
-		st.CurrentVersion = version
-		st.UpdateAvailable = st.LatestVersion != "" && update.IsNewerVersion(st.LatestVersion, version)
-		st.NextCheckAt = update.NextMidnight(time.Now()).Format(time.RFC3339)
-		return st
+		return computeUpdateStatus(st, time.Now())
 	}
 	a.update.Checking = true
 	a.updateMu.Unlock()
@@ -123,11 +138,9 @@ func (a *App) checkForUpdates() update.Status {
 	st.CheckedAt = now
 	if err != nil {
 		st.Error = "检查更新失败：" + err.Error()
+		a.update = st
 		a.updateMu.Unlock()
-		saveUpdateCache(updateCacheFile{
-			LatestVersion: st.LatestVersion, LatestTag: st.LatestTag, ReleaseNotes: st.ReleaseNotes,
-			ReleaseURL: st.ReleaseURL, PublishedAt: st.PublishedAt, CheckedAt: st.CheckedAt, Error: st.Error,
-		})
+		saveUpdateCache(updateCacheFromStatus(st))
 		a.appendEvent("warn", "检查更新失败："+err.Error())
 		return a.updateStatus()
 	}
@@ -142,10 +155,7 @@ func (a *App) checkForUpdates() update.Status {
 	a.update = st
 	a.updateMu.Unlock()
 
-	saveUpdateCache(updateCacheFile{
-		LatestVersion: st.LatestVersion, LatestTag: st.LatestTag, ReleaseNotes: st.ReleaseNotes,
-		ReleaseURL: st.ReleaseURL, PublishedAt: st.PublishedAt, CheckedAt: st.CheckedAt,
-	})
+	saveUpdateCache(updateCacheFromStatus(st))
 	if st.UpdateAvailable {
 		a.appendEvent("info", fmt.Sprintf("检测到新版本 %s（当前 %s）", st.LatestVersion, version))
 	}
@@ -200,6 +210,50 @@ func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteData(w, http.StatusOK, a.checkForUpdates())
+}
+
+func (a *App) handleUpdateIgnore(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.WriteMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	var req struct {
+		Ignored *bool `json:"ignored"`
+	}
+	if err := api.DecodeJSONBody(w, r, &req); err != nil {
+		api.WriteErr(w, err)
+		return
+	}
+	if req.Ignored == nil {
+		api.WriteAPIError(w, http.StatusBadRequest, "update.bad_json", "缺少 ignored 参数")
+		return
+	}
+
+	a.updateMu.Lock()
+	st := a.update
+	if *req.Ignored {
+		if st.LatestVersion == "" || !update.IsNewerVersion(st.LatestVersion, version) {
+			a.updateMu.Unlock()
+			api.WriteAPIError(w, http.StatusBadRequest, "update.no_release", "当前没有可忽略的新版本")
+			return
+		}
+		st.IgnoredVersion = update.NormalizeVersion(st.LatestVersion)
+	} else {
+		st.IgnoredVersion = ""
+	}
+	changed := st.IgnoredVersion != a.update.IgnoredVersion
+	a.update = st
+	a.updateMu.Unlock()
+
+	if changed {
+		saveUpdateCache(updateCacheFromStatus(st))
+		if *req.Ignored {
+			a.appendEvent("info", "已忽略版本 "+st.LatestVersion+" 的更新提示")
+		} else {
+			a.appendEvent("info", "已恢复版本更新提示")
+		}
+	}
+	api.WriteData(w, http.StatusOK, a.updateStatus())
 }
 
 func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {

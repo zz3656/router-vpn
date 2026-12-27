@@ -1,11 +1,11 @@
-import { S, pageMeta, $, showToast, copyText, authRequest, showApp, loadVersion, boot, loadData, refreshOverviewData, initRefreshControls, render, dismissProblems, toggleProblems } from './core.js';
+import { S, pageMeta, $, showToast, copyText, authRequest, showApp, loadVersion, boot, loadData, refreshUpdateStatus, refreshOverviewData, initRefreshControls, render, dismissProblems, toggleProblems } from './core.js';
 import { renderHistoryGrid, drawHistoryCharts, loadHistoryRange, openHistoryDialog, readTheme, applyTheme, cycleTheme, refreshSystem, drawDashboardCharts, hideChartTips, updateChartTip, syncDashboardUI } from './dashboard.js';
 import { syncUserRows, syncUserSelectionUI, syncEventRows, generateRandomPort } from './views.js';
 import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
 import { openServiceAdvanced } from './views-services.js';
 import { openDrawer, requestCloseDrawer } from './drawer.js';
 import { showSetup } from './setup.js';
-import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardQRDialog, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog, openBackupImportDialog, resetBackupImportDialog, submitBackupImport } from './dialogs.js';
+import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardConfigDialog, openWireGuardQRDialog, toggleWireGuardQR, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog, openBackupImportDialog, resetBackupImportDialog, submitBackupImport } from './dialogs.js';
 import { closeSession, copyUserAuthInfo, handleServiceAction, restartAllVPN, handleLogout, bulkUserAction } from './actions.js';
 import { renderCommandResults, openCommand, runCommandIndex } from './command.js';
 
@@ -132,6 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const wgQrDialog = $('#wg-qr-dialog');
   if (wgQrDialog) {
     $('#wg-qr-close').addEventListener('click', () => wgQrDialog.close());
+    $('#wg-qr-toggle').addEventListener('click', toggleWireGuardQR);
     $('#wg-qr-copy').addEventListener('click', copyWireGuardQRConfig);
     wgQrDialog.addEventListener('close', resetWireGuardQRDialog);
   }
@@ -188,7 +189,32 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('popstate', closeMoreOnNav);
   }
 
+  let pendingUpdateJump = false;
+  const scrollToUpdateSection = () => {
+    const section = $('#update-section');
+    if (!section) return;
+    if (typeof section.scrollIntoView === 'function') section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    section.classList.remove('update-highlight');
+    void section.offsetWidth;
+    section.classList.add('update-highlight');
+    setTimeout(() => section.classList.remove('update-highlight'), 1900);
+  };
+  const openUpdateSection = () => {
+    if (!S.user) return;
+    if (location.hash === '#/settings') {
+      if (S.page !== 'settings') { S.page = 'settings'; render(); }
+      requestAnimationFrame(scrollToUpdateSection);
+      return;
+    }
+    pendingUpdateJump = true;
+    location.hash = '#/settings';
+  };
   document.addEventListener('click', (ev) => {
+    if (ev.target.closest('#sidebar-update-hint')) {
+      ev.preventDefault();
+      openUpdateSection();
+      return;
+    }
     if (ev.target.closest('[data-toggle-problems]')) {
       toggleProblems();
       return;
@@ -349,8 +375,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!S.user || document.body.classList.contains('setup-active')) return;
     const page = location.hash.replace(/^#\/?/, '') || 'overview';
     if (!pageMeta[page]) return;
+    const jumpUpdate = pendingUpdateJump && page === 'settings';
+    pendingUpdateJump = false;
     S.page = page;
     render();
+    if (jumpUpdate) requestAnimationFrame(scrollToUpdateSection);
     // 切到概览页：自动刷新开着就立刻拉一次实时数据（含主机采样），否则只刷新
     // 主机采样。其它页面不做后台轮询，切到用户/计费/日志页时补一次全量刷新。
     if (page === 'overview') { if (S.autoRefresh) refreshOverviewData(); else refreshSystem(); }
@@ -358,6 +387,12 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   window.addEventListener('hashchange', onRouteChange);
   window.addEventListener('popstate', onRouteChange);
+  // 服务端每晚 00:00 自动检查更新；页面保持打开时每 5 分钟轻量同步一次状态，
+  // 让左下角版本提示在跨过零点后也能出现。
+  setInterval(refreshUpdateStatus, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshUpdateStatus();
+  });
   window.addEventListener('resize', () => {
     if (S.user && S.page === 'overview') drawDashboardCharts();
     const historyDialog = $('#history-dialog');
@@ -375,7 +410,9 @@ export {
   submitUsername,
   openPasswordDialog,
   submitPassword,
+  openWireGuardConfigDialog,
   openWireGuardQRDialog,
+  toggleWireGuardQR,
   copyWireGuardQRConfig,
   resetWireGuardQRDialog,
   openTOTPDialog,

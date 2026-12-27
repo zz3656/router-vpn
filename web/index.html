@@ -137,8 +137,11 @@
         <div class="sidebar-meta">
           <span class="label">管理地址</span>
           <code id="sidebar-host">—</code>
-          <span class="label">版本</span>
-          <code id="app-version">1.0.0</code>
+          <div class="sidebar-version-row">
+            <span class="label">版本</span>
+            <code id="app-version">1.0.0</code>
+            <a id="sidebar-update-hint" class="sidebar-update-hint" href="#/settings" hidden>有新版本更新</a>
+          </div>
         </div>
       </div>
     </aside>
@@ -267,14 +270,15 @@
 
   <dialog id="wg-qr-dialog" class="dialog wg-qr-dialog" aria-labelledby="wg-qr-dialog-title">
     <form id="wg-qr-form" method="dialog">
-      <h2 id="wg-qr-dialog-title">WireGuard 配置二维码</h2>
-      <p>用手机 WireGuard 客户端扫描二维码即可导入账号 <strong id="wg-qr-user"></strong> 的配置。二维码包含客户端私钥与预共享密钥，请勿截图或转发给他人。</p>
-      <div class="wg-qr-frame" id="wg-qr-frame">
+      <h2 id="wg-qr-dialog-title">WireGuard 配置</h2>
+      <p>账号 <strong id="wg-qr-user"></strong> 的 WireGuard 配置包含客户端私钥与预共享密钥，请勿截图或转发给他人。可复制配置文本，或按需显示二维码用手机 WireGuard 客户端扫码导入。</p>
+      <div class="wg-qr-frame" id="wg-qr-frame" hidden>
         <div class="wg-qr-loading" id="wg-qr-loading" role="status">正在生成二维码…</div>
         <img id="wg-qr-image" alt="WireGuard 配置二维码" width="320" height="320" decoding="async" hidden>
       </div>
       <p class="form-error" id="wg-qr-error" role="alert"></p>
       <div class="dialog-actions">
+        <button type="button" id="wg-qr-toggle" aria-expanded="false" aria-controls="wg-qr-frame">显示二维码</button>
         <button type="button" id="wg-qr-copy">复制配置文本</button>
         <button type="button" class="primary" id="wg-qr-close">关闭</button>
       </div>

@@ -131,8 +131,11 @@ code, .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numer
 }
 .sidebar-foot .nav-item { margin-bottom: 8px; }
 .sidebar-meta { display: grid; gap: 6px; padding: 8px 8px 0; border-top: 1px solid var(--line); }
+.sidebar-version-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
 .sidebar-foot .label { color: var(--muted); font-size: 12px; }
 .sidebar-foot code { color: var(--ink); overflow-wrap: anywhere; }
+.sidebar-update-hint { color: var(--accent); font-size: 12px; font-weight: 600; line-height: 1.25; text-decoration: none; }
+.sidebar-update-hint:hover { text-decoration: underline; }
 .main { min-width: 0; }
 .topbar {
   min-height: 72px;

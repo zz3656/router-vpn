@@ -36,6 +36,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/api/version", a.handleVersion)
 	mux.HandleFunc("/api/update", a.withSession(a.handleUpdate))
 	mux.HandleFunc("/api/update/check", a.withSession(a.handleUpdateCheck))
+	mux.HandleFunc("/api/update/ignore", a.withSession(a.handleUpdateIgnore))
 	mux.HandleFunc("/api/update/apply", a.withSession(a.handleUpdateApply))
 	mux.HandleFunc("/api/me", a.withSession(a.handleMe))
 	mux.HandleFunc("/api/status", a.withSession(a.handleStatus))
@@ -131,13 +132,14 @@ func serve() {
 	a.system = system.NewSamplerWithHistory(historyPath)
 	if cached := loadUpdateCache(); cached.CheckedAt != "" || cached.LatestVersion != "" {
 		a.update = update.Status{
-			LatestVersion: cached.LatestVersion,
-			LatestTag:     cached.LatestTag,
-			ReleaseNotes:  cached.ReleaseNotes,
-			ReleaseURL:    cached.ReleaseURL,
-			PublishedAt:   cached.PublishedAt,
-			CheckedAt:     cached.CheckedAt,
-			Error:         cached.Error,
+			LatestVersion:  cached.LatestVersion,
+			LatestTag:      cached.LatestTag,
+			ReleaseNotes:   cached.ReleaseNotes,
+			ReleaseURL:     cached.ReleaseURL,
+			PublishedAt:    cached.PublishedAt,
+			CheckedAt:      cached.CheckedAt,
+			IgnoredVersion: cached.IgnoredVersion,
+			Error:          cached.Error,
 		}
 	}
 	go a.system.Run()

@@ -1,5 +1,5 @@
 import { servicePort, esc, fmtTime, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
-import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, loadData, render, resetDismissedProblems } from './core.js';
+import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, loadData, render } from './core.js';
 import { setupRandomEntry } from './setup.js';
 import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog, openBackupImportDialog } from './dialogs.js';
 import { generateRandomPort } from './random.js';
@@ -22,9 +22,11 @@ function renderSettings() {
   const currentVersion = upd.current_version || (S.status && S.status.version) || '';
   const latestVersion = upd.latest_version || '';
   const updateAvailable = !!upd.update_available;
+  const updateIgnored = updateAvailable && !!upd.update_ignored;
   const updateBusy = !!upd.checking || !!upd.applying;
   const updateStatusText = upd.checking ? '正在检查…' : upd.applying ? '正在更新…'
-    : updateAvailable ? `发现新版本 v${latestVersion}` : (latestVersion ? '已是最新版本' : '尚未检查');
+    : updateAvailable ? (updateIgnored ? `发现新版本 v${latestVersion}（已忽略本次提示）` : `发现新版本 v${latestVersion}`)
+      : (latestVersion ? '已是最新版本' : '尚未检查');
   const updateNotes = upd.release_notes || '';
   return `<section class="section">
       <div class="section-head"><h2>服务器设置</h2><span class="subtle">修改后保存会重写配置</span></div>
@@ -84,7 +86,9 @@ function renderSettings() {
         <div class="update-actions">
           <button type="button" class="btn-sm" id="update-check" ${updateBusy ? 'disabled' : ''}>${upd.checking ? '检查中…' : '立即检查'}</button>
           ${updateAvailable ? `<button type="button" class="primary btn-sm" id="update-apply" ${updateBusy ? 'disabled' : ''}>${upd.applying ? '更新中…' : '立即更新到 v' + esc(latestVersion)}</button>` : ''}
+          ${updateAvailable ? `<button type="button" class="btn-sm" id="update-ignore" ${updateBusy ? 'disabled' : ''}>${updateIgnored ? '恢复更新提示' : '忽略本次更新'}</button>` : ''}
         </div>
+        ${updateIgnored ? `<p class="subtle update-hint">已忽略 v${esc(latestVersion)} 的更新提示：左下角不再显示新版本提醒，新版本发布后会重新提示，仍可随时手动更新。</p>` : ''}
         ${latestVersion ? `<details class="update-notes" ${updateAvailable ? 'open' : ''}>
           <summary>版本说明 v${esc(latestVersion)}</summary>
           <div class="release-notes">${releaseNotesHTML(updateNotes)}</div>
@@ -92,12 +96,6 @@ function renderSettings() {
         </details>` : ''}
         <p class="subtle update-hint">更新会从 GitHub 下载最新 Release 二进制并自动重启面板；VPN 服务与在线连接不会中断。</p>
         <p class="form-error" id="update-error" role="alert"></p>
-      </div>
-    </section>
-    <section class="section">
-      <div class="section-head"><h2>问题提示</h2><span class="subtle">页面顶部黄色提醒的显示设置</span></div>
-      <div class="panel info-list">
-        <div class="info-row"><span class="info-label">已忽略的问题提示</span><span class="subtle">点击“不再提示”后当前同类问题将不再显示</span><button type="button" class="btn-sm" id="reset-dismissed-problems">恢复显示</button></div>
       </div>
     </section>
     <section class="section">
@@ -227,6 +225,26 @@ async function checkForUpdate() {
   }
 }
 
+async function ignoreUpdate() {
+  const err = $('#update-error');
+  const upd = S.update || {};
+  const ignored = !upd.update_ignored;
+  const target = upd.latest_version || '';
+  if (err) err.textContent = '';
+  const btn = $('#update-ignore');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/update/ignore', { method: 'POST', body: JSON.stringify({ ignored }) });
+    S.update = res;
+    render();
+    showToast(ignored ? `已忽略 v${target} 的更新提示` : '已恢复更新提示', 'success');
+  } catch (e) {
+    if (err) err.textContent = e.message;
+    showToast(e.message, 'error');
+    const b = $('#update-ignore'); if (b) b.disabled = false;
+  }
+}
+
 async function applyUpdate() {
   const err = $('#update-error');
   const upd = S.update || {};
@@ -313,6 +331,8 @@ function bindSettingsPage() {
   if (updateCheckBtn) updateCheckBtn.addEventListener('click', checkForUpdate);
   const updateApplyBtn = $('#update-apply');
   if (updateApplyBtn) updateApplyBtn.addEventListener('click', applyUpdate);
+  const updateIgnoreBtn = $('#update-ignore');
+  if (updateIgnoreBtn) updateIgnoreBtn.addEventListener('click', ignoreUpdate);
   const portRandom = $('#settings-panel-port-random');
   if (portRandom) portRandom.addEventListener('click', () => {
     const input = $('#settings-panel-port');
@@ -420,11 +440,6 @@ function bindSettingsPage() {
       backupImportFile.value = '';
     });
   }
-  const resetProblemsBtn = $('#reset-dismissed-problems');
-  if (resetProblemsBtn) resetProblemsBtn.addEventListener('click', () => {
-    resetDismissedProblems();
-    showToast('已恢复显示问题提示', 'success');
-  });
 }
 
 export {
@@ -433,6 +448,7 @@ export {
   waitForPanelPort,
   saveSettings,
   checkForUpdate,
+  ignoreUpdate,
   applyUpdate,
   bindSettingsPage,
 };

@@ -1,5 +1,5 @@
 import { S, serviceDefs, $, showToast, copyText, api, loadData, showLogin } from './core.js';
-import { authCopyDialog, confirmDialog, showTextDialog } from './dialogs.js';
+import { authCopyDialog, confirmDialog, showTextDialog, openWireGuardConfigDialog } from './dialogs.js';
 
 async function closeSession(btn) {
   const protocol = btn.dataset.closeProtocol || 'l2tp';
@@ -53,6 +53,9 @@ async function copyUserAuthInfo(username) {
     };
     if (items.length > 1 || (items[0].fields || []).length) {
       await authCopyDialog(items, copyOne);
+    } else if (items[0].protocol === 'wireguard') {
+      // 单服务 WireGuard 用户：弹出统一配置弹窗，可复制文本或按需显示二维码。
+      openWireGuardConfigDialog(username);
     } else {
       await copyOne({ label: items[0].label, text: items[0].text, hint: items[0].hint });
     }
