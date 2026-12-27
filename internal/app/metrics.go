@@ -2,12 +2,12 @@ package app
 
 import (
 	"crypto/subtle"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
 
 	"router-vpn/internal/api"
+	"router-vpn/internal/metrics"
 )
 
 // Prometheus 指标端点（Phase 5b）：GET /metrics，只读。令牌由环境变量
@@ -47,73 +47,51 @@ func (a *App) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(a.metricsText()))
 }
 
-// metricsText 渲染 Prometheus 文本格式（v0.0.4）。数值都由内存快照/现有探测得出，
-// 不写任何文件。
+// metricsText 采集当前内存快照与探测数据后交给 internal/metrics 渲染
+// Prometheus 文本格式（v0.0.4）；不写任何文件。
 func (a *App) metricsText() string {
+	return metrics.Render(a.metricsInput())
+}
+
+func (a *App) metricsInput() metrics.Input {
 	st := a.snapshot()
-	var b strings.Builder
-	family := func(name, typ, help string, lines ...string) {
-		b.WriteString("# HELP " + name + " " + help + "\n")
-		b.WriteString("# TYPE " + name + " " + typ + "\n")
-		for _, line := range lines {
-			b.WriteString(line + "\n")
-		}
-	}
-
-	family("routervpn_up", "gauge", "Always 1 while the panel is serving.", "routervpn_up 1")
-	family("routervpn_version_info", "gauge", "Panel version label.", fmt.Sprintf("routervpn_version_info{version=%q} 1", version))
-
-	enabled, disabled := 0, 0
+	in := metrics.Input{Version: version}
 	for _, u := range st.Users {
 		if u.Enabled {
-			enabled++
+			in.EnabledUsers++
 		} else {
-			disabled++
+			in.DisabledUsers++
 		}
 	}
-	family("routervpn_users", "gauge", "Accounts by enabled state.",
-		fmt.Sprintf("routervpn_users{state=%q} %d", "enabled", enabled),
-		fmt.Sprintf("routervpn_users{state=%q} %d", "disabled", disabled))
 
 	counts := map[string]int{"openvpn": 0, "l2tp": 0, "wireguard": 0}
 	for _, s := range a.collectSessionsCached() {
 		counts[s.Protocol]++
 	}
-	family("routervpn_sessions", "gauge", "Active VPN sessions by protocol.",
-		fmt.Sprintf("routervpn_sessions{protocol=%q} %d", "openvpn", counts["openvpn"]),
-		fmt.Sprintf("routervpn_sessions{protocol=%q} %d", "l2tp", counts["l2tp"]),
-		fmt.Sprintf("routervpn_sessions{protocol=%q} %d", "wireguard", counts["wireguard"]))
+	in.OpenVPNSessions = counts["openvpn"]
+	in.L2TPSessions = counts["l2tp"]
+	in.WireGuardSessions = counts["wireguard"]
 
-	ledgerTrusted := 0
 	if a.usage != nil {
 		if trusted, _ := a.usage.isTrusted(); trusted {
-			ledgerTrusted = 1
+			in.LedgerTrusted = true
 		}
 	}
-	family("routervpn_ledger_trusted", "gauge", "1 when the usage ledger is trusted (billing active).",
-		fmt.Sprintf("routervpn_ledger_trusted %d", ledgerTrusted))
-
 	if a.system != nil {
 		snap := a.system.Snapshot()
-		family("routervpn_system_cpu_percent", "gauge", "Host CPU busy percentage.",
-			fmt.Sprintf("routervpn_system_cpu_percent %.1f", snap.CPUPercent))
-		family("routervpn_system_memory_bytes", "gauge", "Host memory usage.",
-			fmt.Sprintf("routervpn_system_memory_bytes{state=%q} %d", "used", snap.MemUsed),
-			fmt.Sprintf("routervpn_system_memory_bytes{state=%q} %d", "total", snap.MemTotal))
-		family("routervpn_system_disk_percent", "gauge", "Root filesystem usage percentage.",
-			fmt.Sprintf("routervpn_system_disk_percent %.1f", snap.DiskPercent))
-		load1 := 0.0
-		if len(snap.Load) > 0 {
-			load1 = snap.Load[0]
+		in.HasSystem = true
+		in.System = metrics.System{
+			CPUPercent:         snap.CPUPercent,
+			MemUsed:            snap.MemUsed,
+			MemTotal:           snap.MemTotal,
+			DiskPercent:        snap.DiskPercent,
+			PanelUptimeSeconds: snap.PanelUptimeSeconds,
+			Goroutines:         snap.Goroutines,
+			PanelMemoryBytes:   snap.PanelMemoryBytes,
 		}
-		family("routervpn_system_load1", "gauge", "1-minute load average.",
-			fmt.Sprintf("routervpn_system_load1 %.2f", load1))
-		family("routervpn_panel_uptime_seconds", "gauge", "Panel process uptime in seconds.",
-			fmt.Sprintf("routervpn_panel_uptime_seconds %d", snap.PanelUptimeSeconds))
-		family("routervpn_panel_goroutines", "gauge", "Panel goroutine count.",
-			fmt.Sprintf("routervpn_panel_goroutines %d", snap.Goroutines))
-		family("routervpn_panel_memory_bytes", "gauge", "Panel runtime memory (runtime.MemStats.Sys).",
-			fmt.Sprintf("routervpn_panel_memory_bytes %d", snap.PanelMemoryBytes))
+		if len(snap.Load) > 0 {
+			in.System.Load1 = snap.Load[0]
+		}
 	}
-	return b.String()
+	return in
 }
