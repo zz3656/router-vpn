@@ -1,5 +1,5 @@
-import { S, serviceDefs, $, showToast, copyText, api, loadData, showLogin } from './core.js';
-import { authCopyDialog, confirmDialog, showTextDialog, openWireGuardConfigDialog } from './dialogs.js';
+import { S, serviceDefs, $, showToast, copyText, copySuccessMessage, copyFailureMessage, api, loadData, showLogin } from './core.js';
+import { authCopyDialog, confirmDialog, showTextDialog } from './dialogs.js';
 
 async function closeSession(btn) {
   const protocol = btn.dataset.closeProtocol || 'l2tp';
@@ -41,24 +41,20 @@ async function copyUserAuthInfo(username) {
     const data = await api('/api/users/' + encodeURIComponent(username) + '/authinfo');
     const items = (data && data.items) || [];
     if (!items.length) { showToast('该用户没有开通可复制的协议', 'error'); return; }
+    // 所有用户（无论开通几种协议）点「复制」都进入同一个复制弹窗：
+    // 单服务 L2TP 也弹窗；WireGuard 项在弹窗内既可直接复制配置，也可打开二维码弹窗。
     const copyOne = async (pick) => {
+      const name = pick.toastLabel || pick.label;
       const ok = await copyText(pick.text);
       if (ok) {
-        showToast(pick.label + ' 已复制' + (pick.hint ? ' · ' + pick.hint : ''), 'success');
+        showToast(copySuccessMessage(name), 'success');
       } else {
-        showToast('自动复制失败，已弹出手动复制窗口', 'error');
-        showTextDialog(pick.label + ' 认证信息（全选后 Ctrl+C / ⌘C 复制）', pick.text);
+        showToast(copyFailureMessage(name, '已弹出手动复制窗口'), 'error');
+        showTextDialog(pick.label + '（全选后 Ctrl+C / ⌘C 复制）', pick.text);
       }
       return ok;
     };
-    if (items.length > 1 || (items[0].fields || []).length) {
-      await authCopyDialog(items, copyOne);
-    } else if (items[0].protocol === 'wireguard') {
-      // 单服务 WireGuard 用户：弹出统一配置弹窗，可复制文本或按需显示二维码。
-      openWireGuardConfigDialog(username);
-    } else {
-      await copyOne({ label: items[0].label, text: items[0].text, hint: items[0].hint });
-    }
+    await authCopyDialog(items, copyOne, { username });
   } catch (err) {
     showToast(err.message, 'error');
   }

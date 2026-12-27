@@ -100,6 +100,52 @@ import { showSetup } from './setup.js';
       return ok;
     }
 
+    // 全站统一的复制反馈：复制成功时按钮短暂变浅绿并在右侧浮出 ✓（用绝对定位的
+    // ::after，不改变按钮宽度、不重排文本），同时 toast 统一为「已复制：<对象>」；
+    // 失败统一为「复制失败：<对象>，<原因>」（回退弹窗的入口传 onFail 自行处理）。
+    const COPY_FEEDBACK_MS = 1200;
+    const copyFeedbackTimers = new WeakMap();
+
+    function flashCopied(btn) {
+      if (!btn) return;
+      const prev = copyFeedbackTimers.get(btn);
+      if (prev) clearTimeout(prev.timer);
+      const baseMinWidth = prev ? prev.baseMinWidth : btn.style.minWidth;
+      if (!prev && !btn.classList.contains('is-copied')) {
+        const rect = btn.getBoundingClientRect();
+        if (rect.width > 0) btn.style.minWidth = rect.width + 'px';
+      }
+      btn.classList.add('is-copied');
+      const timer = setTimeout(() => {
+        btn.classList.remove('is-copied');
+        btn.style.minWidth = baseMinWidth;
+        copyFeedbackTimers.delete(btn);
+      }, COPY_FEEDBACK_MS);
+      copyFeedbackTimers.set(btn, { timer, baseMinWidth });
+    }
+
+    function copySuccessMessage(label) {
+      return '已复制：' + (label || '内容');
+    }
+
+    function copyFailureMessage(label, reason) {
+      return '复制失败：' + (label || '内容') + '，' + (reason || '请手动选择文本');
+    }
+
+    async function copyWithFeedback(btn, text, opts = {}) {
+      let ok = false;
+      try { ok = await copyText(text); } catch (_) { ok = false; }
+      if (ok) {
+        flashCopied(btn);
+        showToast(copySuccessMessage(opts.label), 'success');
+      } else if (typeof opts.onFail === 'function') {
+        opts.onFail();
+      } else {
+        showToast(copyFailureMessage(opts.label, opts.failReason), 'error');
+      }
+      return ok;
+    }
+
     // 后端成功响应统一包一层 {"data": …}，错误信封仍是 error + code。这里是唯一的
     // 解包点：各读取点继续按原来的形状取值（users / sessions / status …）。没有
     // data 字段的响应（204 空体、dev/ui-fixture.js 造的假数据、旧后端）原样返回。
@@ -663,6 +709,10 @@ export {
   onlineUsers,
   showToast,
   copyText,
+  flashCopied,
+  copySuccessMessage,
+  copyFailureMessage,
+  copyWithFeedback,
   unwrapData,
   responseError,
   api,

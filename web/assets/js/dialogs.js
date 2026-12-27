@@ -1,4 +1,4 @@
-import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, apiText, loadData } from './core.js';
+import { S, $, showToast, flashCopied, copySuccessMessage, copyFailureMessage, copyWithFeedback, unwrapData, responseError, showLogin, api, apiText, loadData } from './core.js';
 
 function chooseDialog(title, options) {
   return new Promise((resolve) => {
@@ -67,46 +67,64 @@ function showTextDialog(title, text) {
   area.select();
 }
 
-function authCopyDialog(items, onPick) {
+// 复制接入信息弹窗：所有用户（单服务或多服务）点「复制」都走这里。
+// 每种协议一个分组：主按钮复制整项文本；OpenVPN 额外提供单项字段复制；
+// WireGuard 额外提供「显示二维码」（关闭本弹窗并打开二维码弹窗，二维码自动加载）。
+const AUTH_COPY_TOAST_LABELS = {
+  openvpn: 'OpenVPN 接入信息',
+  l2tp: 'L2TP/IPsec 连接信息',
+  wireguard: 'WireGuard 配置',
+};
+const AUTH_COPY_PROTOCOL_SHORT = {
+  openvpn: 'OpenVPN',
+  l2tp: 'L2TP/IPsec',
+  wireguard: 'WireGuard',
+};
+
+function authCopyDialog(items, onPick, options = {}) {
+  const username = options && options.username ? String(options.username) : '';
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'dialog auth-copy-dialog';
     const form = document.createElement('form');
     form.method = 'dialog';
     const h2 = document.createElement('h2');
-    h2.textContent = '复制哪种接入信息？';
+    h2.textContent = '复制接入信息';
     form.appendChild(h2);
+    const sub = document.createElement('p');
+    sub.className = 'subtle auth-copy-sub';
+    sub.textContent = '点击下方按钮即可复制，可连续复制多项。';
+    form.appendChild(sub);
     const list = document.createElement('div');
     list.className = 'auth-copy-list';
-    const wireCopy = (btn, originalLabel, pick) => {
-      let timer = null;
+    const wireCopy = (btn, pick) => {
       btn.addEventListener('click', async () => {
         const ok = await onPick(pick);
-        if (!ok) return;
-        btn.classList.add('is-copied');
-        btn.textContent = originalLabel + ' ✓';
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => { btn.classList.remove('is-copied'); btn.textContent = originalLabel; }, 1200);
+        if (ok) flashCopied(btn);
       });
     };
-    const addButton = (label, cls, pick) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = cls || '';
-      btn.textContent = label;
-      wireCopy(btn, label, pick);
-      list.appendChild(btn);
-      return btn;
-    };
-    const openvpn = items.find((i) => i.protocol === 'openvpn') || null;
-    if (openvpn) {
-      addButton(openvpn.label, 'auth-copy-item', { label: openvpn.label, text: openvpn.text, hint: openvpn.hint });
-      const fields = openvpn.fields || [];
+    items.forEach((it) => {
+      const group = document.createElement('div');
+      group.className = 'auth-copy-group';
+      if (it.protocol) group.dataset.protocol = it.protocol;
+      const main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'auth-copy-item';
+      main.textContent = it.label;
+      wireCopy(main, {
+        label: it.label,
+        text: it.text,
+        hint: it.hint || '',
+        toastLabel: AUTH_COPY_TOAST_LABELS[it.protocol] || it.label,
+      });
+      group.appendChild(main);
+      const fields = it.fields || [];
       if (fields.length) {
         const caption = document.createElement('div');
         caption.className = 'subtle auth-copy-caption';
-        caption.textContent = '也可以只复制单项（点一下直接复制，可连续复制）：';
-        list.appendChild(caption);
+        const shortName = AUTH_COPY_PROTOCOL_SHORT[it.protocol] || '';
+        caption.textContent = (shortName ? shortName + ' ' : '') + '单项复制（点一下直接复制，可连续复制）：';
+        group.appendChild(caption);
         const row = document.createElement('div');
         row.className = 'auth-copy-fields';
         fields.forEach((f) => {
@@ -114,14 +132,31 @@ function authCopyDialog(items, onPick) {
           btn.type = 'button';
           btn.textContent = f.label;
           btn.title = '复制' + f.label;
-          wireCopy(btn, f.label, { label: f.label, text: f.value });
+          wireCopy(btn, { label: f.label, text: f.value, toastLabel: f.label });
           row.appendChild(btn);
         });
-        list.appendChild(row);
+        group.appendChild(row);
       }
-    }
-    items.filter((i) => i !== openvpn).forEach((it) => {
-      addButton(it.label, 'auth-copy-item', { label: it.label, text: it.text, hint: it.hint });
+      if (it.protocol === 'wireguard' && username) {
+        const caption = document.createElement('div');
+        caption.className = 'subtle auth-copy-caption';
+        const shortName = AUTH_COPY_PROTOCOL_SHORT.wireguard;
+        caption.textContent = shortName + ' 扫码导入（用手机 WireGuard 客户端扫描二维码）：';
+        group.appendChild(caption);
+        const row = document.createElement('div');
+        row.className = 'auth-copy-fields auth-copy-qr-row';
+        const qrBtn = document.createElement('button');
+        qrBtn.type = 'button';
+        qrBtn.className = 'auth-copy-qr-btn';
+        qrBtn.textContent = '显示二维码';
+        qrBtn.addEventListener('click', () => {
+          dialog.close();
+          openWireGuardQRDialog(username);
+        });
+        row.appendChild(qrBtn);
+        group.appendChild(row);
+      }
+      list.appendChild(group);
     });
     form.appendChild(list);
     const actions = document.createElement('div');
@@ -298,20 +333,28 @@ async function copyWireGuardQRConfig() {
   const err = $('#wg-qr-error');
   if (err) err.textContent = '';
   if (btn) btn.disabled = true;
+  let text = '';
   try {
-    const text = await apiText('/api/users/' + encodeURIComponent(wgQRUser) + '/wireguard');
-    if (!text.trim()) {
-      if (err) err.textContent = 'WireGuard 配置为空';
-      return;
-    }
-    const ok = await copyText(text);
-    showToast(ok ? 'WireGuard 配置已复制' : '复制失败，请下载配置文件', ok ? 'success' : 'error');
+    text = await apiText('/api/users/' + encodeURIComponent(wgQRUser) + '/wireguard');
   } catch (e) {
     if (err) err.textContent = e.message;
     showToast(e.message, 'error');
+    return;
   } finally {
     if (btn) btn.disabled = false;
   }
+  if (!text.trim()) {
+    if (err) err.textContent = 'WireGuard 配置为空';
+    showToast(copyFailureMessage('WireGuard 配置', '配置为空'), 'error');
+    return;
+  }
+  await copyWithFeedback(btn, text, {
+    label: 'WireGuard 配置',
+    onFail: () => {
+      showToast(copyFailureMessage('WireGuard 配置', '已弹出手动复制窗口'), 'error');
+      showTextDialog('WireGuard 配置（全选后 Ctrl+C / ⌘C 复制）', text);
+    },
+  });
 }
 
 function resetWireGuardQRDialog() {
@@ -744,9 +787,7 @@ async function copyLoginToken() {
   const input = $('#login-token-value');
   const token = input ? input.value : '';
   if (!token) { showToast('没有可复制的单次登录令牌', 'error'); return; }
-  let ok = false;
-  try { ok = await copyText(token); } catch (_) { ok = false; }
-  showToast(ok ? '单次登录令牌已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+  await copyWithFeedback($('#login-token-copy'), token, { label: '单次登录令牌' });
 }
 
 export {

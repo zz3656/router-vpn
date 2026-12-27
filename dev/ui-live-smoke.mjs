@@ -427,31 +427,148 @@ async function main() {
           const copyBtn = document.querySelector('[data-copy-auth="' + (window.CSS && CSS.escape ? CSS.escape(target.username) : target.username) + '"]');
           if (!copyBtn) return JSON.stringify({ ok: false, error: 'no copy button', username: target.username });
           copyBtn.click();
+          let copyDialog = null;
+          for (let i = 0; i < 40; i++) {
+            copyDialog = document.querySelector('.auth-copy-dialog');
+            if (copyDialog && copyDialog.open) break;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          const copyOpen = !!(copyDialog && copyDialog.open);
+          const wgGroup = copyDialog ? copyDialog.querySelector('.auth-copy-group[data-protocol="wireguard"]') : null;
+          const wgMain = wgGroup ? wgGroup.querySelector('button.auth-copy-item') : null;
+          const qrBtn = wgGroup ? wgGroup.querySelector('.auth-copy-qr-btn') : null;
+          const hasCopyAndQR = !!(wgMain && qrBtn && qrBtn.textContent.trim() === '显示二维码');
           const dialog = document.querySelector('#wg-qr-dialog');
           const frame = document.querySelector('#wg-qr-frame');
           const toggle = document.querySelector('#wg-qr-toggle');
           const img = document.querySelector('#wg-qr-image');
           const userLabel = document.querySelector('#wg-qr-user');
-          for (let i = 0; i < 40 && !dialog.open; i++) await new Promise(r => setTimeout(r, 50));
-          const open = dialog.open;
-          const defaultHidden = open && frame.hidden && !img.getAttribute('src') && toggle.textContent.trim() === '显示二维码' && userLabel.textContent === target.username;
-          toggle.click();
+          if (qrBtn) qrBtn.click();
+          for (let i = 0; i < 40 && !(dialog && dialog.open); i++) await new Promise(r => setTimeout(r, 50));
+          const wgOpen = !!(dialog && dialog.open);
+          await new Promise(r => setTimeout(r, 100));
+          const copyClosed = !document.querySelector('.auth-copy-dialog');
           let loaded = false;
           for (let i = 0; i < 60; i++) {
             if (img && img.complete && img.naturalWidth > 0 && !img.hidden) { loaded = true; break; }
             if (document.querySelector('#wg-qr-error')?.textContent) break;
             await new Promise(r => setTimeout(r, 100));
           }
-          const shown = !frame.hidden && loaded && toggle.getAttribute('aria-expanded') === 'true';
+          const autoShown = wgOpen && frame && !frame.hidden && loaded && toggle.getAttribute('aria-expanded') === 'true' && userLabel.textContent === target.username && (img.getAttribute('src') || '').includes('/wireguard-qr.svg');
           document.querySelector('#wg-qr-close').click();
           await new Promise(r => setTimeout(r, 100));
           const closed = !dialog.open;
           const cleared = !img.getAttribute('src') && img.hidden && frame.hidden && userLabel.textContent === '';
-          const ok = open && defaultHidden && shown && closed && cleared;
-          return JSON.stringify({ ok, open, defaultHidden, shown, closed, cleared, username: target.username, temp: created });
+          const ok = copyOpen && hasCopyAndQR && wgOpen && copyClosed && autoShown && closed && cleared;
+          return JSON.stringify({ ok, copyOpen, hasCopyAndQR, wgOpen, copyClosed, autoShown, closed, cleared, username: target.username, temp: created });
         } finally {
           if (created) {
             await fetch('/api/users/' + encodeURIComponent(target ? target.username : 'smoke-wg-only'), {
+              method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': S.csrf }
+            });
+            S.forceRender = true;
+            await loadData(true);
+          }
+        }
+      })()`],
+      ['wireguard-multi-copy-dialog', `(async () => {
+        const { S, goPage, loadData } = window.__rv.core;
+        goPage('users'); await new Promise(r => setTimeout(r, 350));
+        const isMultiWG = (u) => {
+          const svc = Array.isArray(u.allowed_services) ? u.allowed_services : [];
+          return svc.length > 1 && svc.includes('wireguard');
+        };
+        let target = (S.users || []).find(isMultiWG);
+        let created = false;
+        try {
+          if (!target) {
+            const tempName = 'smoke-wg-multi';
+            const res = await fetch('/api/users', {
+              method: 'POST', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': S.csrf },
+              body: JSON.stringify({ username: tempName, password: 'smoke-pass-123', allowed_services: ['l2tp', 'wireguard'], l2tp_psk: 'smoke-psk-123456', max_sessions: 1 })
+            });
+            if (!res.ok) return JSON.stringify({ ok: false, error: 'create temp user failed: ' + res.status });
+            created = true;
+            S.forceRender = true;
+            await loadData(true);
+            await new Promise(r => setTimeout(r, 350));
+            target = (S.users || []).find((u) => u.username === tempName && isMultiWG(u));
+            if (!target) return JSON.stringify({ ok: false, error: 'temp user missing after create' });
+          }
+          const copyBtn = document.querySelector('[data-copy-auth="' + (window.CSS && CSS.escape ? CSS.escape(target.username) : target.username) + '"]');
+          if (!copyBtn) return JSON.stringify({ ok: false, error: 'no copy button', username: target.username });
+          copyBtn.click();
+          let copyDialog = null;
+          for (let i = 0; i < 40; i++) {
+            copyDialog = document.querySelector('.auth-copy-dialog');
+            if (copyDialog && copyDialog.open) break;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          const copyOpen = !!(copyDialog && copyDialog.open);
+          const l2tpGroup = copyDialog ? copyDialog.querySelector('.auth-copy-group[data-protocol="l2tp"]') : null;
+          const wgGroup = copyDialog ? copyDialog.querySelector('.auth-copy-group[data-protocol="wireguard"]') : null;
+          const wgMain = wgGroup ? wgGroup.querySelector('button.auth-copy-item') : null;
+          const qrBtn = wgGroup ? wgGroup.querySelector('.auth-copy-qr-btn') : null;
+          const ok = copyOpen && !!l2tpGroup && !!wgMain && !!qrBtn && qrBtn.textContent.trim() === '显示二维码';
+          if (copyDialog && copyDialog.open) copyDialog.close();
+          await new Promise(r => setTimeout(r, 80));
+          return JSON.stringify({ ok, copyOpen, hasL2tp: !!l2tpGroup, hasWgMain: !!wgMain, hasQR: !!qrBtn, username: target.username, temp: created });
+        } finally {
+          if (created) {
+            await fetch('/api/users/' + encodeURIComponent(target ? target.username : 'smoke-wg-multi'), {
+              method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': S.csrf }
+            });
+            S.forceRender = true;
+            await loadData(true);
+          }
+        }
+      })()`],
+      ['l2tp-single-copy-dialog', `(async () => {
+        const { S, goPage, loadData } = window.__rv.core;
+        goPage('users'); await new Promise(r => setTimeout(r, 350));
+        const isSingleL2TP = (u) => {
+          const svc = Array.isArray(u.allowed_services) ? u.allowed_services : [];
+          return svc.length === 1 && svc[0] === 'l2tp';
+        };
+        let target = (S.users || []).find(isSingleL2TP);
+        let created = false;
+        try {
+          if (!target) {
+            const tempName = 'smoke-l2tp-only';
+            const res = await fetch('/api/users', {
+              method: 'POST', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': S.csrf },
+              body: JSON.stringify({ username: tempName, password: 'smoke-pass-123', allowed_services: ['l2tp'], l2tp_psk: 'smoke-psk-123456', max_sessions: 1 })
+            });
+            if (!res.ok) return JSON.stringify({ ok: false, error: 'create temp user failed: ' + res.status });
+            created = true;
+            S.forceRender = true;
+            await loadData(true);
+            await new Promise(r => setTimeout(r, 350));
+            target = (S.users || []).find((u) => u.username === tempName && isSingleL2TP(u));
+            if (!target) return JSON.stringify({ ok: false, error: 'temp user missing after create' });
+          }
+          const copyBtn = document.querySelector('[data-copy-auth="' + (window.CSS && CSS.escape ? CSS.escape(target.username) : target.username) + '"]');
+          if (!copyBtn) return JSON.stringify({ ok: false, error: 'no copy button', username: target.username });
+          copyBtn.click();
+          let copyDialog = null;
+          for (let i = 0; i < 40; i++) {
+            copyDialog = document.querySelector('.auth-copy-dialog');
+            if (copyDialog && copyDialog.open) break;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          const copyOpen = !!(copyDialog && copyDialog.open);
+          const l2tpGroup = copyDialog ? copyDialog.querySelector('.auth-copy-group[data-protocol="l2tp"]') : null;
+          const main = l2tpGroup ? l2tpGroup.querySelector('button.auth-copy-item') : null;
+          const qrCount = copyDialog ? copyDialog.querySelectorAll('.auth-copy-qr-btn').length : -1;
+          const ok = copyOpen && !!main && qrCount === 0;
+          if (copyDialog && copyDialog.open) copyDialog.close();
+          await new Promise(r => setTimeout(r, 80));
+          return JSON.stringify({ ok, copyOpen, hasL2tpMain: !!main, qrCount, username: target.username, temp: created });
+        } finally {
+          if (created) {
+            await fetch('/api/users/' + encodeURIComponent(target ? target.username : 'smoke-l2tp-only'), {
               method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': S.csrf }
             });
             S.forceRender = true;

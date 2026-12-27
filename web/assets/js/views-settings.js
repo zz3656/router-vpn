@@ -1,5 +1,5 @@
 import { servicePort, esc, fmtTime, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
-import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, loadData, render } from './core.js';
+import { S, $, showToast, copyWithFeedback, unwrapData, responseError, showLogin, api, loadData, render } from './core.js';
 import { setupRandomEntry } from './setup.js';
 import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog, openLoginTokenDialog, openBackupImportDialog } from './dialogs.js';
 import { generateRandomPort } from './random.js';
@@ -67,7 +67,7 @@ function renderSettings() {
         </div>
         <div class="subtle copy-row">
           <span>安全访问地址：<code id="entry-url">${esc(entryUrl || '（未启用）')}</code></span>
-          <button type="button" class="btn-sm" id="entry-copy" data-copy="${esc(entryUrl)}" ${entryUrl ? '' : 'hidden'}>复制</button>
+          <button type="button" class="btn-sm" id="entry-copy" data-copy="${esc(entryUrl)}" data-copy-label="安全访问地址" ${entryUrl ? '' : 'hidden'}>复制</button>
         </div>
         <div class="subtle">修改或重新生成后旧入口与旧访问 cookie 立即失效；当前浏览器会自动拿到新入口 cookie，其它设备需用新地址访问。</div>
         <p class="form-error" id="entry-error" role="alert"></p>
@@ -102,8 +102,8 @@ function renderSettings() {
       <div class="section-head"><h2>访问信息与凭据</h2><span class="subtle">凭据只显示在当前页面</span></div>
       <div class="panel info-list">
         <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK。点“显示”或“复制”时才向服务端索取，并记入审计日志</span><div class="password-line"><code id="settings-compat-psk">••••••••</code><button type="button" class="btn-sm" id="toggle-settings-psk">显示</button><button type="button" class="btn-sm" id="copy-settings-psk">复制</button></div></div>
-        <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" class="btn-sm" data-copy="${esc(wgPublic)}">复制</button></div>
-        <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" class="btn-sm" data-copy="${esc(ca)}">一键复制 CA</button><a class="btn btn-sm" href="/api/ca">下载 CA</a></span></div>
+        <div class="info-row"><span class="info-label">WireGuard 服务端公钥</span><code>${esc(wgPublic || '—')}</code><button type="button" class="btn-sm" data-copy="${esc(wgPublic)}" data-copy-label="WireGuard 服务端公钥">复制</button></div>
+        <div class="info-row"><span class="info-label">OpenVPN CA</span><span class="subtle">公用 CA（所有客户端共用，用来验证服务器证书）；客户端配置内已包含</span><span class="actions-inline"><button type="button" class="btn-sm" data-copy="${esc(ca)}" data-copy-label="OpenVPN CA">一键复制 CA</button><a class="btn btn-sm" href="/api/ca">下载 CA</a></span></div>
         <div class="info-row"><span class="info-label">管理员用户名</span><span class="subtle">登录面板使用的用户名：<code id="settings-admin-user">${esc(S.user || 'admin')}</code></span><button type="button" class="btn-sm" id="settings-username-btn">修改用户名</button></div>
         <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" class="btn-sm" id="settings-password-btn">修改密码</button></div>
         <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" class="btn-sm" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
@@ -117,7 +117,7 @@ function renderSettings() {
         <details class="guide-item">
           <summary>爱快 OpenVPN</summary>
           <div class="guide-body"><ol>
-            <li>在用户详情点“一键复制认证信息”可直接拿到完整 OpenVPN 接入信息（含该用户专属客户端证书）；若要手动配置爱快，需填服务器/端口、用户名密码、CA（公用）、客户端证书、客户端私钥和 TLS Auth，不要配置 tls-crypt。也可直接下载该用户的 .ovpn（以上内容已内嵌）。</li>
+            <li>在用户详情点“复制接入信息…”可直接拿到完整 OpenVPN 接入信息（含该用户专属客户端证书）；若要手动配置爱快，需填服务器/端口、用户名密码、CA（公用）、客户端证书、客户端私钥和 TLS Auth，不要配置 tls-crypt。也可直接下载该用户的 .ovpn（以上内容已内嵌）。</li>
             <li>服务端使用 UDP ${ovpnPort}。爱快客户端必须在“线路”选择可用的 WAN，并在“添加路由”中至少加入 <code>10.8.0.0/24</code>，否则可能拨号成功但拿不到数据；如当前网络屏蔽了默认端口，可在“服务”页修改 OpenVPN 端口并重新保存客户端配置。</li>
             <li>把配置导入设备后测试访问 <code>10.8.0.1</code>；如需访问其他网段，再追加对应的目标路由。</li>
           </ol></div>
@@ -367,16 +367,17 @@ function bindSettingsPage() {
   });
   if (copyPSKBtn) copyPSKBtn.addEventListener('click', async () => {
     copyPSKBtn.disabled = true;
+    let value = '';
     try {
-      const value = await fetchCompatPSK();
-      if (!value) { showToast('当前没有全局兼容 PSK', 'error'); return; }
-      const ok = await copyText(value);
-      showToast(ok ? '兼容 PSK 已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+      value = await fetchCompatPSK();
     } catch (err) {
       showToast(err.message, 'error');
+      return;
     } finally {
       copyPSKBtn.disabled = false;
     }
+    if (!value) { showToast('当前没有全局兼容 PSK', 'error'); return; }
+    await copyWithFeedback(copyPSKBtn, value, { label: '兼容 PSK' });
   });
   const usernameBtn = $('#settings-username-btn');
   if (usernameBtn) usernameBtn.addEventListener('click', openUsernameDialog);

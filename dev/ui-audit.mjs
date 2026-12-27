@@ -316,7 +316,7 @@ function renderExpression(item) {
           ] },
           { protocol: 'l2tp', label: 'L2TP 接入信息', text: '服务器：203.0.113.10', hint: '包含账号、密码和 PSK' },
           { protocol: 'wireguard', label: 'WireGuard 客户端配置', text: '[Interface]\\nPrivateKey = ...', hint: '可直接导入 WireGuard 客户端' }
-        ], async () => true);
+        ], async () => true, { username: 'zhangsan' });
       } else if (dialogCase === 'password') {
         openPasswordDialog();
       } else if (dialogCase === 'username') {

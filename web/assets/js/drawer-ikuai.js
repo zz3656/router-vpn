@@ -1,5 +1,5 @@
 import { esc } from './pure.js';
-import { S, $, showToast, copyText, api, loadData } from './core.js';
+import { S, $, showToast, copyText, flashCopied, copySuccessMessage, copyFailureMessage, api, loadData } from './core.js';
 import { showTextDialog, confirmDialog } from './dialogs.js';
 import { renderDrawer } from './drawer.js';
 
@@ -100,15 +100,25 @@ function wireIKuaiGuide(box, username) {
     const ok = await confirmDialog('复制全部爱快填写项？', '文本包含该用户的客户端私钥与静态密钥，只应粘贴到受信任的路由器管理界面。', '复制全部');
     if (!ok) return;
     const done = await copyText(guide.text || '');
-    if (done) showToast('爱快填写项已复制', 'success');
-    else showTextDialog('爱快填写项（全选后复制）', guide.text || '');
+    if (done) {
+      flashCopied(copyAll);
+      showToast(copySuccessMessage('爱快填写项'), 'success');
+    } else {
+      showToast(copyFailureMessage('爱快填写项', '已弹出手动复制窗口'), 'error');
+      showTextDialog('爱快填写项（全选后 Ctrl+C / ⌘C 复制）', guide.text || '');
+    }
   });
   box.querySelectorAll('[data-copy-ref]').forEach((btn) => btn.addEventListener('click', async () => {
     const text = ikuaiCopyValues.get(btn.dataset.copyRef || '');
     if (text === undefined) return;
+    const label = btn.dataset.copyLabel || '该字段';
     const ok = await copyText(text);
-    const label = btn.dataset.copyLabel;
-    showToast(ok ? (label ? label + ' 已复制' : '已复制') : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+    if (ok) {
+      flashCopied(btn);
+      showToast(copySuccessMessage(label), 'success');
+    } else {
+      showToast(copyFailureMessage(label), 'error');
+    }
   }));
   const fixBtn = box.querySelector('#ikuai-guide-fix');
   if (fixBtn) fixBtn.addEventListener('click', () => applyIKuaiGuideFix(username));

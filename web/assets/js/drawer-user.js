@@ -1,5 +1,5 @@
 import { esc, fmtBytes, fmtTime, rateToKbps, kbpsToMbpsText, rateUnitOptions } from './pure.js';
-import { S, protocolName, $, showToast, copyText, api, loadData } from './core.js';
+import { S, protocolName, $, showToast, copyWithFeedback, api, loadData } from './core.js';
 import { VPN_SERVICE_LABELS, userServices, serviceChecksHtml, fmtMoney, fmtDuration } from './dashboard.js';
 import { generateRandomPassword, generateRandomPSK } from './random.js';
 import { billingRuleById, normalizeBillingCycleMode, billingCycleText, billingCycleOptions, convertRateInput, billingRuleSummary, billingRuleOptions } from './views-billing.js';
@@ -146,7 +146,7 @@ function renderUserDrawer(user) {
           <dt>WireGuard</dt><dd>${wgAllowed ? `<code>${esc(user.wg_address || '—')}</code>` : '<span class="muted">未开通</span>'}</dd>
           <dt>OpenVPN</dt><dd>${openAllowed ? `<code>${esc(user.username)}@${esc(S.status.public_host)}</code>` : '<span class="muted">未开通</span>'}</dd>
           <dt>L2TP PSK</dt><dd><span class="muted">已遮罩，可在上方显示或复制</span></dd>
-          <dt>OpenVPN CA</dt><dd><button type="button" class="link-btn" data-copy="${esc(S.status.openvpn_ca || '')}">一键复制 CA</button></dd>
+          <dt>OpenVPN CA</dt><dd><button type="button" class="btn-sm" data-copy="${esc(S.status.openvpn_ca || '')}" data-copy-label="OpenVPN CA">一键复制 CA</button></dd>
         </dl>
       </div>
       <div class="drawer-section">
@@ -205,7 +205,7 @@ function renderUserDrawer(user) {
   $('#drawer-discard').addEventListener('click', () => { S.drawerDirty = false; renderDrawer(); });
   document.querySelectorAll('[data-drawer-tab]').forEach((btn) => btn.addEventListener('click', () => setDrawerTab(btn.dataset.drawerTab)));
   $('#toggle-password').addEventListener('click', toggleUserPassword);
-  $('#copy-password').addEventListener('click', () => copyUserCredential('password', '密码'));
+  $('#copy-password').addEventListener('click', (ev) => copyUserCredential('password', '密码', ev.currentTarget));
   $('#reset-password-submit').addEventListener('click', (ev) => { ev.preventDefault(); resetUserPassword(ev); });
   const resetRandomBtn = $('#reset-random-password');
   if (resetRandomBtn) resetRandomBtn.addEventListener('click', () => {
@@ -213,7 +213,7 @@ function renderUserDrawer(user) {
     $('#reset-password-input').type = 'text';
   });
   $('#toggle-l2tp-psk').addEventListener('click', toggleUserL2TPPSK);
-  $('#copy-l2tp-psk').addEventListener('click', () => copyUserCredential('l2tp_psk', 'L2TP 预共享密钥'));
+  $('#copy-l2tp-psk').addEventListener('click', (ev) => copyUserCredential('l2tp_psk', 'L2TP 预共享密钥', ev.currentTarget));
   $('#reset-l2tp-psk-submit').addEventListener('click', (ev) => { ev.preventDefault(); resetUserL2TPPSK(ev); });
   const resetRandomPSKBtn = $('#reset-random-l2tp-psk');
   if (resetRandomPSKBtn) resetRandomPSKBtn.addEventListener('click', () => {
@@ -243,7 +243,7 @@ function renderUserDrawer(user) {
     if (ok) revokeSubscription();
   });
   const subCopy = $('#sub-copy-btn');
-  if (subCopy) subCopy.addEventListener('click', copySubscriptionUrl);
+  if (subCopy) subCopy.addEventListener('click', (ev) => copySubscriptionUrl(ev.currentTarget));
   if (openAllowed) loadIKuaiGuide(user.username);
   setDrawerTab(S.drawerTab || 'access');
 }
@@ -526,14 +526,13 @@ async function toggleUserL2TPPSK() {
   }
 }
 
-async function copyUserCredential(field, label) {
+async function copyUserCredential(field, label, btn) {
   if (!S.drawer || !S.drawer.username) return;
   try {
     const creds = await fetchUserCredentials(S.drawer.username, false);
     const value = credentialValue(creds, field);
     if (!value) { showToast('该账号没有可复制的' + label, 'error'); return; }
-    const ok = await copyText(value);
-    showToast(ok ? label + ' 已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+    await copyWithFeedback(btn, value, { label });
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -624,12 +623,11 @@ async function revokeSubscription() {
   }
 }
 
-async function copySubscriptionUrl() {
+async function copySubscriptionUrl(btn) {
   const input = $('#sub-url');
   const url = (S.drawerSub && S.drawerSub.url) || (input ? input.value : '');
   if (!url) { showToast('请先生成订阅链接（令牌只在生成时显示一次）', 'error'); return; }
-  const ok = await copyText(url);
-  showToast(ok ? '订阅链接已复制' : '复制失败，请手动选择地址复制', ok ? 'success' : 'error');
+  await copyWithFeedback(btn, url, { label: '订阅链接', failReason: '请手动选择地址复制' });
 }
 
 function copyUserWGConfig() {

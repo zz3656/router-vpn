@@ -5,6 +5,14 @@
 .drawer-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
 .drawer-panel { display: flex; flex-direction: column; gap: 18px; }
 .drawer-panel[hidden] { display: none; }
+/* 用户抽屉：滚动区去掉上下内边距，让吸顶 tabs 紧贴标题栏、吸底保存栏紧贴底边，
+   滚动时不再从它们身后的内边距缝隙里透出被裁切的残行。保存错误提示排在保存栏上方，
+   避免保存栏下方留出空白条。 */
+.drawer-body:has(> .drawer-tabs) { padding-top: 0; padding-bottom: 0; }
+.drawer-body:has(> .drawer-tabs) > .drawer-user-summary { margin-top: 18px; }
+.drawer-body:has(> .drawer-tabs) > .drawer-save-bar { margin: auto -20px 0; order: 1; }
+.drawer-body:has(> .drawer-tabs) > #drawer-save-error { order: 0; }
+.drawer-body:has(> .drawer-tabs) > #drawer-save-error:empty { display: none; }
 .drawer-save-bar { position: sticky; bottom: 0; margin: auto -20px -18px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--line); background: var(--surface); z-index: 3; }
 .drawer-save-bar > .subtle { margin-right: auto; }
 .drawer-save-bar > button { min-width: 84px; }
@@ -239,18 +247,39 @@ button.primary, .btn.primary {
   box-shadow: 0 1px 1px rgba(0, 0, 0, .12), 0 12px 22px -14px color-mix(in srgb, var(--primary-bg) 70%, transparent);
 }
 
-/* 用户页「复制接入信息」弹窗（Phase 6g）：爱快填写项主按钮 + 单项复制一行 */
+/* 用户页「复制接入信息」弹窗：每种协议一组（主复制按钮 + 可选的单项/二维码操作） */
 .auth-copy-dialog { width: min(480px, calc(100vw - 32px)); }
+.auth-copy-sub { margin: -4px 0 0; line-height: 1.5; }
 .auth-copy-list { display: flex; flex-direction: column; gap: 10px; }
-.auth-copy-list > button.auth-copy-item { width: 100%; justify-content: flex-start; text-align: left; white-space: normal; line-height: 1.4; padding: 10px 14px; }
-.auth-copy-list > button.auth-copy-item + button.auth-copy-item { margin-top: 2px; }
-.auth-copy-caption { margin: 4px 0 -2px; }
+.auth-copy-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.auth-copy-group > button.auth-copy-item { width: 100%; justify-content: flex-start; text-align: left; white-space: normal; line-height: 1.4; min-height: var(--control-h); padding: 8px 14px; }
+.auth-copy-caption { margin: 0; font-size: 12px; line-height: 1.45; }
 .auth-copy-fields { display: flex; gap: 8px; }
 .auth-copy-fields button { flex: 1 1 0; min-width: 0; min-height: var(--control-h-sm); padding: 0 8px; font-size: 12.5px; white-space: nowrap; }
-.auth-copy-list button.is-copied { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
+.auth-copy-qr-row button.auth-copy-qr-btn { flex: 1 1 auto; }
 @media (max-width: 560px) {
   .auth-copy-fields { flex-wrap: wrap; }
   .auth-copy-fields button { flex: 1 1 calc(50% - 4px); }
+}
+
+/* 复制成功反馈（全站统一）：按钮短暂变浅绿并在右侧浮出 ✓，宽度锁定不重排 */
+button.is-copied, .btn.is-copied,
+button.is-copied:hover:not(:disabled), .btn.is-copied:hover {
+  position: relative;
+  border-color: var(--green-border);
+  background: var(--green-soft);
+  color: var(--green);
+}
+button.is-copied::after, .btn.is-copied::after {
+  content: '✓';
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
 }
 
 @media (max-width: 900px) {

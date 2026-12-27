@@ -1,4 +1,4 @@
-import { S, pageMeta, $, showToast, copyText, authRequest, showApp, loadVersion, boot, loadData, refreshUpdateStatus, refreshOverviewData, initRefreshControls, render, dismissProblems, toggleProblems } from './core.js';
+import { S, pageMeta, $, showToast, copyWithFeedback, authRequest, showApp, loadVersion, boot, loadData, refreshUpdateStatus, refreshOverviewData, initRefreshControls, render, dismissProblems, toggleProblems } from './core.js';
 import { renderHistoryGrid, drawHistoryCharts, loadHistoryRange, openHistoryDialog, readTheme, applyTheme, cycleTheme, refreshSystem, drawDashboardCharts, hideChartTips, updateChartTip, syncDashboardUI } from './dashboard.js';
 import { syncUserRows, syncUserSelectionUI, syncEventRows, generateRandomPort } from './views.js';
 import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
@@ -215,15 +215,14 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#totp-cancel').addEventListener('click', () => totpDialog.close());
     $('#totp-form').addEventListener('submit', submitTOTPForm);
     totpDialog.addEventListener('close', resetTOTPDialog);
-    const copyTOTP = async (inputSel, okMessage) => {
+    const copyTOTP = async (btn, inputSel, label) => {
       const input = $(inputSel);
       const value = input ? input.value : '';
       if (!value) return;
-      const ok = await copyText(value);
-      showToast(ok ? okMessage : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+      await copyWithFeedback(btn, value, { label });
     };
-    $('#totp-copy-secret').addEventListener('click', () => copyTOTP('#totp-secret', '绑定密钥已复制'));
-    $('#totp-copy-uri').addEventListener('click', () => copyTOTP('#totp-uri', 'otpauth 链接已复制'));
+    $('#totp-copy-secret').addEventListener('click', (ev) => copyTOTP(ev.currentTarget, '#totp-secret', '绑定密钥'));
+    $('#totp-copy-uri').addEventListener('click', (ev) => copyTOTP(ev.currentTarget, '#totp-uri', 'otpauth 链接'));
   }
 
   const loginTokenDialog = $('#login-token-dialog');
@@ -349,8 +348,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (closeSessionBtn) { closeSession(closeSessionBtn); return; }
     const copyBtn = ev.target.closest('[data-copy]');
     if (copyBtn) {
-      const label = copyBtn.dataset.copyLabel;
-      copyText(copyBtn.dataset.copy || '').then((ok) => showToast(ok ? (label ? label + ' 已复制' : '已复制') : '复制失败，请手动选择文本', ok ? 'success' : 'error'));
+      copyWithFeedback(copyBtn, copyBtn.dataset.copy || '', { label: copyBtn.dataset.copyLabel || '内容' });
     }
   });
 
