@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/throttle"
 )
 
 // statePath and panelListen default to the systemd deployment paths; the
@@ -28,6 +29,8 @@ var (
 	eventsPath  = envOrDefault("ROUTER_VPN_EVENTS", filepath.Dir(statePath)+"/events.json")
 	// loginLockPath 持久化登录限速与账号锁定状态（Phase 4d）：面板重启不会清空锁定。
 	loginLockPath = envOrDefault("ROUTER_VPN_LOGIN_LOCK", filepath.Join(filepath.Dir(statePath), "login-lock.json"))
+	// authThrottle 是数据面 OpenVPN auth-file 的跨进程认证限速（/run 小文件 + flock）。
+	authThrottle = throttle.NewAuthThrottle(envOrDefault("ROUTER_VPN_AUTH_THROTTLE", "/run/router-vpn-auth-throttle.json"))
 )
 
 func envOrDefault(key, fallback string) string {
@@ -56,7 +59,7 @@ type App struct {
 	totpPendingAt     time.Time
 	totpPendingFails  int
 
-	limiter     *loginLimiter
+	limiter     *throttle.Limiter
 	limiterOnce sync.Once
 
 	rates     *session.RateCache

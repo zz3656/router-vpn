@@ -10,6 +10,7 @@ import (
 
 	"router-vpn/internal/config"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/throttle"
 )
 
 func TestValidateAllowedServicesAndLegacyDefault(t *testing.T) {
@@ -65,10 +66,10 @@ func TestProvisioningRespectsAllowedServices(t *testing.T) {
 
 func TestAuthFileRespectsAllowedServices(t *testing.T) {
 	tmp := t.TempDir()
-	oldState, oldThrottle := statePath, authThrottlePath
+	oldState, oldThrottle := statePath, authThrottle
 	statePath = filepath.Join(tmp, "state.json")
-	authThrottlePath = filepath.Join(tmp, "throttle.json")
-	defer func() { statePath, authThrottlePath = oldState, oldThrottle }()
+	authThrottle = throttle.NewAuthThrottle(filepath.Join(tmp, "throttle.json"))
+	defer func() { statePath, authThrottle = oldState, oldThrottle }()
 	st := domain.State{Schema: 8, Users: []domain.User{
 		{Username: "ov", Password: "ovpw", Enabled: true, AllowedServices: []string{"openvpn"}},
 		{Username: "l2", Password: "l2pw", Enabled: true, AllowedServices: []string{"l2tp"}},
@@ -177,10 +178,10 @@ func TestPickSessionsOverLimit(t *testing.T) {
 // 成功认证清零计数；限速按用户名隔离。
 func TestAuthFileThrottlesFailedDataPlaneAuth(t *testing.T) {
 	tmp := t.TempDir()
-	oldState, oldThrottle := statePath, authThrottlePath
+	oldState, oldThrottle := statePath, authThrottle
 	statePath = filepath.Join(tmp, "state.json")
-	authThrottlePath = filepath.Join(tmp, "throttle.json")
-	defer func() { statePath, authThrottlePath = oldState, oldThrottle }()
+	authThrottle = throttle.NewAuthThrottle(filepath.Join(tmp, "throttle.json"))
+	defer func() { statePath, authThrottle = oldState, oldThrottle }()
 
 	st := domain.State{Schema: 11, Users: []domain.User{
 		{Username: "alice", Password: "alicepw", Enabled: true, AllowedServices: []string{"openvpn"}},
@@ -200,7 +201,7 @@ func TestAuthFileThrottlesFailedDataPlaneAuth(t *testing.T) {
 	if !auth("alice", "alicepw") {
 		t.Fatal("valid data-plane auth should pass")
 	}
-	for i := 0; i < authThrottleLimit-1; i++ {
+	for i := 0; i < throttle.AuthThrottleLimit-1; i++ {
 		if auth("alice", "wrong") {
 			t.Fatal("wrong password must fail")
 		}
@@ -208,7 +209,7 @@ func TestAuthFileThrottlesFailedDataPlaneAuth(t *testing.T) {
 	if !auth("alice", "alicepw") {
 		t.Fatal("a success below the limit must clear the failure counter")
 	}
-	for i := 0; i < authThrottleLimit; i++ {
+	for i := 0; i < throttle.AuthThrottleLimit; i++ {
 		auth("alice", "wrong")
 	}
 	if auth("alice", "alicepw") {

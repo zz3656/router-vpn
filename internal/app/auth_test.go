@@ -6,62 +6,13 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"router-vpn/internal/auth"
+	"router-vpn/internal/throttle"
 	"strings"
 	"testing"
 	"time"
 
 	"router-vpn/internal/domain"
 )
-
-func TestLoginLimiterLocksAndRecovers(t *testing.T) {
-	l := newLoginLimiter()
-	now := time.Unix(1_700_000_000, 0)
-	for i := 0; i < loginFailureLimit; i++ {
-		locked := l.fail("203.0.113.9", now)
-		if locked != (i == loginFailureLimit-1) {
-			t.Fatalf("attempt %d: locked = %v", i+1, locked)
-		}
-	}
-	if ok, wait := l.allow("203.0.113.9", now.Add(time.Minute)); ok || wait <= 0 {
-		t.Fatalf("locked IP should be denied, ok=%v wait=%v", ok, wait)
-	}
-	if ok, _ := l.allow("203.0.113.10", now); !ok {
-		t.Error("other IP should not be affected")
-	}
-	if ok, _ := l.allow("203.0.113.9", now.Add(loginLockoutPeriod+time.Second)); !ok {
-		t.Error("IP should be allowed after lockout expires")
-	}
-}
-
-func TestLoginLimiterSucceedClearsFailures(t *testing.T) {
-	l := newLoginLimiter()
-	now := time.Unix(1_700_000_000, 0)
-	for i := 0; i < loginFailureLimit-1; i++ {
-		l.fail("198.51.100.7", now)
-	}
-	l.succeed("198.51.100.7")
-	for i := 0; i < loginFailureLimit-1; i++ {
-		if locked := l.fail("198.51.100.7", now); locked {
-			t.Fatalf("attempt %d after success should not lock yet", i+1)
-		}
-	}
-	if ok, _ := l.allow("198.51.100.7", now); !ok {
-		t.Error("failures below the limit should not lock the IP")
-	}
-}
-
-func TestLoginLimiterWindowExpires(t *testing.T) {
-	l := newLoginLimiter()
-	start := time.Unix(1_700_000_000, 0)
-	for i := 0; i < loginFailureLimit-1; i++ {
-		l.fail("192.0.2.5", start)
-	}
-	// After the failure window passes, the old attempts no longer count.
-	later := start.Add(loginFailureWindow + time.Second)
-	if locked := l.fail("192.0.2.5", later); locked {
-		t.Error("stale failures should not trigger a lockout")
-	}
-}
 
 func TestHandleLoginRateLimitsByRemoteIP(t *testing.T) {
 	app := &App{
@@ -76,7 +27,7 @@ func TestHandleLoginRateLimitsByRemoteIP(t *testing.T) {
 		app.handleLogin(rec, req)
 		return rec
 	}
-	for i := 0; i < loginFailureLimit-1; i++ {
+	for i := 0; i < throttle.LoginFailureLimit-1; i++ {
 		if rec := post("203.0.113.9:40000", badBody); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
 		}
@@ -177,13 +128,13 @@ func TestLoginAccountLockAcrossIPs(t *testing.T) {
 		return rec
 	}
 	bad := `{"username":"admin","password":"wrong"}`
-	for i := 0; i < loginAccountFailureLimit-1; i++ {
+	for i := 0; i < throttle.AccountFailureLimit-1; i++ {
 		if rec := post(app, fmt.Sprintf("198.51.100.%d:40000", i+1), bad); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
 		}
 	}
 	// 触发账号锁定的那一次直接回 429（每个 IP 只失败一次，所以不是 IP 锁定）。
-	if rec := post(app, fmt.Sprintf("198.51.100.%d:40000", loginAccountFailureLimit), bad); rec.Code != http.StatusTooManyRequests {
+	if rec := post(app, fmt.Sprintf("198.51.100.%d:40000", throttle.AccountFailureLimit), bad); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("lock-triggering attempt: status = %d, want 429", rec.Code)
 	}
 	// 全新 IP + 正确密码也要被账号锁定拒绝。
@@ -192,7 +143,7 @@ func TestLoginAccountLockAcrossIPs(t *testing.T) {
 	}
 	// 模拟面板重启：新 App 实例从 loginLockPath 读回锁定。
 	restarted := mkApp()
-	if allowed, _ := restarted.loginLimits().allowKey(loginKeyUserPrefix+"admin", time.Now()); allowed {
+	if allowed, _ := restarted.loginLimits().Allow(throttle.UserKey("admin"), time.Now()); allowed {
 		t.Fatal("account lockout should survive a panel restart")
 	}
 }
@@ -241,7 +192,7 @@ func TestEntryGateRateLimitsProbing(t *testing.T) {
 	if code := hit("/abc12345"); code != http.StatusFound {
 		t.Fatalf("entry path status = %d, want 302", code)
 	}
-	for i := 0; i < entryMissLimit; i++ {
+	for i := 0; i < throttle.EntryMissLimit; i++ {
 		if code := hit("/"); code != http.StatusNotFound {
 			t.Fatalf("probe %d status = %d, want 404", i, code)
 		}

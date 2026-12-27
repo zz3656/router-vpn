@@ -104,7 +104,7 @@ func (a *App) handleSubscriptionPublic(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	limits := a.loginLimits()
 	limKey := loginKeySubPrefix + ip
-	if allowed, _ := limits.allowKey(limKey, now); !allowed {
+	if allowed, _ := limits.Allow(limKey, now); !allowed {
 		api.WriteAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
 		return
 	}
@@ -121,7 +121,7 @@ func (a *App) handleSubscriptionPublic(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
-		limits.failKey(limKey, now, subBadTokenLimit, subBadTokenWindow, subBadTokenLockout)
+		limits.Fail(limKey, now, subBadTokenLimit, subBadTokenWindow, subBadTokenLockout)
 		api.WriteAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
 		return
 	}
@@ -130,7 +130,7 @@ func (a *App) handleSubscriptionPublic(w http.ResponseWriter, r *http.Request) {
 		api.WriteAPIError(w, http.StatusNotFound, "subscription.not_found", "订阅不存在")
 		return
 	}
-	limits.clearKey(limKey)
+	limits.Clear(limKey)
 
 	st := a.snapshot()
 	payload := subscriptionPayload{Username: user.Username, Generated: now.Format(time.RFC3339)}
