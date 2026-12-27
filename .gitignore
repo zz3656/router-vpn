@@ -21,18 +21,9 @@ dist/
 AGENTS.md
 PRODUCT.md
 DESIGN.md
-.impeccable/
 
 # Local-only internal research / operation records
-docs/UI_OPTIMIZATION_PLAN.md
-docs/billing-implementation.md
-docs/billing-research.md
-docs/stability-test-2026-12-21.md
 docs/technical-audit.md
-docs/vps-deployment.md
-docs/w-ui-research/
-docs/ui-review/
-docs/ui-review-2026-12-23/
 
 # Visual regression baselines and screenshots (generated locally)
 docs/ui-baseline/
@@ -47,8 +38,6 @@ docs/FRONTEND_STRUCTURE.md
 docs/UI_DESIGN_SYSTEM.md
 docs/bbr-research.md
 docs/game-acceleration-restriction-plan.md
-docs/install-first-run-setup-plan.md
-docs/services-advanced-config-plan.md
 docs/ikuai-openvpn-fill-guide-design.md
 docs/l2tp-port-block-2026-12-25.md
 docs/l2tp-recheck-result-2026-12-26.md
