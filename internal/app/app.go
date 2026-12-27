@@ -17,6 +17,7 @@ import (
 
 	"router-vpn/internal/domain"
 	"router-vpn/internal/problems"
+	"router-vpn/internal/system"
 	"router-vpn/internal/throttle"
 )
 
@@ -52,7 +53,7 @@ type App struct {
 	State    domain.State
 	sessions map[string]*adminSession
 	events   []domain.Event
-	system   *SystemSampler
+	system   *system.Sampler
 
 	// 管理员 TOTP 绑定中的临时密钥（仅内存，重启或 10 分钟超时作废）；由 a.mu 保护。
 	totpPendingSecret string

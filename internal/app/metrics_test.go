@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"router-vpn/internal/domain"
+	"router-vpn/internal/system"
 )
 
 func TestMetricsEndpointToken(t *testing.T) {
@@ -86,7 +87,7 @@ func TestMetricsIncludesLedgerAndSystem(t *testing.T) {
 	dir := t.TempDir()
 	app := &App{State: domain.State{Schema: 11}, sessions: map[string]*adminSession{}}
 	app.usage = loadUsageManager(filepath.Join(dir, "usage.json"))
-	app.system = newSystemSampler()
+	app.system = system.NewSampler()
 	body := app.metricsText()
 	for _, want := range []string{
 		"routervpn_ledger_trusted 1",

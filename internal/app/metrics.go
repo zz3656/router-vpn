@@ -94,7 +94,7 @@ func (a *App) metricsText() string {
 		fmt.Sprintf("routervpn_ledger_trusted %d", ledgerTrusted))
 
 	if a.system != nil {
-		snap := a.system.snapshot()
+		snap := a.system.Snapshot()
 		family("routervpn_system_cpu_percent", "gauge", "Host CPU busy percentage.",
 			fmt.Sprintf("routervpn_system_cpu_percent %.1f", snap.CPUPercent))
 		family("routervpn_system_memory_bytes", "gauge", "Host memory usage.",

@@ -18,6 +18,7 @@ import (
 
 	"router-vpn/internal/api"
 	"router-vpn/internal/domain"
+	"router-vpn/internal/system"
 )
 
 // routes 组装面板的 HTTP 路由表与中间件链：访问日志 → 安全入口门禁 → 安全响应头 →
@@ -123,7 +124,7 @@ func serve() {
 	if trusted, reason := a.usage.isTrusted(); !trusted {
 		a.appendEventC("error", "billing", "流量账本不可信，已停止记账与自动封禁/解封："+reason, "usage="+usagePath)
 	}
-	a.system = newSystemSamplerWithHistory(historyPath)
+	a.system = system.NewSamplerWithHistory(historyPath)
 	if cached := loadUpdateCache(); cached.CheckedAt != "" || cached.LatestVersion != "" {
 		a.update = update.Status{
 			LatestVersion: cached.LatestVersion,
@@ -135,7 +136,7 @@ func serve() {
 			Error:         cached.Error,
 		}
 	}
-	go a.system.run()
+	go a.system.Run()
 	go a.runL2TPReaper()
 	go a.runSessionWatcher()
 	a.startUpdateScheduler()
@@ -178,7 +179,7 @@ func serve() {
 			log.Printf("shutdown warning: %v", err)
 		}
 		if a.system != nil {
-			a.system.flushHistory()
+			a.system.FlushHistory()
 		}
 		a.appendEvent("info", "面板停止")
 		a.flushEventsNow()

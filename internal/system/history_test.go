@@ -1,4 +1,4 @@
-package app
+package system
 
 import (
 	"math"
@@ -87,7 +87,7 @@ func TestSelectHistoryWindow(t *testing.T) {
 
 func TestHistoryResponseRanges(t *testing.T) {
 	now := time.Now()
-	s := &SystemSampler{}
+	s := &Sampler{}
 	s.rawHistory = synthHistory(120, 2, now) // last 4 minutes
 	// Minute history covering 8 hours.
 	s.minuteHistory = make([]HistorySeriesPoint, 0, 480)
@@ -95,7 +95,7 @@ func TestHistoryResponseRanges(t *testing.T) {
 		s.minuteHistory = append(s.minuteHistory, HistorySeriesPoint{Time: now.Unix() - int64(i)*60, CPU: float64(i % 100)})
 	}
 
-	resp := s.historyResponse("5m")
+	resp := s.HistoryResponse("5m")
 	if resp.Range != "5m" || resp.RetentionSeconds != 604800 {
 		t.Fatalf("unexpected meta: %+v", resp)
 	}
@@ -106,7 +106,7 @@ func TestHistoryResponseRanges(t *testing.T) {
 		t.Errorf("last point time = %d, want %d", resp.Points[len(resp.Points)-1].Time, now.Unix())
 	}
 
-	long := s.historyResponse("6h")
+	long := s.HistoryResponse("6h")
 	if len(long.Points) == 0 || len(long.Points) > 180 {
 		t.Fatalf("6h points = %d", len(long.Points))
 	}
@@ -114,12 +114,12 @@ func TestHistoryResponseRanges(t *testing.T) {
 		t.Errorf("6h includes data older than window: %d", long.Points[0].Time)
 	}
 
-	fallback := s.historyResponse("30d")
+	fallback := s.HistoryResponse("30d")
 	if fallback.Range != "1h" {
 		t.Errorf("unknown range fallback = %q, want 1h", fallback.Range)
 	}
 
-	empty := (&SystemSampler{}).historyResponse("24h")
+	empty := (&Sampler{}).HistoryResponse("24h")
 	if empty.Points == nil || len(empty.Points) != 0 {
 		t.Errorf("empty sampler should return empty slice, got %#v", empty.Points)
 	}
@@ -139,7 +139,7 @@ func TestHistoryBucketAvg(t *testing.T) {
 }
 
 func TestSystemSamplerRecordsHistory(t *testing.T) {
-	s := &SystemSampler{prevNet: make(map[string]interfaceCounters)}
+	s := &Sampler{prevNet: make(map[string]interfaceCounters)}
 	base := time.Unix(1_000_020, 0)
 	s.sample(base)
 	if len(s.rawHistory) == 0 {
@@ -162,7 +162,7 @@ func TestSystemSamplerRecordsHistory(t *testing.T) {
 func TestHistoryPersistenceRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.json")
 	now := time.Now()
-	s := &SystemSampler{historyPath: path}
+	s := &Sampler{historyPath: path}
 	s.minuteHistory = []HistorySeriesPoint{
 		{Time: now.Unix() - 8*86400, CPU: 1},
 		{Time: now.Unix() - 120, CPU: 20},
@@ -186,8 +186,8 @@ func TestHistoryPersistenceRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected loaded points: %+v", loaded)
 	}
 	// After restart rawHistory is empty; longer ranges should fall back to persisted minute history.
-	s2 := &SystemSampler{minuteHistory: loaded}
-	resp := s2.historyResponse("6h")
+	s2 := &Sampler{minuteHistory: loaded}
+	resp := s2.HistoryResponse("6h")
 	if len(resp.Points) != 2 {
 		t.Fatalf("restarted sampler points = %d, want 2", len(resp.Points))
 	}

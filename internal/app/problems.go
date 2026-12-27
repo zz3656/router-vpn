@@ -51,7 +51,7 @@ func (a *App) collectProblems() []problems.Problem {
 		in.LedgerReason = reason
 	}
 	if a.system != nil {
-		snap := a.system.snapshot()
+		snap := a.system.Snapshot()
 		in.DiskPercent = snap.DiskPercent
 		in.DiskUsed = snap.DiskUsed
 		in.DiskTotal = snap.DiskTotal
