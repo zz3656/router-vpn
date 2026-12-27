@@ -108,7 +108,7 @@
 | POST | `/api/update/ignore` | 同上 | 请求体 `{ignored: bool}`：忽略当前可更新版本（无新版本返回 400 `update.no_release`）或恢复提示；缺少/非法 `ignored` 返回 400 `update.bad_json` |
 | POST | `/api/update/apply` | `{ok, restarting, version, message?}` | 下载并校验 Release 后替换二进制并重启面板；预览/非 root 环境返回 400 `update.env`，并发返回 409 `update.in_progress` |
 | GET | `/api/me` | `{user, csrf, setup_completed}` | |
-| GET | `/api/status` | 运行状态快照 | 2 秒轮询，不含全局 PSK；`totp_enabled` 表示管理员两步验证是否开启 |
+| GET | `/api/status` | 运行状态快照 | 2 秒轮询，不含全局 PSK；`totp_enabled` 表示管理员两步验证是否开启；`services.{openvpn,l2tp,wireguard}` 含 `pool_start/pool_end/pool_total/pool_used/pool_free/pool_percent/pool_scope`（`pool_scope`：WireGuard 为 `allocated` 已分配，OpenVPN/L2TP 为 `online` 在线占用） |
 | GET | `/api/system` | 主机采样 | |
 | GET | `/api/system/history?range=` | 历史点 | |
 | GET | `/api/problems` | `{items}` | |

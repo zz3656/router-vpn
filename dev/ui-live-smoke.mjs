@@ -562,6 +562,36 @@ async function main() {
         const ok = before && tokenOn && invalidOk && tokenOff;
         return JSON.stringify({ ok, before, tokenOn, invalidOk, invalidError, tokenOff });
       })()`, [/status of 401 \(Unauthorized\)/]],
+      ['pool-watermarks', `(async () => {
+        const { goPage } = window.__rv.core;
+        const res = await fetch('/api/status', { credentials: 'same-origin' });
+        const payload = (await res.json()).data || {};
+        const services = payload.services || {};
+        const keys = ['openvpn', 'l2tp', 'wireguard'];
+        const apiOk = keys.every((k) => {
+          const s = services[k] || {};
+          return Number(s.pool_total) > 0 && Number(s.pool_used) >= 0 && Number(s.pool_used) <= Number(s.pool_total)
+            && Number(s.pool_free) === Number(s.pool_total) - Number(s.pool_used)
+            && typeof s.pool_percent === 'number'
+            && s.pool_scope === (k === 'wireguard' ? 'allocated' : 'online');
+        });
+        goPage('overview'); await new Promise(r => setTimeout(r, 400));
+        const cards = Array.from(document.querySelectorAll('#pool-grid .pool-card'));
+        const cardOk = cards.length === 3 && cards.every((el) => {
+          const k = el.getAttribute('data-pool-service');
+          const s = services[k] || {};
+          const bar = el.querySelector('.pool-track');
+          const usage = (el.querySelector('.pool-usage')?.textContent || '').replace(/\s+/g, ' ').trim();
+          const scope = s.pool_scope === 'allocated' ? '已分配' : '在线占用';
+          const want = scope + ' ' + s.pool_used + ' / ' + s.pool_total + ' · 剩余 ' + s.pool_free;
+          return !!bar && Number(bar.getAttribute('aria-valuenow')) === Math.round(Number(s.pool_percent) || 0) && usage === want;
+        });
+        goPage('services'); await new Promise(r => setTimeout(r, 400));
+        const meters = Array.from(document.querySelectorAll('.service-card .pool-meter'));
+        const meterOk = meters.length === 3 && meters.every((el) => !!el.querySelector('.pool-track'));
+        const ok = apiOk && cardOk && meterOk;
+        return JSON.stringify({ ok, apiOk, cardOk, meterOk, cards: cards.length, meters: meters.length });
+      })()`],
       ['confirm-dialog', `(async () => {
         const { confirmDialog } = window.__rv.main;
         confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');

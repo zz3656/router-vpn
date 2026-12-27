@@ -2,7 +2,7 @@
 
 import { servicePort, esc, ikuaiCompat, ikuaiCipherHint, ikuaiRouteHint, planSummary } from './pure.js';
 import { S, serviceDefs, $, showToast, api, loadData, renderProblems } from './core.js';
-import { serviceRow } from './dashboard.js';
+import { serviceRow, poolWatermarkHtml } from './dashboard.js';
 import { renderDrawer, showModalDialog, requestCloseDrawer, closeDrawer } from './drawer.js';
 import { confirmDialog } from './dialogs.js';
 
@@ -29,6 +29,7 @@ import { confirmDialog } from './dialogs.js';
               ${ikBadge}
               <button type="button" class="btn-sm" data-service-advanced="${k}">高级配置</button>
             </div>
+            ${poolWatermarkHtml(k, svc, false)}
             <div class="notice service-note"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
           </div>`;
         }).join('');

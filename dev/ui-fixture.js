@@ -8,9 +8,9 @@
     openvpn_ca: '-----BEGIN CERTIFICATE-----\nMIIB...demo...\n-----END CERTIFICATE-----',
     totp_enabled: false,
     services: {
-      openvpn: { active: true, enabled: true, port: 8443, state: 'running', protocol: 'udp', unit: 'router-vpn-openvpn.service' },
-      l2tp: { active: true, enabled: true, port: 28471, state: 'running', protocol: 'udp', unit: 'strongswan-starter.service + xl2tpd.service' },
-      wireguard: { active: true, enabled: true, port: 51820, state: 'running', protocol: 'udp', unit: 'wg-quick@wg0.service' }
+      openvpn: { active: true, enabled: true, port: 8443, state: 'running', protocol: 'udp', unit: 'router-vpn-openvpn.service', pool_start: '10.8.0.2', pool_end: '10.8.0.253', pool_total: 252, pool_used: 1, pool_free: 251, pool_percent: 0.4, pool_scope: 'online' },
+      l2tp: { active: true, enabled: true, port: 28471, state: 'running', protocol: 'udp', unit: 'strongswan-starter.service + xl2tpd.service', pool_start: '10.77.0.2', pool_end: '10.77.0.254', pool_total: 253, pool_used: 1, pool_free: 252, pool_percent: 0.4, pool_scope: 'online' },
+      wireguard: { active: true, enabled: true, port: 51820, state: 'running', protocol: 'udp', unit: 'wg-quick@wg0.service', pool_start: '10.66.0.2', pool_end: '10.66.0.254', pool_total: 253, pool_used: 2, pool_free: 251, pool_percent: 0.8, pool_scope: 'allocated' }
     }
   };
   // 与 /api/users 的脱敏 DTO 同形：没有 password / l2tp_psk / 私钥，只有

@@ -290,6 +290,52 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
       showToast(`主题：${THEME_LABELS[next]}`, 'info');
     }
 
+    function poolWatermarkDetails(svc) {
+      const total = Math.max(0, Number(svc && svc.pool_total) || 0);
+      const used = Math.max(0, Math.min(total, Number(svc && svc.pool_used) || 0));
+      const rawPercent = Number(svc && svc.pool_percent);
+      const percent = Number.isFinite(rawPercent)
+        ? Math.max(0, Math.min(100, rawPercent))
+        : (total ? Math.round((used * 1000) / total) / 10 : 0);
+      const free = Math.max(0, total - used);
+      const scope = svc && svc.pool_scope === 'allocated' ? 'allocated' : 'online';
+      const level = percent >= 92 ? 'high' : percent >= 75 ? 'warn' : 'ok';
+      return {
+        start: (svc && svc.pool_start) || '—',
+        end: (svc && svc.pool_end) || '—',
+        total, used, free, percent, scope, level
+      };
+    }
+
+    // 地址池水位条：概览页用卡片形态（card=true），服务页嵌在协议卡片里。
+    function poolWatermarkHtml(key, svc, card = false) {
+      const def = serviceDefs[key] || { name: key };
+      const p = poolWatermarkDetails(svc || {});
+      const pctText = p.total ? `${p.percent.toFixed(1)}%` : '—';
+      const fillStyle = `width:${p.percent.toFixed(1)}%;${p.used > 0 ? 'min-width:4px;' : ''}`;
+      const scopeText = p.scope === 'allocated' ? '已分配' : '在线占用';
+      const tag = card ? 'article' : 'div';
+      const cls = card ? 'panel pool-card' : 'pool-meter';
+      return `<${tag} class="${cls} pool-${p.level}" data-pool-service="${esc(key)}">
+        <div class="pool-head">
+          <span class="${card ? 'pool-title' : 'pool-subtitle'}">${esc(card ? def.name : '地址池水位')}</span>
+          <strong class="pool-percent">${pctText}</strong>
+        </div>
+        <div class="pool-track" role="progressbar" aria-label="${esc(def.name)} 地址池水位" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p.percent)}">
+          <span class="pool-fill" style="${fillStyle}"></span>
+        </div>
+        <div class="pool-foot">
+          <span class="pool-range mono">${esc(p.start)}–${esc(p.end)}</span>
+          <span class="pool-usage">${scopeText} <strong>${p.used}</strong> / ${p.total} · 剩余 ${p.free}</span>
+        </div>
+      </${tag}>`;
+    }
+
+    function poolCardsHtml(services) {
+      const list = services || {};
+      return VPN_SERVICES.map((key) => poolWatermarkHtml(key, list[key] || {}, true)).join('');
+    }
+
     function interfaceRows(interfaces) {
       if (!interfaces || !interfaces.length) {
         return '<tr><td colspan="5"><div class="empty"><strong>暂无接口数据</strong>等待系统采样。</div></td></tr>';
@@ -455,11 +501,12 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
     function renderInterfaceSection() {
       const interfaces = (S.system && S.system.interfaces) || [];
       return `<section class="section">
-        <div class="section-head"><h2>接口状态</h2><span class="subtle" id="iface-summary"></span></div>
+        <div class="section-head"><h2>接口与地址池</h2><span class="subtle" id="iface-summary"></span></div>
         <div class="panel table-wrap"><table class="interface-table">
           <thead><tr><th>接口</th><th>状态</th><th>IPv4</th><th>实时速率</th><th>累计流量</th></tr></thead>
           <tbody id="interface-body">${interfaceRows(interfaces)}</tbody>
         </table></div>
+        <div class="pool-grid" id="pool-grid">${poolCardsHtml(S.status ? S.status.services : {})}</div>
       </section>`;
     }
 
@@ -757,6 +804,11 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
     }
 
     function syncDashboardUI() {
+      const poolGrid = $('#pool-grid');
+      if (poolGrid) {
+        const poolHtml = poolCardsHtml(S.status ? S.status.services : {});
+        if (poolGrid.innerHTML !== poolHtml) poolGrid.innerHTML = poolHtml;
+      }
       const system = S.system;
       if (!system) return;
       const interfaces = system.interfaces || [];
@@ -864,6 +916,8 @@ export {
   applyTheme,
   cycleTheme,
   interfaceRows,
+  poolWatermarkHtml,
+  poolCardsHtml,
   niceCeiling,
   refreshSystem,
   resourceIcon,

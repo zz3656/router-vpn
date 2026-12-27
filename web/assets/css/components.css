@@ -310,6 +310,25 @@ td .muted, td .subtle { display: block; margin-top: 2px; }
 
 .service-config-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); }
 
+/* 地址池水位（P2 #7）：概览「接口与地址池」卡片 + 服务页协议卡片水位条 */
+.pool-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 12px; }
+.pool-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; }
+.pool-meter { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 18px 14px; border-top: 1px solid var(--line); }
+.pool-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.pool-title { font-size: 13px; font-weight: 650; }
+.pool-subtitle { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.pool-percent { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pool-meter .pool-percent { font-size: 13px; }
+.pool-track { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.pool-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s ease; }
+.pool-warn .pool-fill { background: var(--amber); }
+.pool-warn .pool-percent { color: var(--amber); }
+.pool-high .pool-fill { background: var(--red); }
+.pool-high .pool-percent { color: var(--red); }
+.pool-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); font-size: 12px; }
+.pool-range { font-size: 11.5px; }
+.pool-usage strong { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+
 /* 爱快 OpenVPN 填写向导（用户详情抽屉 + 服务页预览卡） */
 .ikuai-compat { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .ikuai-compat strong { font-size: 13px; }

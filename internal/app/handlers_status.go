@@ -15,16 +15,21 @@ import (
 )
 
 type serviceView struct {
-	Active      bool   `json:"active"`
-	Enabled     bool   `json:"enabled"`
-	Failed      bool   `json:"failed"`
-	State       string `json:"state"`
-	Port        int    `json:"port"`
-	Protocol    string `json:"protocol"`
-	Unit        string `json:"unit"`
-	PoolStart   string `json:"pool_start,omitempty"`
-	PoolEnd     string `json:"pool_end,omitempty"`
-	UserEnabled bool   `json:"user_enabled"`
+	Active      bool    `json:"active"`
+	Enabled     bool    `json:"enabled"`
+	Failed      bool    `json:"failed"`
+	State       string  `json:"state"`
+	Port        int     `json:"port"`
+	Protocol    string  `json:"protocol"`
+	Unit        string  `json:"unit"`
+	PoolStart   string  `json:"pool_start,omitempty"`
+	PoolEnd     string  `json:"pool_end,omitempty"`
+	PoolTotal   int     `json:"pool_total"`
+	PoolUsed    int     `json:"pool_used"`
+	PoolFree    int     `json:"pool_free"`
+	PoolPercent float64 `json:"pool_percent"`
+	PoolScope   string  `json:"pool_scope,omitempty"`
+	UserEnabled bool    `json:"user_enabled"`
 }
 
 func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +119,23 @@ func (a *App) computeServiceViews() map[string]serviceView {
 	ovpnPoolStart, ovpnPoolEnd := domain.PoolForService(a.State, "openvpn")
 	l2tpPoolStart, l2tpPoolEnd := domain.PoolForService(a.State, "l2tp")
 	wgPoolStart, wgPoolEnd := domain.PoolForService(a.State, "wireguard")
+	users := append([]domain.User(nil), a.State.Users...)
 	en := effectiveEnabledServices(a.State.EnabledServices)
 	a.mu.Unlock()
+	// 地址池水位与会话快照一起算；会话缓存 1 秒，和 /api/sessions、/api/problems 共享。
+	// 不在 a.mu 内调用 collectSessionsCached，避免持锁做 I/O。
+	sessions := a.collectSessionsCached()
+	pools := poolWatermarksFor(domain.State{
+		Users:            users,
+		OpenVPNPoolStart: ovpnPoolStart, OpenVPNPoolEnd: ovpnPoolEnd,
+		L2TPPoolStart: l2tpPoolStart, L2TPPoolEnd: l2tpPoolEnd,
+		WGPoolStart: wgPoolStart, WGPoolEnd: wgPoolEnd,
+	}, sessions)
+	withPool := func(v serviceView, key string) serviceView {
+		p := pools[key]
+		v.PoolTotal, v.PoolUsed, v.PoolFree, v.PoolPercent, v.PoolScope = p.Total, p.Used, p.Free, p.Percent, p.Scope
+		return v
+	}
 	// 四个 unit 一次 systemctl show 取齐，再按协议分组推导（原先是三次调用）。
 	states := systemdUnitStates([]string{
 		"router-vpn-openvpn.service",
@@ -127,9 +147,9 @@ func (a *App) computeServiceViews() map[string]serviceView {
 	l2tpActive, l2tpEnabled, l2tpFailed := service.HealthFrom(states, "strongswan-starter.service", "xl2tpd.service")
 	wgActive, wgEnabled, wgFailed := service.HealthFrom(states, "wg-quick@wg0.service")
 	return map[string]serviceView{
-		"openvpn":   {Active: openActive, Enabled: openEnabled, Failed: openFailed, State: service.StateLabel(openActive, openFailed), Port: ovpnPort, Protocol: ovpnProto, Unit: "router-vpn-openvpn.service", PoolStart: ovpnPoolStart, PoolEnd: ovpnPoolEnd, UserEnabled: en["openvpn"]},
-		"l2tp":      {Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: service.StateLabel(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service", PoolStart: l2tpPoolStart, PoolEnd: l2tpPoolEnd, UserEnabled: en["l2tp"]},
-		"wireguard": {Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: service.StateLabel(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service", PoolStart: wgPoolStart, PoolEnd: wgPoolEnd, UserEnabled: en["wireguard"]},
+		"openvpn":   withPool(serviceView{Active: openActive, Enabled: openEnabled, Failed: openFailed, State: service.StateLabel(openActive, openFailed), Port: ovpnPort, Protocol: ovpnProto, Unit: "router-vpn-openvpn.service", PoolStart: ovpnPoolStart, PoolEnd: ovpnPoolEnd, UserEnabled: en["openvpn"]}, "openvpn"),
+		"l2tp":      withPool(serviceView{Active: l2tpActive, Enabled: l2tpEnabled, Failed: l2tpFailed, State: service.StateLabel(l2tpActive, l2tpFailed), Port: l2tpPort, Protocol: "udp", Unit: "strongswan-starter.service + xl2tpd.service", PoolStart: l2tpPoolStart, PoolEnd: l2tpPoolEnd, UserEnabled: en["l2tp"]}, "l2tp"),
+		"wireguard": withPool(serviceView{Active: wgActive, Enabled: wgEnabled, Failed: wgFailed, State: service.StateLabel(wgActive, wgFailed), Port: wgPort, Protocol: "udp", Unit: "wg-quick@wg0.service", PoolStart: wgPoolStart, PoolEnd: wgPoolEnd, UserEnabled: en["wireguard"]}, "wireguard"),
 	}
 }
 

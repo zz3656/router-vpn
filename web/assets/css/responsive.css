@@ -112,3 +112,8 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+@media (max-width: 760px) {
+  .pool-meter { padding: 12px 14px; }
+  .pool-grid { gap: 10px; }
+}
