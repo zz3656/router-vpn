@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"router-vpn/internal/auth"
+	"router-vpn/internal/store"
 	"strings"
 	"testing"
 )
@@ -78,7 +79,7 @@ func TestSanitizeBackupFilesScrubsExistingSnapshots(t *testing.T) {
 		if strings.Contains(string(raw), "snap-pass") || strings.Contains(string(raw), `"admin_password"`) {
 			t.Fatalf("%s still has plaintext", p)
 		}
-		if !bytes.HasPrefix(raw, []byte(stateCipherMagic)) {
+		if !bytes.HasPrefix(raw, []byte(store.StateCipherMagic)) {
 			t.Fatalf("%s should be encrypted after sanitize: %q", p, raw[:min(len(raw), 16)])
 		}
 		plain, err := decodeStateBytes(raw)

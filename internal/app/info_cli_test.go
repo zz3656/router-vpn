@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"router-vpn/internal/store"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestStateInfoEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(enc, []byte(stateCipherMagic)) {
+	if !bytes.HasPrefix(enc, []byte(store.StateCipherMagic)) {
 		t.Fatal("encryptStateBytes did not produce the RVENC1 envelope")
 	}
 	if err := os.WriteFile(statePath, enc, 0600); err != nil {

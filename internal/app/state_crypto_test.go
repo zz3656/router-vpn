@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"router-vpn/internal/auth"
+	"router-vpn/internal/store"
 	"testing"
 
 	"router-vpn/internal/domain"
@@ -31,7 +32,7 @@ func TestStateAtRestIsEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(raw, []byte(stateCipherMagic)) {
+	if !bytes.HasPrefix(raw, []byte(store.StateCipherMagic)) {
 		t.Fatal("state.json should be encrypted at rest")
 	}
 	for _, secret := range []string{"GLOBAL-SECRET-PSK", "USER-SECRET-PW"} {
@@ -104,7 +105,7 @@ func TestLoadAppMigratesPlaintextStateToEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(raw, []byte(stateCipherMagic)) {
+	if !bytes.HasPrefix(raw, []byte(store.StateCipherMagic)) {
 		t.Fatal("legacy plaintext state should be migrated to encrypted on load")
 	}
 	if bytes.Contains(raw, []byte("USER-SECRET-PW")) {

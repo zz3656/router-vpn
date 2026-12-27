@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"router-vpn/internal/auth"
+	"router-vpn/internal/store"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
 		t.Errorf(".bak must not keep a plaintext admin password")
 	}
 	// Phase 4h：.bak 与 state.json 都是加密存储，秘密不出现在明文里。
-	if !bytes.HasPrefix(bak, []byte(stateCipherMagic)) {
+	if !bytes.HasPrefix(bak, []byte(store.StateCipherMagic)) {
 		t.Fatalf(".bak should be encrypted, got %q", bak[:min(len(bak), 16)])
 	}
 	bakPlain, err := decodeStateBytes(bak)
@@ -53,7 +54,7 @@ func TestSaveLockedWritesBackupAndDailySnapshot(t *testing.T) {
 		t.Errorf(".bak should hold the hashed previous password: %s", bakPlain)
 	}
 	cur, _ := os.ReadFile(statePath)
-	if !bytes.HasPrefix(cur, []byte(stateCipherMagic)) {
+	if !bytes.HasPrefix(cur, []byte(store.StateCipherMagic)) {
 		t.Fatal("state.json should be encrypted at rest")
 	}
 	if strings.Contains(string(cur), "pw2") || strings.Contains(string(cur), "pw1") {

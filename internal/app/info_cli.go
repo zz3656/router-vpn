@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"router-vpn/internal/store"
 
 	"router-vpn/internal/domain"
 	"router-vpn/internal/service"
@@ -29,7 +30,7 @@ func stateInfo(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if bytes.HasPrefix(raw, []byte(stateCipherMagic)) {
+	if bytes.HasPrefix(raw, []byte(store.StateCipherMagic)) {
 		if _, err := os.Stat(stateKeyFile()); err != nil {
 			return fmt.Errorf("state.json 已加密但读取不到密钥文件 %s: %w", stateKeyFile(), err)
 		}
