@@ -405,43 +405,17 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 			log.Printf("admin login state save warning: %v", err)
 		}
 	}
-	for token, old := range a.sessions {
-		if now.After(old.Expires) {
-			delete(a.sessions, token)
-		}
-	}
-	token, err := randomToken(32)
+	s, err := a.issueAdminSessionLocked(now, adminUser)
 	if err != nil {
 		a.mu.Unlock()
 		api.WriteAPIError(w, http.StatusInternalServerError, "auth.session", "无法创建会话")
 		return
 	}
-	csrf, err := randomToken(24)
-	if err != nil {
-		a.mu.Unlock()
-		api.WriteAPIError(w, http.StatusInternalServerError, "auth.session", "无法创建会话")
-		return
-	}
-	if a.sessions == nil {
-		a.sessions = make(map[string]*adminSession)
-	}
-	a.sessions[token] = &adminSession{
-		Token:    token,
-		Username: adminUser,
-		CSRF:     csrf,
-		Expires:  time.Now().Add(12 * time.Hour),
-	}
+	csrf := s.CSRF
+	token := s.Token
 	a.appendEventLockedC("info", "auth", "管理员登录", "user="+adminUser+" remote="+ip)
 	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   api.IsHTTPSRequest(r),
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   12 * 60 * 60,
-	})
+	setAdminSessionCookie(w, r, token)
 	a.mu.Lock()
 	setupCompleted := a.State.SetupDone || a.State.Schema < 10
 	a.mu.Unlock()
@@ -456,6 +430,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		a.mu.Lock()
 		delete(a.sessions, cookie.Value)
+		a.clearLoginTokenLocked()
 		a.appendEventLockedC("info", "auth", "管理员退出登录", "user="+a.State.AdminUser+" remote="+api.ClientIP(r))
 		a.mu.Unlock()
 	}
@@ -527,6 +502,7 @@ func (a *App) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		keepToken = s.Token
 	}
 	a.revokeOtherSessionsLocked(keepToken)
+	a.clearLoginTokenLocked()
 	a.appendEventLockedC("info", "auth", "管理员修改密码", "user="+a.State.AdminUser+" remote="+api.ClientIP(r))
 	a.mu.Unlock()
 	api.WriteData(w, http.StatusOK, map[string]bool{"ok": true})
@@ -580,6 +556,7 @@ func (a *App) handleAdminUsername(w http.ResponseWriter, r *http.Request) {
 		cur.Username = req.Username
 	}
 	a.revokeOtherSessionsLocked(s.Token)
+	a.clearLoginTokenLocked()
 	a.appendEventLockedC("info", "auth", "管理员修改登录用户名", "from="+oldUser+" to="+req.Username+" remote="+api.ClientIP(r))
 	a.mu.Unlock()
 	// 新用户名此前可能因他人误试而被账号维度限速，密码已校验通过则清零。

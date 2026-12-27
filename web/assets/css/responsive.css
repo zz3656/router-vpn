@@ -16,6 +16,7 @@
 .login-card h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -.02em; }
 .login-card .lead { margin: 0 0 22px; color: var(--muted); font-size: 13px; }
 .login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-mode-toggle { width: 100%; }
 .login-note { margin-top: 18px; color: var(--muted); font-size: 12px; }
 .mobile-nav { display: none; }
 @media (max-width: 1100px) {

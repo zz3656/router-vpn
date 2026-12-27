@@ -204,6 +204,10 @@ func (a *App) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keepSnap = true
+	// 备份可能替换了管理员凭据：作废内存中待使用的单次登录令牌。
+	a.mu.Lock()
+	a.clearLoginTokenLocked()
+	a.mu.Unlock()
 	// 账本要么随备份恢复、要么被移除后重新开始，旧的不可信标记都该清掉。
 	usage.RemoveMarker(usagePath)
 	a.recordBackupImportAudit(api.ClientIP(r), len(manifest.Files), res)

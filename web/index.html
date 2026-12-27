@@ -69,11 +69,11 @@
       <h1>登录</h1>
       <p class="lead">使用管理员账号管理 VPN 服务、用户和接入配置。</p>
       <form class="login-form" id="login-form">
-        <div class="field field-md">
+        <div class="field field-md" id="login-username-field">
           <label for="login-username">管理员账号</label>
           <input id="login-username" name="username" autocomplete="username" required autofocus>
         </div>
-        <div class="field field-md">
+        <div class="field field-md" id="login-password-field">
           <label for="login-password">密码</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" required>
         </div>
@@ -81,8 +81,13 @@
           <label for="login-totp">两步验证码</label>
           <input id="login-totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code" placeholder="身份验证器 App 的 6 位验证码">
         </div>
+        <div class="field field-md" id="login-token-field" hidden>
+          <label for="login-token">单次登录令牌</label>
+          <input id="login-token" name="token" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴管理员生成的单次登录令牌">
+        </div>
         <p class="form-error" id="login-error" role="alert"></p>
         <button class="primary" type="submit" id="login-submit">登录</button>
+        <button type="button" class="login-mode-toggle" id="login-token-toggle">使用单次登录令牌</button>
       </form>
       <p class="login-note">版本 <span id="login-version">1.0.0</span> · 仅用于管理本机 RouterVPN 面板。</p>
     </div>
@@ -332,6 +337,35 @@
       <div class="dialog-actions">
         <button type="button" id="totp-cancel">取消</button>
         <button type="submit" class="primary" id="totp-submit">下一步</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="login-token-dialog" class="dialog" aria-labelledby="login-token-dialog-title">
+    <form id="login-token-form" autocomplete="off">
+      <h2 id="login-token-dialog-title">生成单次登录令牌</h2>
+      <div id="login-token-password-step" class="totp-step">
+        <p>生成的令牌 5 分钟内有效且仅可使用一次，可在另一台设备的登录页选择「使用单次登录令牌」免密登录。请先输入当前管理员密码确认。</p>
+        <div class="field field-md">
+          <label for="login-token-password">当前密码</label>
+          <input id="login-token-password" type="password" autocomplete="current-password">
+        </div>
+      </div>
+      <div id="login-token-result-step" class="totp-step" hidden>
+        <p>请复制以下单次登录令牌并在另一台设备的登录页使用。令牌仅可使用一次，关闭弹窗后无法再次查看；重新生成会使旧令牌立即失效。</p>
+        <div class="field field-md">
+          <label for="login-token-value">单次登录令牌</label>
+          <div class="password-input-line">
+            <input id="login-token-value" type="text" readonly spellcheck="false" autocomplete="off">
+            <button type="button" id="login-token-copy">复制</button>
+          </div>
+          <span class="field-hint" id="login-token-expiry"></span>
+        </div>
+      </div>
+      <p class="form-error" id="login-token-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="login-token-cancel">取消</button>
+        <button type="submit" class="primary" id="login-token-submit">生成令牌</button>
       </div>
     </form>
   </dialog>

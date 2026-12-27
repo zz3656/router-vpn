@@ -39,9 +39,9 @@
 | 500 | `internal` |
 | 502 / 503 | `bad_gateway` / `unavailable` |
 
-显式业务码按前缀分组（当前共 115 个）：
+显式业务码按前缀分组（当前共 117 个）：
 
-- `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `invalid_username` `same_username` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save`
+- `auth.*`：`unauthenticated` `csrf` `invalid_credentials` `locked` `session` `setup_pending` `password` `wrong_password` `invalid_username` `same_username` `bad_json` `save` `totp_required` `invalid_totp` `totp_already_enabled` `totp_setup_expired` `totp_setup_failed` `totp_not_enabled` `totp_generate` `totp_save` `invalid_token` `login_token`
 - `user.*`：`invalid_username` `invalid_password` `exists` `not_found` `empty_patch` `note` `l2tp_psk` `l2tp_psk_required` `pool` `pool_full` `bandwidth` `cycle` `quota` `price` `max_sessions` `billing_rule` `service_disabled` `services` `save` `apply_files` `openvpn_config` `wg_key`
 - `billing.*`：`amount` `note` `insufficient_balance` `save`
 - `billing_rule.*`：`exists` `in_use` `not_found` `invalid` `id` `save`
@@ -94,6 +94,8 @@
 | 方法 | 路径 | 成功载荷 | 备注 |
 |---|---|---|---|
 | POST | `/api/auth/login` | `{user, csrf, setup_completed}` | 无需登录；请求体可选 `totp_code`。管理员开启两步验证后缺码返回 401 `auth.totp_required`（不计失败），错码/过期/重放返回 401 `auth.invalid_totp`（计入登录限速） |
+| POST | `/api/auth/login-token` | `{token, expires_at, ttl_seconds}` | 需登录 + CSRF + 当前管理员密码；生成 5 分钟内有效且仅可使用一次的管理员登录令牌（重复生成覆盖旧令牌），内存中只保存 SHA-256 摘要，不落盘、不写事件或 state；响应 `Cache-Control: no-store`；错误码 `auth.wrong_password`、`auth.login_token` |
+| POST | `/api/auth/login-token/consume` | `{user, csrf, setup_completed}` | 无需登录但受安全入口门禁；请求体 `{token}`；成功创建 12 小时管理员会话并设置 cookie；令牌一次有效，登出/改密/改名/切换 2FA/导入备份后作废；失败按 IP 独立限速（10 次/5 分钟），错误码 `auth.invalid_token`（401）、`auth.locked`（429 带 `Retry-After`）、`auth.session`（500 会话创建失败） |
 | POST | `/api/auth/logout` | `{ok}` | |
 | POST | `/api/auth/password` | `{ok}` | 需旧密码，踢出其它会话 |
 | POST | `/api/auth/username` | `{ok, user}` | 请求体 `{username, password}`；校验当前密码，用户名需为 2-32 位字母、数字、下划线、点或短横线；当前会话继续有效，踢出其它会话；两步验证密钥不变 |

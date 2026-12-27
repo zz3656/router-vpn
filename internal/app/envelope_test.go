@@ -64,6 +64,7 @@ func TestSuccessResponsesAreWrapped(t *testing.T) {
 		{"用量", a.handleUsage, http.MethodGet, "/api/usage", ""},
 		{"两步验证绑定", a.handleTOTPSetup, http.MethodPost, "/api/auth/totp/setup", `{"password":"pass1234"}`},
 		{"登录", a.handleLogin, http.MethodPost, "/api/auth/login", `{"username":"admin","password":"pass1234"}`},
+		{"生成单次登录令牌", a.handleLoginTokenCreate, http.MethodPost, "/api/auth/login-token", `{"password":"pass1234"}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

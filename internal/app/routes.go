@@ -27,6 +27,8 @@ import (
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth/login", a.handleLogin)
+	mux.HandleFunc("/api/auth/login-token", a.withSession(a.handleLoginTokenCreate))
+	mux.HandleFunc("/api/auth/login-token/consume", a.handleLoginTokenConsume)
 	mux.HandleFunc("/api/auth/logout", a.withSession(a.handleLogout))
 	mux.HandleFunc("/api/auth/password", a.withSession(a.handleAdminPassword))
 	mux.HandleFunc("/api/auth/username", a.withSession(a.handleAdminUsername))

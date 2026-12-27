@@ -159,16 +159,20 @@ for (const svc of ['openvpn', 'l2tp', 'wireguard']) {
   add({ name: `d-dark-advanced-${svc}-bottom`, page: 'services', theme: 'dark', drawer: 'advanced', service: svc, drawerBottom: true });
 }
 // ---- dialogs (desktop dark) ----
-for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'wg-config', 'totp-setup', 'totp-disable', 'confirm', 'command', 'history', 'backup-import']) {
+for (const d of ['auth-copy', 'password', 'username', 'wg-qr', 'wg-config', 'totp-setup', 'totp-disable', 'login-token-password', 'login-token-result', 'confirm', 'command', 'history', 'backup-import']) {
   add({ name: `d-dark-dialog-${d}`, page: 'overview', theme: 'dark', dialog: d });
 }
 add({ name: 'd-light-dialog-auth-copy', page: 'overview', theme: 'light', dialog: 'auth-copy' });
 add({ name: 'd-light-dialog-wg-qr', page: 'overview', theme: 'light', dialog: 'wg-qr' });
 add({ name: 'd-light-dialog-wg-config', page: 'overview', theme: 'light', dialog: 'wg-config' });
+add({ name: 'd-light-dialog-login-token-result', page: 'overview', theme: 'light', dialog: 'login-token-result' });
 // ---- login / setup ----
 add({ name: 'd-dark-login', kind: 'login', theme: 'dark' });
 add({ name: 'd-dark-login-totp', kind: 'login', theme: 'dark', loginTotp: true });
+add({ name: 'd-dark-login-token', kind: 'login', theme: 'dark', loginToken: true });
 add({ name: 'd-light-login', kind: 'login', theme: 'light' });
+add({ name: 'd-light-login-token', kind: 'login', theme: 'light', loginToken: true });
+add({ name: 'm-light-login-token', kind: 'login', ...M, loginToken: true });
 for (const step of [1, 2, 3, 4]) add({ name: `d-dark-setup-${step}`, kind: 'setup', theme: 'dark', setupStep: step });
 add({ name: 'd-light-setup-1', kind: 'setup', theme: 'light', setupStep: 1 });
 add({ name: 'm-light-setup-1', kind: 'setup', ...M, setupStep: 1 });
@@ -181,7 +185,7 @@ for (const step of [1, 2, 3]) add({ name: `m-light-user-add-step${step}`, ...M, 
 add({ name: 'm-light-rule-edit', ...M, page: 'billing', drawer: 'rule-edit' });
 add({ name: 'm-light-rule-add-step2', ...M, page: 'billing', drawer: 'rule-add', ruleStep: 2 });
 add({ name: 'm-light-advanced-openvpn', ...M, page: 'services', drawer: 'advanced', service: 'openvpn' });
-for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'wg-config', 'totp-setup', 'backup-import']) {
+for (const d of ['auth-copy', 'confirm', 'command', 'history', 'password', 'username', 'wg-qr', 'wg-config', 'totp-setup', 'login-token-password', 'login-token-result', 'backup-import']) {
   add({ name: `m-light-dialog-${d}`, ...M, page: 'overview', dialog: d });
 }
 add({ name: 'm-light-more', ...M, page: 'overview', mobileMore: true });
@@ -196,7 +200,7 @@ function renderExpression(item) {
     const { applyTheme, syncDashboardUI, renderHistoryGrid } = window.__rv.dashboard;
     const { syncEventRows } = window.__rv.views;
     const { renderDrawer, showModalDialog } = window.__rv.drawer;
-    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openWireGuardConfigDialog, openTOTPDialog, openBackupImportDialog, authCopyDialog } = window.__rv.main;
+    const { openCommand, confirmDialog, openPasswordDialog, openUsernameDialog, openWireGuardQRDialog, openWireGuardConfigDialog, openTOTPDialog, openLoginTokenDialog, openBackupImportDialog, authCopyDialog } = window.__rv.main;
     const { openRuleDrawer } = window.__rv.viewsBilling;
     const setup = window.__rv.setup;
     const kind = ${JSON.stringify(item.kind || 'app')};
@@ -212,11 +216,18 @@ function renderExpression(item) {
     if (kind === 'login') {
       app.hidden = true; setupView.hidden = true; login.hidden = false;
       document.querySelector('#login-version').textContent = '1.14.0';
+      document.querySelector('#login-error').textContent = '';
+      const tokenField = document.querySelector('#login-token-field');
+      const wantToken = ${JSON.stringify(!!item.loginToken)};
+      if (tokenField && (!tokenField.hidden) !== wantToken) document.querySelector('#login-token-toggle').click();
       if (${JSON.stringify(!!item.loginTotp)}) {
         document.querySelector('#login-totp-field').hidden = false;
         document.querySelector('#login-username').value = 'admin';
         document.querySelector('#login-password').value = 'demo-password';
         document.querySelector('#login-totp').value = '123456';
+      }
+      if (wantToken) {
+        document.querySelector('#login-token').value = '3f5a9c2e7b1d4a6f8c0e2b4d6f8a1c3e5b7d9f0a2c4e6b8d1f3a5c7e9b0d2f4a';
       }
     } else if (kind === 'setup') {
       app.hidden = true; login.hidden = true; setupView.hidden = false;
@@ -332,6 +343,17 @@ function renderExpression(item) {
       } else if (dialogCase === 'totp-disable') {
         S.status.totp_enabled = true;
         openTOTPDialog();
+      } else if (dialogCase === 'login-token-password') {
+        openLoginTokenDialog();
+      } else if (dialogCase === 'login-token-result') {
+        openLoginTokenDialog();
+        document.querySelector('#login-token-password-step').hidden = true;
+        document.querySelector('#login-token-result-step').hidden = false;
+        document.querySelector('#login-token-dialog-title').textContent = '单次登录令牌';
+        document.querySelector('#login-token-submit').textContent = '完成';
+        document.querySelector('#login-token-cancel').hidden = true;
+        document.querySelector('#login-token-value').value = '3f5a9c2e7b1d4a6f8c0e2b4d6f8a1c3e5b7d9f0a2cA';
+        document.querySelector('#login-token-expiry').textContent = '仅可使用一次，5 分钟内有效，有效期至 12:05:00；关闭弹窗后无法再次查看。';
       } else if (dialogCase === 'backup-import') {
         openBackupImportDialog(new File(['zip'], 'router-vpn-backup-20261227-120000.zip', { type: 'application/zip' }));
       } else if (${JSON.stringify(!!item.mobileMore)}) {

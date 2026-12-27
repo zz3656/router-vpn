@@ -634,6 +634,121 @@ async function submitTOTPForm(ev) {
   }
 }
 
+// 管理员单次登录令牌：明文只显示在当前 readonly input 的 value 中，
+// 不写 data-* 属性、不持久化；关闭弹窗或重置时立即清空。
+let loginTokenBusy = false;
+let loginTokenSeq = 0;
+
+function setLoginTokenStep(showResult) {
+  const passwordStep = $('#login-token-password-step');
+  const resultStep = $('#login-token-result-step');
+  if (passwordStep) passwordStep.hidden = showResult;
+  if (resultStep) resultStep.hidden = !showResult;
+  const title = $('#login-token-dialog-title');
+  if (title) title.textContent = showResult ? '单次登录令牌' : '生成单次登录令牌';
+  const submit = $('#login-token-submit');
+  if (submit) submit.textContent = showResult ? '完成' : '生成令牌';
+  const cancel = $('#login-token-cancel');
+  if (cancel) cancel.hidden = showResult;
+}
+
+function resetLoginTokenDialog() {
+  loginTokenBusy = false;
+  loginTokenSeq += 1;
+  const form = $('#login-token-form');
+  if (form) { form.reset(); delete form.dataset.dirty; }
+  const pw = $('#login-token-password');
+  if (pw) pw.value = '';
+  const valueInput = $('#login-token-value');
+  if (valueInput) valueInput.value = '';
+  const expiry = $('#login-token-expiry');
+  if (expiry) expiry.textContent = '';
+  const err = $('#login-token-error');
+  if (err) err.textContent = '';
+  setLoginTokenStep(false);
+  const submit = $('#login-token-submit');
+  if (submit) submit.disabled = false;
+  const cancel = $('#login-token-cancel');
+  if (cancel) cancel.hidden = false;
+}
+
+function openLoginTokenDialog() {
+  const dialog = $('#login-token-dialog');
+  if (!dialog) return;
+  $('#account-menu').hidden = true;
+  resetLoginTokenDialog();
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => { const pw = $('#login-token-password'); if (pw) pw.focus(); }, 20);
+}
+
+async function submitLoginTokenForm(ev) {
+  ev.preventDefault();
+  const dialog = $('#login-token-dialog');
+  if (!dialog) return;
+  const resultStep = $('#login-token-result-step');
+  if (resultStep && !resultStep.hidden) { dialog.close(); return; }
+  if (loginTokenBusy) return;
+  const err = $('#login-token-error');
+  const pwInput = $('#login-token-password');
+  if (err) err.textContent = '';
+  const password = pwInput ? pwInput.value : '';
+  if (!password) {
+    if (err) err.textContent = '请输入当前管理员密码';
+    if (pwInput) pwInput.focus();
+    return;
+  }
+  const btn = $('#login-token-submit');
+  const seq = ++loginTokenSeq;
+  loginTokenBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
+  let res;
+  try {
+    res = await api('/api/auth/login-token', { method: 'POST', body: JSON.stringify({ password }) });
+  } catch (e) {
+    if (seq !== loginTokenSeq) return;
+    loginTokenBusy = false;
+    if (err) err.textContent = (e && e.message) || '生成令牌失败';
+    if (btn) { btn.disabled = false; btn.textContent = '生成令牌'; }
+    if (e && e.code === 'auth.wrong_password' && pwInput) {
+      pwInput.focus();
+      pwInput.select();
+    }
+    return;
+  }
+  if (seq !== loginTokenSeq) return;
+  loginTokenBusy = false;
+  const token = res && typeof res.token === 'string' ? res.token : '';
+  if (!token) {
+    if (err) err.textContent = '服务端未返回单次登录令牌';
+    if (btn) { btn.disabled = false; btn.textContent = '生成令牌'; }
+    return;
+  }
+  if (pwInput) pwInput.value = '';
+  const tokenInput = $('#login-token-value');
+  if (tokenInput) tokenInput.value = token;
+  const expiry = $('#login-token-expiry');
+  if (expiry) {
+    const ttl = Number(res.ttl_seconds) > 0 ? Number(res.ttl_seconds) : 300;
+    const minutes = Math.max(1, Math.round(ttl / 60));
+    let until = '';
+    const exp = new Date(res.expires_at);
+    if (!Number.isNaN(exp.getTime())) until = '，有效期至 ' + exp.toLocaleTimeString('zh-CN', { hour12: false });
+    expiry.textContent = `仅可使用一次，${minutes} 分钟内有效${until}；关闭弹窗后无法再次查看。`;
+  }
+  setLoginTokenStep(true);
+  if (btn) { btn.disabled = false; btn.textContent = '完成'; }
+  if (tokenInput) setTimeout(() => { tokenInput.focus(); tokenInput.select(); }, 20);
+}
+
+async function copyLoginToken() {
+  const input = $('#login-token-value');
+  const token = input ? input.value : '';
+  if (!token) { showToast('没有可复制的单次登录令牌', 'error'); return; }
+  let ok = false;
+  try { ok = await copyText(token); } catch (_) { ok = false; }
+  showToast(ok ? '单次登录令牌已复制' : '复制失败，请手动选择文本', ok ? 'success' : 'error');
+}
+
 export {
   chooseDialog,
   showTextDialog,
@@ -651,6 +766,10 @@ export {
   openTOTPDialog,
   resetTOTPDialog,
   submitTOTPForm,
+  openLoginTokenDialog,
+  resetLoginTokenDialog,
+  submitLoginTokenForm,
+  copyLoginToken,
   openBackupImportDialog,
   resetBackupImportDialog,
   submitBackupImport,

@@ -459,6 +459,109 @@ async function main() {
           }
         }
       })()`],
+      ['login-token-dialog', `(async () => {
+        const { goPage } = window.__rv.core;
+        const adminPassword = ${JSON.stringify(password)};
+        const adminUser = ${JSON.stringify(user)};
+        goPage('settings'); await new Promise(r => setTimeout(r, 250));
+        const btn = document.querySelector('#settings-login-token-btn');
+        if (!btn) return JSON.stringify({ ok: false, missing: true });
+        btn.click(); await new Promise(r => setTimeout(r, 120));
+        const dialog = document.querySelector('#login-token-dialog');
+        const pw = document.querySelector('#login-token-password');
+        const passwordStep = document.querySelector('#login-token-password-step');
+        const resultStep = document.querySelector('#login-token-result-step');
+        const submit = document.querySelector('#login-token-submit');
+        const cancel = document.querySelector('#login-token-cancel');
+        const form = document.querySelector('#login-token-form');
+        const open = dialog.open;
+        const passwordStepOk = open && !passwordStep.hidden && resultStep.hidden
+          && pw.type === 'password' && pw.value === ''
+          && submit.textContent.trim() === '生成令牌' && !cancel.hidden;
+        form.requestSubmit();
+        await new Promise(r => setTimeout(r, 60));
+        const emptyError = document.querySelector('#login-token-error').textContent;
+        pw.value = adminPassword;
+        form.requestSubmit();
+        for (let i = 0; i < 60 && resultStep.hidden; i++) await new Promise(r => setTimeout(r, 100));
+        const tokenInput = document.querySelector('#login-token-value');
+        const token = tokenInput.value;
+        const expiryText = document.querySelector('#login-token-expiry').textContent;
+        const resultOk = !resultStep.hidden && passwordStep.hidden
+          && /^[A-Za-z0-9_-]{43}$/.test(token)
+          && pw.value === ''
+          && document.querySelector('#login-token-dialog-title').textContent === '单次登录令牌'
+          && submit.textContent.trim() === '完成'
+          && cancel.hidden
+          && tokenInput.readOnly
+          && expiryText.includes('5 分钟内')
+          && tokenInput.getAttribute('value') === null
+          && !dialog.innerHTML.includes(token);
+        const consumeOnce = async () => {
+          const res = await fetch('/api/auth/login-token/consume', {
+            method: 'POST', credentials: 'omit', cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token })
+          });
+          let body = null;
+          try { body = await res.json(); } catch (_) {}
+          return { status: res.status, code: (body && body.code) || '', data: (body && body.data) || null };
+        };
+        const first = await consumeOnce();
+        const second = await consumeOnce();
+        const consumeOk = first.status === 200 && !!first.data && first.data.user === adminUser
+          && typeof first.data.csrf === 'string' && first.data.csrf.length > 0
+          && typeof first.data.setup_completed === 'boolean'
+          && second.status === 401 && second.code === 'auth.invalid_token';
+        submit.click();
+        await new Promise(r => setTimeout(r, 100));
+        const closed = !dialog.open;
+        const resetOk = closed && tokenInput.value === '' && pw.value === ''
+          && !passwordStep.hidden && resultStep.hidden
+          && submit.textContent.trim() === '生成令牌' && !cancel.hidden
+          && document.querySelector('#login-token-error').textContent === '';
+        const ok = passwordStepOk && emptyError === '请输入当前管理员密码' && resultOk && consumeOk && closed && resetOk;
+        return JSON.stringify({ ok, open, passwordStepOk, emptyError, resultOk, tokenLen: token.length, consumeOk, firstStatus: first.status, secondStatus: second.status, secondCode: second.code, closed, resetOk });
+      })()`, [/status of 401 \(Unauthorized\)/]],
+      ['login-token-mode', `(async () => {
+        const app = document.querySelector('#app');
+        const login = document.querySelector('#login-view');
+        const loginForm = document.querySelector('#login-form');
+        const tokenField = document.querySelector('#login-token-field');
+        const tokenInput = document.querySelector('#login-token');
+        const toggle = document.querySelector('#login-token-toggle');
+        const submit = document.querySelector('#login-submit');
+        const userField = document.querySelector('#login-username-field');
+        const passField = document.querySelector('#login-password-field');
+        const userInput = document.querySelector('#login-username');
+        const passInput = document.querySelector('#login-password');
+        const totpField = document.querySelector('#login-totp-field');
+        const error = document.querySelector('#login-error');
+        const prev = { appHidden: app.hidden, loginHidden: login.hidden };
+        app.hidden = true; login.hidden = false;
+        error.textContent = '';
+        if (!tokenField.hidden) toggle.click();
+        const before = tokenField.hidden && !userField.hidden && !passField.hidden
+          && userInput.required && passInput.required && !tokenInput.required
+          && toggle.textContent.trim() === '使用单次登录令牌' && submit.textContent.trim() === '登录';
+        toggle.click(); await new Promise(r => setTimeout(r, 60));
+        const tokenOn = !tokenField.hidden && userField.hidden && passField.hidden && totpField.hidden
+          && !userInput.required && !passInput.required && tokenInput.required
+          && toggle.textContent.trim() === '使用管理员账号密码登录' && submit.textContent.trim() === '使用令牌登录';
+        tokenInput.value = 'not-a-real-token';
+        loginForm.requestSubmit();
+        await new Promise(r => setTimeout(r, 200));
+        const invalidError = error.textContent;
+        const invalidOk = invalidError.length > 0 && !tokenField.hidden && document.activeElement === tokenInput;
+        toggle.click(); await new Promise(r => setTimeout(r, 60));
+        const tokenOff = tokenField.hidden && !userField.hidden && !passField.hidden
+          && userInput.required && passInput.required && !tokenInput.required
+          && tokenInput.value === '' && error.textContent === ''
+          && toggle.textContent.trim() === '使用单次登录令牌' && submit.textContent.trim() === '登录';
+        app.hidden = prev.appHidden; login.hidden = prev.loginHidden;
+        const ok = before && tokenOn && invalidOk && tokenOff;
+        return JSON.stringify({ ok, before, tokenOn, invalidOk, invalidError, tokenOff });
+      })()`, [/status of 401 \(Unauthorized\)/]],
       ['confirm-dialog', `(async () => {
         const { confirmDialog } = window.__rv.main;
         confirmDialog('冒烟测试确认', '仅用于检查确认弹窗能否正常显示和关闭。', '确认');
@@ -469,13 +572,14 @@ async function main() {
         return JSON.stringify({ ok: open && !document.querySelector('#confirm-dialog').open, open });
       })()`]
     ];
-    for (const [name, script] of interactions) {
+    for (const [name, script, allowedErrors] of interactions) {
       cdp.errors.length = 0;
       const raw = await cdp.eval(script);
       const parsed = JSON.parse(raw);
       if (!parsed.ok) fail(`interaction/${name}: ${raw}`);
       else console.log(`ok   interaction/${name}${parsed.skipped ? ' (' + parsed.skipped + ')' : ''}`);
-      if (cdp.errors.length) fail(`interaction/${name}: JS errors: ${cdp.errors.slice(0, 2).join(' | ')}`);
+      const unexpected = cdp.errors.filter((e) => !(allowedErrors || []).some((re) => re.test(e)));
+      if (unexpected.length) fail(`interaction/${name}: JS errors: ${unexpected.slice(0, 2).join(' | ')}`);
     }
   } finally {
     chrome.kill('SIGKILL');

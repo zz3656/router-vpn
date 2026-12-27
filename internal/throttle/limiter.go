@@ -32,10 +32,11 @@ const (
 	EntryMissLockout = 10 * time.Minute
 )
 
-// IPKey / UserKey / EntryKey 是限速表里不同维度的键，同一张表里互不冲突。
-func IPKey(ip string) string     { return "ip:" + ip }
-func UserKey(name string) string { return "user:" + name }
-func EntryKey(ip string) string  { return "entry:" + ip }
+// IPKey / UserKey / EntryKey / LoginTokenKey 是限速表里不同维度的键，同一张表里互不冲突。
+func IPKey(ip string) string         { return "ip:" + ip }
+func UserKey(name string) string     { return "user:" + name }
+func EntryKey(ip string) string      { return "entry:" + ip }
+func LoginTokenKey(ip string) string { return "login-token:" + ip }
 
 type Attempt struct {
 	Failures     int       `json:"failures"`

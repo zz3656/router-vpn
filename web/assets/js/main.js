@@ -5,7 +5,7 @@ import { openRuleDrawer, deleteBillingRule } from './views-billing.js';
 import { openServiceAdvanced } from './views-services.js';
 import { openDrawer, requestCloseDrawer } from './drawer.js';
 import { showSetup } from './setup.js';
-import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardConfigDialog, openWireGuardQRDialog, toggleWireGuardQR, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog, openBackupImportDialog, resetBackupImportDialog, submitBackupImport } from './dialogs.js';
+import { openUsernameDialog, submitUsername, openPasswordDialog, submitPassword, openWireGuardConfigDialog, openWireGuardQRDialog, toggleWireGuardQR, copyWireGuardQRConfig, resetWireGuardQRDialog, submitTOTPForm, resetTOTPDialog, openLoginTokenDialog, resetLoginTokenDialog, submitLoginTokenForm, copyLoginToken, openBackupImportDialog, resetBackupImportDialog, submitBackupImport } from './dialogs.js';
 import { closeSession, copyUserAuthInfo, handleServiceAction, restartAllVPN, handleLogout, bulkUserAction } from './actions.js';
 import { renderCommandResults, openCommand, runCommandIndex } from './command.js';
 
@@ -19,6 +19,41 @@ document.addEventListener('DOMContentLoaded', () => {
   const loginForm = $('#login-form');
   const loginTOTPField = $('#login-totp-field');
   const loginTOTPInput = $('#login-totp');
+  const loginTokenField = $('#login-token-field');
+  const loginTokenInput = $('#login-token');
+  const loginTokenToggle = $('#login-token-toggle');
+  const loginUsernameField = $('#login-username-field');
+  const loginPasswordField = $('#login-password-field');
+  const loginUsernameInput = $('#login-username');
+  const loginPasswordInput = $('#login-password');
+  const loginSubmit = $('#login-submit');
+  const loginTokenMode = () => !!(loginTokenField && !loginTokenField.hidden);
+  const setLoginTokenMode = (useToken, focus) => {
+    if (loginTokenField) loginTokenField.hidden = !useToken;
+    if (loginTokenInput) {
+      loginTokenInput.required = useToken;
+      if (!useToken) loginTokenInput.value = '';
+    }
+    if (loginUsernameField) loginUsernameField.hidden = useToken;
+    if (loginPasswordField) loginPasswordField.hidden = useToken;
+    if (loginUsernameInput) loginUsernameInput.required = !useToken;
+    if (loginPasswordInput) loginPasswordInput.required = !useToken;
+    if (loginTOTPField) loginTOTPField.hidden = true;
+    if (loginTOTPInput) loginTOTPInput.value = '';
+    if (loginTokenToggle) loginTokenToggle.textContent = useToken ? '使用管理员账号密码登录' : '使用单次登录令牌';
+    if (loginSubmit) loginSubmit.textContent = useToken ? '使用令牌登录' : '登录';
+    if (focus) {
+      const target = useToken ? loginTokenInput : loginUsernameInput;
+      if (target) target.focus();
+    }
+  };
+  if (loginTokenToggle) {
+    loginTokenToggle.addEventListener('click', () => {
+      const err = $('#login-error');
+      if (err) err.textContent = '';
+      setLoginTokenMode(!loginTokenMode(), true);
+    });
+  }
   const revealLoginTOTP = (focus) => {
     if (loginTOTPField) loginTOTPField.hidden = false;
     if (focus && loginTOTPInput) loginTOTPInput.focus();
@@ -27,6 +62,30 @@ document.addEventListener('DOMContentLoaded', () => {
     ev.preventDefault();
     const err = $('#login-error');
     err.textContent = '';
+    if (loginTokenMode()) {
+      const token = loginTokenInput ? loginTokenInput.value.trim() : '';
+      if (!token) {
+        err.textContent = '请输入单次登录令牌';
+        if (loginTokenInput) loginTokenInput.focus();
+        return;
+      }
+      try {
+        const data = await authRequest('/api/auth/login-token/consume', { token });
+        S.user = data.user; S.csrf = data.csrf;
+        loginForm.reset();
+        setLoginTokenMode(false);
+        if (data.setup_completed === false) { showSetup(); return; }
+        showApp();
+        await loadData();
+      } catch (e) {
+        err.textContent = e.message;
+        if (loginTokenInput && (e.code === 'auth.invalid_token' || e.code === 'auth.locked' || e.code === 'auth.session')) {
+          loginTokenInput.focus();
+          loginTokenInput.select();
+        }
+      }
+      return;
+    }
     const totpVisible = !!(loginTOTPField && !loginTOTPField.hidden);
     const totpCode = totpVisible && loginTOTPInput ? loginTOTPInput.value.replace(/[\s-]/g, '') : '';
     if (totpVisible && !/^\d{6}$/.test(totpCode)) {
@@ -42,7 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       S.user = data.user; S.csrf = data.csrf;
       loginForm.reset();
-      if (loginTOTPField) loginTOTPField.hidden = true;
+      setLoginTokenMode(false);
       if (data.setup_completed === false) { showSetup(); return; }
       showApp();
       await loadData();
@@ -165,6 +224,15 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     $('#totp-copy-secret').addEventListener('click', () => copyTOTP('#totp-secret', '绑定密钥已复制'));
     $('#totp-copy-uri').addEventListener('click', () => copyTOTP('#totp-uri', 'otpauth 链接已复制'));
+  }
+
+  const loginTokenDialog = $('#login-token-dialog');
+  if (loginTokenDialog) {
+    $('#login-token-cancel').addEventListener('click', () => loginTokenDialog.close());
+    $('#login-token-form').addEventListener('submit', submitLoginTokenForm);
+    $('#login-token-copy').addEventListener('click', copyLoginToken);
+    loginTokenDialog.addEventListener('close', resetLoginTokenDialog);
+    loginTokenDialog.addEventListener('click', (ev) => { if (ev.target === loginTokenDialog) loginTokenDialog.close(); });
   }
 
   $('#drawer-close').addEventListener('click', requestCloseDrawer);
@@ -418,6 +486,10 @@ export {
   openTOTPDialog,
   submitTOTPForm,
   resetTOTPDialog,
+  openLoginTokenDialog,
+  resetLoginTokenDialog,
+  submitLoginTokenForm,
+  copyLoginToken,
   openBackupImportDialog,
   resetBackupImportDialog,
   submitBackupImport,

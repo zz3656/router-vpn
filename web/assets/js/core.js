@@ -194,6 +194,7 @@ import { showSetup } from './setup.js';
       const openPassword = $('#password-dialog'); if (openPassword && openPassword.open) openPassword.close();
       const openWGQR = $('#wg-qr-dialog'); if (openWGQR && openWGQR.open) openWGQR.close();
       const openBackupImport = $('#backup-import-dialog'); if (openBackupImport && openBackupImport.open) openBackupImport.close();
+      const openLoginToken = $('#login-token-dialog'); if (openLoginToken && openLoginToken.open) openLoginToken.close();
       const openDrawerDialog = $('#drawer'); if (openDrawerDialog && openDrawerDialog.open) openDrawerDialog.close();
       renderProblems();
       $('#app').hidden = true;
@@ -207,6 +208,23 @@ import { showSetup } from './setup.js';
       if (loginTOTPField) loginTOTPField.hidden = true;
       const loginTOTP = $('#login-totp');
       if (loginTOTP) loginTOTP.value = '';
+      // 单次登录令牌模式默认收起，并恢复账号密码登录的必填与文案。
+      const loginTokenField = $('#login-token-field');
+      if (loginTokenField) loginTokenField.hidden = true;
+      const loginToken = $('#login-token');
+      if (loginToken) { loginToken.value = ''; loginToken.required = false; }
+      const loginUsernameField = $('#login-username-field');
+      if (loginUsernameField) loginUsernameField.hidden = false;
+      const loginPasswordField = $('#login-password-field');
+      if (loginPasswordField) loginPasswordField.hidden = false;
+      const loginUsername = $('#login-username');
+      if (loginUsername) loginUsername.required = true;
+      const loginPassword = $('#login-password');
+      if (loginPassword) loginPassword.required = true;
+      const loginTokenToggle = $('#login-token-toggle');
+      if (loginTokenToggle) loginTokenToggle.textContent = '使用单次登录令牌';
+      const loginSubmit = $('#login-submit');
+      if (loginSubmit) loginSubmit.textContent = '登录';
       $('#sidebar-host').textContent = '—';
       setTimeout(() => $('#login-username').focus(), 0);
     }

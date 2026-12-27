@@ -152,6 +152,7 @@ func (a *App) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	a.clearTOTPPendingLocked()
 	a.revokeOtherSessionsLocked(sessionToken)
+	a.clearLoginTokenLocked()
 	user := a.State.AdminUser
 	a.appendEventLockedC("info", "auth", "开启管理员两步验证",
 		"user="+user+" remote="+api.ClientIP(r))
@@ -211,6 +212,7 @@ func (a *App) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	a.clearTOTPPendingLocked()
 	a.revokeOtherSessionsLocked(sessionToken)
+	a.clearLoginTokenLocked()
 	a.appendEventLockedC("info", "auth", "关闭管理员两步验证",
 		"user="+user+" remote="+remote)
 	a.mu.Unlock()

@@ -1,7 +1,7 @@
 import { servicePort, esc, fmtTime, validEntryPathInput, planSummary, releaseNotesHTML } from './pure.js';
 import { S, $, showToast, copyText, unwrapData, responseError, showLogin, api, loadData, render } from './core.js';
 import { setupRandomEntry } from './setup.js';
-import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog, openBackupImportDialog } from './dialogs.js';
+import { confirmDialog, openUsernameDialog, openPasswordDialog, openTOTPDialog, openLoginTokenDialog, openBackupImportDialog } from './dialogs.js';
 import { generateRandomPort } from './random.js';
 
 function renderSettings() {
@@ -107,6 +107,7 @@ function renderSettings() {
         <div class="info-row"><span class="info-label">管理员用户名</span><span class="subtle">登录面板使用的用户名：<code id="settings-admin-user">${esc(S.user || 'admin')}</code></span><button type="button" class="btn-sm" id="settings-username-btn">修改用户名</button></div>
         <div class="info-row"><span class="info-label">管理员密码</span><span class="subtle">修改后其他已登录会话会失效</span><button type="button" class="btn-sm" id="settings-password-btn">修改密码</button></div>
         <div class="info-row"><span class="info-label">管理员两步验证（2FA）</span><span class="subtle">${totpEnabled ? '已开启 · 登录需管理员密码 + 身份验证器 6 位验证码' : '未开启 · 仅使用管理员密码登录'}</span><button type="button" class="btn-sm" id="settings-totp-btn">${totpEnabled ? '管理' : '启用'}</button></div>
+        <div class="info-row"><span class="info-label">单次登录令牌</span><span class="subtle">生成 5 分钟内有效、仅可使用一次的免密登录令牌，无需向其他设备透露管理员密码；使用一次、重新生成或修改管理员凭据后失效</span><button type="button" class="btn-sm" id="settings-login-token-btn">生成令牌</button></div>
         <div class="info-row"><span class="info-label">数据备份与恢复</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天保留快照（7 天）。可导出完整备份（含管理员凭据与 <code>state.key</code>，请妥善保管）；导入会替换数据并重启面板。</span><span class="actions-inline"><button type="button" class="btn-sm" id="backup-export-btn">导出备份</button><button type="button" class="btn-sm" id="backup-import-btn">导入备份</button><input type="file" id="backup-import-file" accept=".zip,application/zip" hidden></span></div>
       </div>
     </section>
@@ -383,6 +384,8 @@ function bindSettingsPage() {
   if (passwordBtn) passwordBtn.addEventListener('click', openPasswordDialog);
   const totpBtn = $('#settings-totp-btn');
   if (totpBtn) totpBtn.addEventListener('click', openTOTPDialog);
+  const loginTokenBtn = $('#settings-login-token-btn');
+  if (loginTokenBtn) loginTokenBtn.addEventListener('click', openLoginTokenDialog);
   const entryForm = $('#entry-form');
   if (entryForm) {
     const en = $('#entry-enabled');

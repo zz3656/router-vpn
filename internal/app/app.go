@@ -62,6 +62,11 @@ type App struct {
 	totpPendingAt     time.Time
 	totpPendingFails  int
 
+	// 管理员单次登录令牌（仅内存，只存 SHA-256 十六进制摘要；一次有效、5 分钟过期）。
+	// 由 a.mu 保护；重启、使用、改密、改名、修改 2FA、登出或恢复备份后失效。
+	loginTokenHash string
+	loginTokenExp  time.Time
+
 	limiter     *throttle.Limiter
 	limiterOnce sync.Once
 
