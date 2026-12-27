@@ -167,7 +167,7 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
     }
 
     function serviceBadgesHtml(u) {
-      return userServices(u).map((svc) => `<span class="service-badge">${VPN_SERVICE_LABELS[svc]}</span>`).join('');
+      return userServices(u).map((svc) => `<span class="service-badge proto-${svc}">${VPN_SERVICE_LABELS[svc]}</span>`).join('');
     }
 
     function sessionTable(sessions) {
@@ -185,7 +185,7 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
           }
           const source = `${esc(s.remote_ip || s.remote || '—')}${s.remote_port ? ':' + esc(s.remote_port) : ''}`;
           return `<tr>
-          <td data-label="用户 / 协议"><div class="user-cell">${s.username ? `<strong>${esc(s.username)}</strong>` : '<span class="muted">—</span>'}<div class="service-badges"><span class="badge accent">${esc(protocolName[s.protocol] || s.protocol)}</span></div>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</div></td>
+          <td data-label="用户 / 协议"><div class="user-cell">${s.username ? `<strong>${esc(s.username)}</strong>` : '<span class="muted">—</span>'}<div class="service-badges"><span class="badge proto-${esc(s.protocol)}">${esc(protocolName[s.protocol] || s.protocol)}</span></div>${s.interface ? `<span class="subtle">${esc(s.interface)}</span>` : ''}</div></td>
           <td data-label="隧道 IP"><code>${esc(s.tunnel_ip || '—')}</code></td>
           <td data-label="来源"><code>${source}</code></td>
           <td data-label="连接时间 / 在线时长" class="muted"><div title="连接时间 ${esc(fmtTime(s.since))}">在线 ${esc(fmtDuration(Number(s.online_seconds) || 0))}</div><div class="subtle">${esc(fmtTime(s.since))}</div></td>
@@ -257,18 +257,18 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
         const value = localStorage.getItem('rv_theme');
         if (THEME_MODES.includes(value)) return value;
       } catch (_) {}
-      return 'light';
+      return 'dark';
     }
 
     function applyTheme(mode, persist = false) {
-      if (!THEME_MODES.includes(mode)) mode = 'light';
+      if (!THEME_MODES.includes(mode)) mode = 'dark';
       S.theme = mode;
       const root = document.documentElement;
-      if (mode === 'light') root.removeAttribute('data-theme');
+      if (mode === 'dark') root.removeAttribute('data-theme');
       else root.dataset.theme = mode;
       root.style.colorScheme = mode === 'light' ? 'light' : 'dark';
       const themeMeta = document.querySelector('meta[name="theme-color"]');
-      if (themeMeta) themeMeta.setAttribute('content', mode === 'ultra' ? '#000000' : mode === 'dark' ? '#0e1012' : '#f4f2ec');
+      if (themeMeta) themeMeta.setAttribute('content', mode === 'ultra' ? '#000000' : mode === 'light' ? '#eef1f0' : '#0a0d0e');
       const button = $('#theme-btn');
       if (button) {
         button.title = `切换主题（当前：${THEME_LABELS[mode]}）`;
@@ -329,6 +329,17 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
           <span class="pool-usage">${scopeText} <strong>${p.used}</strong> / ${p.total} · 剩余 ${p.free}</span>
         </div>
       </${tag}>`;
+    }
+
+    // 服务页卡片内的单行水位（轨道 + 用量），替代整行 pool-meter，让协议卡更紧凑
+    function poolInlineHtml(key, svc) {
+      const def = serviceDefs[key] || { name: key };
+      const p = poolWatermarkDetails(svc || {});
+      const fillStyle = `width:${p.percent.toFixed(1)}%;${p.used > 0 ? 'min-width:4px;' : ''}`;
+      return `<div class="pool-inline pool-${p.level}" data-pool-service="${esc(key)}" title="${esc(def.name)} 地址池 ${p.start}–${p.end}">
+        <div class="pool-track" role="progressbar" aria-label="${esc(def.name)} 地址池水位" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p.percent)}"><span class="pool-fill" style="${fillStyle}"></span></div>
+        <span class="pool-inline-text mono"><strong>${p.used}</strong> / ${p.total} · ${p.percent.toFixed(1)}%</span>
+      </div>`;
     }
 
     function poolCardsHtml(services) {
@@ -730,7 +741,7 @@ import { S, THEME_MODES, THEME_LABELS, serviceDefs, protocolName, $, stateLabel,
         const tx = points.map((point) => point.tx);
         drawLineChart(canvas, times, [
           { values: rx, color: accent, fill: true, label: '下行 RX' },
-          { values: tx, color: green, fill: true, label: '上行 TX' }
+          { values: tx, color: cssColor('--proto-l2tp', '#a78bfa'), fill: true, label: '上行 TX' }
         ], {
           floor: 1024,
           formatY: fmtRate,
@@ -917,6 +928,7 @@ export {
   cycleTheme,
   interfaceRows,
   poolWatermarkHtml,
+  poolInlineHtml,
   poolCardsHtml,
   niceCeiling,
   refreshSystem,

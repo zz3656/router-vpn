@@ -28,7 +28,16 @@ function renderSettings() {
     : updateAvailable ? (updateIgnored ? `发现新版本 v${latestVersion}（已忽略本次提示）` : `发现新版本 v${latestVersion}`)
       : (latestVersion ? '已是最新版本' : '尚未检查');
   const updateNotes = upd.release_notes || '';
-  return `<section class="section">
+  return `<div class="settings-layout">
+    <nav class="settings-nav" aria-label="设置分区" id="settings-nav">
+      <a href="#/settings" data-target="server-section">服务器</a>
+      <a href="#/settings" data-target="entry-section">安全入口</a>
+      <a href="#/settings" data-target="update-section">版本更新</a>
+      <a href="#/settings" data-target="credentials-section">访问与凭据</a>
+      <a href="#/settings" data-target="guide-section">接入指南</a>
+    </nav>
+    <div class="settings-body">
+    <section class="section" id="server-section">
       <div class="section-head"><h2>服务器设置</h2><span class="subtle">修改后保存会重写配置</span></div>
       <form id="settings-form" class="panel settings-form">
         <div class="settings-grid">
@@ -48,7 +57,7 @@ function renderSettings() {
             <span class="field-hint">范围 1024–65535。保存后自动放行防火墙并重启面板；当前页面会跳转到新端口。请勿与 VPN 服务端口或 500/4500 冲突。</span>
           </div>
         </div>
-        <p class="subtle">保存后，DNS 或公网地址变化会重启运行中的 OpenVPN，公网地址变化还会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化时 OpenVPN 服务端证书会自动重签（沿用同一 CA），客户端重新下载配置即可使用新地址。各协议监听端口请在“服务”页面分别修改。</p>
+        <details class="fold-inline"><summary>保存后会发生什么</summary><p class="subtle">DNS 或公网地址变化会重启运行中的 OpenVPN，公网地址变化还会重启运行中的 L2TP/IPsec，面板端口变化会重启面板服务；现有客户端需要重连。公网地址变化时 OpenVPN 服务端证书会自动重签（沿用同一 CA），客户端重新下载配置即可使用新地址。各协议监听端口请在“服务”页面分别修改。</p></details>
         <p class="form-error" id="settings-error" role="alert"></p>
         <div class="form-actions">
           <span class="subtle form-meta">当前管理地址：<code>${esc(host)}:${panelPort}</code></span>
@@ -60,7 +69,7 @@ function renderSettings() {
       <div class="section-head"><h2>安全入口</h2><span class="subtle">开启后只有地址带安全入口才能打开面板，未带入口返回 404</span></div>
       <form class="panel settings-form" id="entry-form" autocomplete="off">
         <div class="field"><label class="switch"><input type="checkbox" id="entry-enabled" ${entryEnabled ? 'checked' : ''}><span class="switch-track"></span><span>启用安全入口</span></label></div>
-        <div class="field field-md">
+        <div class="field field-sm">
           <label for="entry-path">安全入口</label>
           <div class="password-input-line"><input id="entry-path" type="text" spellcheck="false" autocomplete="off" value="${esc(entryPath)}" placeholder="例如 k7m2p9qx"><button type="button" id="entry-gen">随机生成</button></div>
           <span class="field-hint">6-32 位小写字母或数字；默认随机生成 8 位</span>
@@ -84,9 +93,9 @@ function renderSettings() {
           ${upd.error ? `<div class="info-row"><span class="info-label">检查结果</span><span class="form-error">${esc(upd.error)}</span></div>` : ''}
         </div>
         <div class="update-actions">
-          <button type="button" class="btn-sm" id="update-check" ${updateBusy ? 'disabled' : ''}>${upd.checking ? '检查中…' : '立即检查'}</button>
-          ${updateAvailable ? `<button type="button" class="primary btn-sm" id="update-apply" ${updateBusy ? 'disabled' : ''}>${upd.applying ? '更新中…' : '立即更新到 v' + esc(latestVersion)}</button>` : ''}
-          ${updateAvailable ? `<button type="button" class="btn-sm" id="update-ignore" ${updateBusy ? 'disabled' : ''}>${updateIgnored ? '恢复更新提示' : '忽略本次更新'}</button>` : ''}
+          <button type="button" class="btn ghost" id="update-check" ${updateBusy ? 'disabled' : ''}>${upd.checking ? '检查中…' : '立即检查'}</button>
+          ${updateAvailable ? `<button type="button" class="primary" id="update-apply" ${updateBusy ? 'disabled' : ''}>${upd.applying ? '更新中…' : '立即更新到 v' + esc(latestVersion)}</button>` : ''}
+          ${updateAvailable ? `<button type="button" class="btn ghost" id="update-ignore" ${updateBusy ? 'disabled' : ''}>${updateIgnored ? '恢复更新提示' : '忽略本次更新'}</button>` : ''}
         </div>
         ${updateIgnored ? `<p class="subtle update-hint">已忽略 v${esc(latestVersion)} 的更新提示：左下角不再显示新版本提醒，新版本发布后会重新提示，仍可随时手动更新。</p>` : ''}
         ${latestVersion ? `<details class="update-notes" ${updateAvailable ? 'open' : ''}>
@@ -98,7 +107,7 @@ function renderSettings() {
         <p class="form-error" id="update-error" role="alert"></p>
       </div>
     </section>
-    <section class="section">
+    <section class="section" id="credentials-section">
       <div class="section-head"><h2>访问信息与凭据</h2><span class="subtle">凭据只显示在当前页面</span></div>
       <div class="panel info-list">
         <div class="info-row"><span class="info-label">旧账号兼容 PSK</span><span class="subtle">仅用于尚未设置个人 PSK 的旧账号；新用户请在用户详情复制个人 L2TP PSK。点“显示”或“复制”时才向服务端索取，并记入审计日志</span><div class="password-line"><code id="settings-compat-psk">••••••••</code><button type="button" class="btn-sm" id="toggle-settings-psk">显示</button><button type="button" class="btn-sm" id="copy-settings-psk">复制</button></div></div>
@@ -111,7 +120,7 @@ function renderSettings() {
         <div class="info-row"><span class="info-label">数据备份与恢复</span><span class="subtle">每次保存前保留上一版 <code>state.json.bak</code>，并按天保留快照（7 天）。可导出完整备份（含管理员凭据与 <code>state.key</code>，请妥善保管）；导入会替换数据并重启面板。</span><span class="actions-inline"><button type="button" class="btn-sm" id="backup-export-btn">导出备份</button><button type="button" class="btn-sm" id="backup-import-btn">导入备份</button><input type="file" id="backup-import-file" accept=".zip,application/zip" hidden></span></div>
       </div>
     </section>
-    <section class="section">
+    <section class="section" id="guide-section">
       <div class="section-head"><h2>路由器接入指南</h2><span class="subtle">按客户端类型查看步骤</span></div>
       <div class="guide-list">
         <details class="guide-item">
@@ -147,7 +156,35 @@ function renderSettings() {
           </ol></div>
         </details>
       </div>
-    </section>`;
+    </section>
+    </div>
+  </div>`;
+}
+
+// 设置页左侧子导航：点击滚动到分区，滚动时高亮当前分区（SPA 重渲染时先解绑旧监听）
+let settingsSpy = null;
+function bindSettingsNav() {
+  const nav = $('#settings-nav');
+  if (!nav) return;
+  if (settingsSpy) { window.removeEventListener('scroll', settingsSpy); settingsSpy = null; }
+  const links = [...nav.querySelectorAll('a[data-target]')];
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  links.forEach((a) => a.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const target = document.getElementById(a.dataset.target);
+    if (target) target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  }));
+  const sections = links.map((a) => document.getElementById(a.dataset.target)).filter(Boolean);
+  if (!sections.length) return;
+  const spy = () => {
+    const y = window.scrollY + 140;
+    let current = sections[0];
+    for (const sec of sections) if (sec.offsetTop <= y) current = sec;
+    links.forEach((a) => a.classList.toggle('active', a.dataset.target === current.id));
+  };
+  settingsSpy = spy;
+  window.addEventListener('scroll', spy, { passive: true });
+  spy();
 }
 
 async function waitForPanelPort(port) {
@@ -326,6 +363,7 @@ async function exportBackup() {
 }
 
 function bindSettingsPage() {
+  bindSettingsNav();
   const form = $('#settings-form');
   if (form) form.addEventListener('submit', saveSettings);
   const updateCheckBtn = $('#update-check');

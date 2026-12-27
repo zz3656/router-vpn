@@ -704,7 +704,7 @@ async function main() {
           return !!bar && Number(bar.getAttribute('aria-valuenow')) === Math.round(Number(s.pool_percent) || 0) && usage === want;
         });
         goPage('services'); await new Promise(r => setTimeout(r, 400));
-        const meters = Array.from(document.querySelectorAll('.service-card .pool-meter'));
+        const meters = Array.from(document.querySelectorAll('.service-card .pool-inline'));
         const meterOk = meters.length === 3 && meters.every((el) => !!el.querySelector('.pool-track'));
         const ok = apiOk && cardOk && meterOk;
         return JSON.stringify({ ok, apiOk, cardOk, meterOk, cards: cards.length, meters: meters.length });

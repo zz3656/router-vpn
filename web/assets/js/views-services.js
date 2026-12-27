@@ -2,7 +2,7 @@
 
 import { servicePort, esc, ikuaiCompat, ikuaiCipherHint, ikuaiRouteHint, planSummary } from './pure.js';
 import { S, serviceDefs, $, showToast, api, loadData, renderProblems } from './core.js';
-import { serviceRow, poolWatermarkHtml } from './dashboard.js';
+import { serviceRow, poolInlineHtml } from './dashboard.js';
 import { renderDrawer, showModalDialog, requestCloseDrawer, closeDrawer } from './drawer.js';
 import { confirmDialog } from './dialogs.js';
 
@@ -25,12 +25,13 @@ import { confirmDialog } from './dialogs.js';
           return `<div class="panel service-card">
             ${serviceRow({ key: k, ...svc }, false)}
             <div class="service-config-bar">
-              <span class="subtle">端口 ${esc(String(port))}${protoLabel} · 地址池 ${esc(poolStart)}–${esc(poolEnd)} · 开机自启 ${svc.enabled ? '开' : '关'}${lzoText}</span>
+              <span class="service-config-text mono">端口 ${esc(String(port))}${protoLabel} · 地址池 ${esc(poolStart)}–${esc(poolEnd)}</span>
               ${ikBadge}
-              <button type="button" class="btn-sm" data-service-advanced="${k}">高级配置</button>
+              <span class="subtle service-config-meta">开机自启 ${svc.enabled ? '开' : '关'}${lzoText}</span>
+              ${poolInlineHtml(k, svc)}
+              <button type="button" class="btn-sm ghost" data-service-advanced="${k}">高级配置</button>
             </div>
-            ${poolWatermarkHtml(k, svc, false)}
-            <div class="notice service-note"><strong>${esc(def.name)} 说明：</strong>${esc(def.note)}</div>
+            <details class="svc-note-fold"><summary>${esc(def.name)} 说明</summary><div class="notice service-note"><strong>说明：</strong>${esc(def.note)}</div></details>
           </div>`;
         }).join('');
     }

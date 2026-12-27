@@ -16,6 +16,9 @@ dist/
 /dev/history.json
 /dev/update.json
 /dev/backup/
+/dev/.lock
+/dev/login-lock.json
+/dev/state.key
 
 # Local agent and design working notes (kept on disk, not published)
 AGENTS.md

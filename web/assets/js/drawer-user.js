@@ -64,7 +64,7 @@ function renderUserDrawer(user) {
       </div>
       <div class="drawer-section">
         <h3>当前在线会话</h3>
-        ${activeUserSessions.length ? `<div class="user-session-list">${activeUserSessions.map((sess) => `<div class="user-session-item"><span class="badge accent">${esc((typeof protocolName !== 'undefined' && protocolName[sess.protocol]) || sess.protocol)}</span><code>${esc(sess.tunnel_ip || '—')}</code><span class="subtle">在线 ${esc(fmtDuration(Number(sess.online_seconds) || 0))}</span><span class="subtle">来源 ${esc(sess.remote_ip || '—')}${sess.remote_port ? ':' + esc(sess.remote_port) : ''}</span></div>`).join('')}</div>` : '<div class="subtle">当前没有在线会话。</div>'}
+        ${activeUserSessions.length ? `<div class="user-session-list">${activeUserSessions.map((sess) => `<div class="user-session-item"><span class="badge proto-${esc(sess.protocol)}">${esc((typeof protocolName !== 'undefined' && protocolName[sess.protocol]) || sess.protocol)}</span><code>${esc(sess.tunnel_ip || '—')}</code><span class="subtle">在线 ${esc(fmtDuration(Number(sess.online_seconds) || 0))}</span><span class="subtle">来源 ${esc(sess.remote_ip || '—')}${sess.remote_port ? ':' + esc(sess.remote_port) : ''}</span></div>`).join('')}</div>` : '<div class="subtle">当前没有在线会话。</div>'}
       </div>
       <div class="drawer-section">
         <h3 id="services-section-title">开通服务与拨号限制</h3>

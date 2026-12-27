@@ -532,8 +532,8 @@ async function main() {
       console.log(`  class="${cls}"`);
       [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).forEach(([k, n]) => console.log(`    ${n}x ${k}`));
     }
-    console.log('\n=== field width tiers (sm<=180 / md<=380 / lg<=480) ===');
-    const tierLimits = { sm: 180, md: 380, lg: 480 };
+    console.log('\n=== field width tiers (sm<=160 / md<=320 / lg<=480) ===');
+    const tierLimits = { sm: 160, md: 320, lg: 480 };
     const tierCounts = { sm: 0, md: 0, lg: 0, none: 0, exempt: 0, inline: 0 };
     const fieldIssues = [];
     const seen = new Set();

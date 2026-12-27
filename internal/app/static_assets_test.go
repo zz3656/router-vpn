@@ -147,7 +147,7 @@ func TestStaticAsset404(t *testing.T) {
 	for _, p := range []string{
 		"/", "/index.html",
 		"/assets/css/tokens.css", "/assets/css/layout.css", "/assets/css/components.css",
-		"/assets/css/responsive.css", "/assets/css/ui-enhancements.css",
+		"/assets/css/responsive.css",
 		"/assets/js/theme-init.js", "/assets/js/components.js", "/assets/js/pure.js",
 		"/assets/js/core.js", "/assets/js/dashboard.js", "/assets/js/views.js",
 		"/assets/js/views-billing.js", "/assets/js/views-services.js",
