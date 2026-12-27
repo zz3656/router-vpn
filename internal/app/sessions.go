@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"router-vpn/internal/sysops"
 	"sort"
 	"strconv"
 	"strings"
@@ -510,7 +511,7 @@ func wireGuardSessionsPrune(seen map[string]bool) {
 }
 
 func wireGuardSessions(users []domain.User) []VPNSession {
-	out, err := outputTimeout(cmdTimeoutProbe, "wg", "show", "wg0", "dump")
+	out, err := sysops.Output(sysops.TimeoutProbe, "wg", "show", "wg0", "dump")
 	if err != nil {
 		return nil
 	}
@@ -573,7 +574,7 @@ var (
 )
 
 func l2tpSessions(users []domain.User) []VPNSession {
-	out, err := outputTimeout(cmdTimeoutProbe, "ip", "-4", "-o", "addr", "show")
+	out, err := sysops.Output(sysops.TimeoutProbe, "ip", "-4", "-o", "addr", "show")
 	if err != nil {
 		return nil
 	}
@@ -684,9 +685,9 @@ func l2tpUsersByInterface() map[string]string {
 // source is readable, the session is still reported without a remote address.
 func l2tpRemoteEndpoints() map[string]string {
 	result := make(map[string]string)
-	sessionOut, err := outputTimeout(cmdTimeoutProbe, "ip", "l2tp", "show", "session")
+	sessionOut, err := sysops.Output(sysops.TimeoutProbe, "ip", "l2tp", "show", "session")
 	if err == nil && len(sessionOut) > 0 {
-		tunnelOut, tunnelErr := outputTimeout(cmdTimeoutProbe, "ip", "l2tp", "show", "tunnel")
+		tunnelOut, tunnelErr := sysops.Output(sysops.TimeoutProbe, "ip", "l2tp", "show", "tunnel")
 		if tunnelErr == nil && len(tunnelOut) > 0 {
 			remotes := parseL2TPTunnelRemotes(string(tunnelOut))
 			for iface, tunnelID := range parseL2TPSessionIfaces(string(sessionOut)) {
@@ -784,7 +785,7 @@ func l2tpUserspaceRemotes() map[string]string {
 	}
 	if needQuery && (l2tpCallCache.lastQuery.IsZero() || time.Since(l2tpCallCache.lastQuery) >= 2*time.Second) {
 		l2tpCallCache.lastQuery = time.Now()
-		out, err := outputTimeout(cmdTimeoutProbe, "journalctl", "-u", "xl2tpd", "-b", "--no-pager", "-o", "cat")
+		out, err := sysops.Output(sysops.TimeoutProbe, "journalctl", "-u", "xl2tpd", "-b", "--no-pager", "-o", "cat")
 		if err == nil && len(out) > 0 {
 			for pid, ip := range parseL2TPCallPIDs(string(out)) {
 				l2tpCallCache.byPID[pid] = ip

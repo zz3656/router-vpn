@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"router-vpn/internal/sysops"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,7 +46,7 @@ var pingRTTRE = regexp.MustCompile(`time[=<]\s*([0-9.]+)\s*ms`)
 // pingTunnelIP sends one ICMP echo through the tunnel and reports success and
 // the round-trip time in milliseconds.
 func pingTunnelIP(ip string) (bool, float64) {
-	out, err := outputTimeout(cmdTimeoutProbe, "ping", "-n", "-c", "1", "-W", "1", ip)
+	out, err := sysops.Output(sysops.TimeoutProbe, "ping", "-n", "-c", "1", "-W", "1", ip)
 	if err != nil {
 		return false, 0
 	}

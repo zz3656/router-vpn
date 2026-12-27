@@ -207,7 +207,7 @@ func backupOnce(path string) {
 }
 
 func execute(name string, args ...string) (string, error) {
-	out, err := combinedOutputTimeout(cmdTimeoutAction, name, args...)
+	out, err := sysops.CombinedOutput(sysops.TimeoutAction, name, args...)
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}

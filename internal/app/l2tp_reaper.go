@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"router-vpn/internal/sysops"
 	"strconv"
 	"strings"
 	"syscall"
@@ -137,7 +138,7 @@ func terminateL2TPSessionsForPeer(peer string) int {
 	if net.ParseIP(strings.TrimSpace(peer)) == nil {
 		return 0
 	}
-	out, err := outputTimeout(cmdTimeoutProbe, "ip", "-4", "-o", "addr", "show")
+	out, err := sysops.Output(sysops.TimeoutProbe, "ip", "-4", "-o", "addr", "show")
 	if err != nil {
 		return 0
 	}
@@ -214,7 +215,7 @@ func (a *App) runL2TPReaper() {
 			misses = make(map[string]int)
 			continue
 		}
-		out, err := outputTimeout(cmdTimeoutProbe, "ip", "xfrm", "state")
+		out, err := sysops.Output(sysops.TimeoutProbe, "ip", "xfrm", "state")
 		if err != nil {
 			continue
 		}
@@ -222,7 +223,7 @@ func (a *App) runL2TPReaper() {
 		if !ok {
 			continue
 		}
-		if ikeOut, ikeErr := outputTimeout(cmdTimeoutProbe, "ipsec", "statusall"); ikeErr == nil {
+		if ikeOut, ikeErr := sysops.Output(sysops.TimeoutProbe, "ipsec", "statusall"); ikeErr == nil {
 			for peer := range ikePeerSet(string(ikeOut)) {
 				peers[peer] = true
 			}

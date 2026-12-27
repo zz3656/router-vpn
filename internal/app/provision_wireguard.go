@@ -22,14 +22,14 @@ func writeWireGuardConfig(st domain.State) error {
 }
 
 func syncWireGuard() error {
-	if err := runTimeout(cmdTimeoutProbe, "wg", "show", "wg0"); err != nil {
+	if err := sysops.RunTimeout(sysops.TimeoutProbe, "wg", "show", "wg0"); err != nil {
 		return nil
 	}
-	data, err := outputTimeout(cmdTimeoutProbe, "wg-quick", "strip", "wg0")
+	data, err := sysops.Output(sysops.TimeoutProbe, "wg-quick", "strip", "wg0")
 	if err != nil {
 		return fmt.Errorf("wg-quick strip wg0: %v", err)
 	}
-	cmd, cancel := commandTimeout(cmdTimeoutAction, "wg", "syncconf", "wg0", "/dev/stdin")
+	cmd, cancel := sysops.Command(sysops.TimeoutAction, "wg", "syncconf", "wg0", "/dev/stdin")
 	defer cancel()
 	cmd.Stdin = bytes.NewReader(data)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -43,7 +43,7 @@ func terminateWireGuardSession(publicKey string) error {
 	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 32 {
 		return fmt.Errorf("WireGuard 公钥格式错误")
 	}
-	out, err := outputTimeout(cmdTimeoutProbe, "wg", "show", "wg0", "dump")
+	out, err := sysops.Output(sysops.TimeoutProbe, "wg", "show", "wg0", "dump")
 	if err != nil {
 		return fmt.Errorf("无法读取 WireGuard 状态：%v", err)
 	}
@@ -59,7 +59,7 @@ func terminateWireGuardSession(publicKey string) error {
 	if !found {
 		return fmt.Errorf("会话不存在或已断开")
 	}
-	if o, err := combinedOutputTimeout(cmdTimeoutAction, "wg", "set", "wg0", "peer", key, "remove"); err != nil {
+	if o, err := sysops.CombinedOutput(sysops.TimeoutAction, "wg", "set", "wg0", "peer", key, "remove"); err != nil {
 		return fmt.Errorf("wg set remove: %v: %s", err, strings.TrimSpace(string(o)))
 	}
 	scheduleWireGuardKickRestore(key)
@@ -102,7 +102,7 @@ func wgGenKey() (string, error) {
 }
 
 func wgPubKey(privateKey string) (string, error) {
-	cmd, cancel := commandTimeout(cmdTimeoutProbe, "wg", "pubkey")
+	cmd, cancel := sysops.Command(sysops.TimeoutProbe, "wg", "pubkey")
 	defer cancel()
 	cmd.Stdin = strings.NewReader(privateKey + "\n")
 	out, err := cmd.CombinedOutput()

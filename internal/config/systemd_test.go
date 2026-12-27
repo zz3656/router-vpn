@@ -1,4 +1,4 @@
-package app
+package config
 
 import (
 	"strings"
@@ -9,7 +9,7 @@ import (
 // 面板会写的全部位置（受管配置、数据目录、/opt/router-vpn、/run），否则
 // ProtectSystem=strict 下服务起不来（Phase 4g）。
 func TestSystemdUnitsAreHardened(t *testing.T) {
-	units := systemdUnitFiles()
+	units := SystemdUnitFiles()
 	panel, ok := units["/etc/systemd/system/router-vpn.service"]
 	if !ok {
 		t.Fatal("missing panel unit")

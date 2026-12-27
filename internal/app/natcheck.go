@@ -1,6 +1,7 @@
 package app
 
 import (
+	"router-vpn/internal/sysops"
 	"strings"
 	"sync"
 	"time"
@@ -51,11 +52,11 @@ func missingNATRules(postrouting, forward string) []string {
 // commands are unavailable or fail (for example in an unprivileged preview);
 // callers then skip the NAT problem instead of reporting a false alarm.
 func checkNATRules() ([]string, bool) {
-	natOut, err := outputTimeout(cmdTimeoutProbe, "iptables", "-w", "-t", "nat", "-S", "POSTROUTING")
+	natOut, err := sysops.Output(sysops.TimeoutProbe, "iptables", "-w", "-t", "nat", "-S", "POSTROUTING")
 	if err != nil {
 		return nil, false
 	}
-	fwOut, err := outputTimeout(cmdTimeoutProbe, "iptables", "-w", "-S", "FORWARD")
+	fwOut, err := sysops.Output(sysops.TimeoutProbe, "iptables", "-w", "-S", "FORWARD")
 	if err != nil {
 		return nil, false
 	}

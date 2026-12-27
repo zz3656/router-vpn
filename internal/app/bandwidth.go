@@ -180,7 +180,7 @@ func (a *App) syncBandwidth(sessions []VPNSession) {
 		log.Printf("bandwidth script write failed: %v", err)
 		return
 	}
-	out, err := combinedOutputTimeout(cmdTimeoutAction, "/bin/sh", bandwidthScriptPath)
+	out, err := sysops.CombinedOutput(sysops.TimeoutAction, "/bin/sh", bandwidthScriptPath)
 	if err != nil {
 		log.Printf("bandwidth script failed: %v: %s", err, strings.TrimSpace(string(out)))
 		return

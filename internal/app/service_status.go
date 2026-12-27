@@ -1,6 +1,9 @@
 package app
 
-import "router-vpn/internal/service"
+import (
+	"router-vpn/internal/service"
+	"router-vpn/internal/sysops"
+)
 
 // systemdUnitStates queries all requested units in one systemctl call.
 func systemdUnitStates(units []string) map[string]service.UnitState {
@@ -8,6 +11,6 @@ func systemdUnitStates(units []string) map[string]service.UnitState {
 		return map[string]service.UnitState{}
 	}
 	args := append([]string{"show", "--property=Id,ActiveState,UnitFileState,LoadState"}, units...)
-	data, _ := outputTimeout(cmdTimeoutProbe, "systemctl", args...)
+	data, _ := sysops.Output(sysops.TimeoutProbe, "systemctl", args...)
 	return service.ParseSystemdShow(string(data))
 }

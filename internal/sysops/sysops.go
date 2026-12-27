@@ -36,10 +36,7 @@ const (
 
 // systemctlCmd 构造带超时的 systemctl 命令；cancel 必须在命令结束后调用。
 func systemctlCmd(timeout time.Duration, args ...string) (*exec.Cmd, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	cmd := exec.CommandContext(ctx, "systemctl", args...)
-	cmd.WaitDelay = time.Second
-	return cmd, cancel
+	return Command(timeout, "systemctl", args...)
 }
 
 // Logf 记录 BestEffort 步骤的失败。默认丢弃；main 把它接到 log.Printf。
